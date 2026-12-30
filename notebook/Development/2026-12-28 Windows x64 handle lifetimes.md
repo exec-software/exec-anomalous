@@ -7,7 +7,7 @@ status: measured
 
 # Windows x64 standard handle lifetimes
 
-[ADR 0269](../../docs/adr/0269-close-windows-console-handles-independently.md)
+[ADR 0302](../../docs/adr/0302-close-windows-console-handles-independently.md)
 extends the [console experiment](2026-12-27%20Windows%20x64%20Console.md)
 with two close orders. The [Windows package](https://github.com/exec-software/exec-anomalous-tools-windows-x64/blob/16f530d5a80cda8de6dad9c3bff6aaf1056e0bff/README.md#windows-console-handles)
 contains the C source, Ny inspector and guest binding. The two released

@@ -13,7 +13,7 @@ request, checked the bytes and interrupted the call before it changed
 the screen. `WriteFile` returned false with zero bytes written. ROT13
 called `ExitProcess(1)` and the guest ran GetKey in the same boot.
 
-See [ADR 0275](../../docs/adr/0275-interrupt-a-windows-write-before-commit.md)
+See [ADR 0380](../../docs/adr/0380-interrupt-a-windows-write-before-commit.md)
 and the [run instructions](../../docs/djinn.md#launch-another-program-after-a-failed-write).
 
 ## Three outcomes on the same disk

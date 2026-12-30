@@ -6,7 +6,7 @@ mod android;
 mod file_reply;
 
 pub(super) const android_feature: &str = "android_linker_test";
-pub(super) const android_transcript_limit: usize = 192 * 1024;
+pub(super) const android_transcript_limit: usize = 400 * 1024;
 
 pub(super) const feature: &str = "linux_loader_entry_test";
 pub(super) const echo_feature: &str = "linux_loader_echo_test";
@@ -68,6 +68,12 @@ pub(super) fn selected(features: &[&str]) -> bool {
             matches!(
                 *value,
                 "fault_test"
+                    | darwin_application_smoke::feature
+                    | darwin_application_smoke::runtime_feature
+                    | darwin_application_smoke::c_feature
+                    | darwin_application_smoke::dynamic_feature
+                    | darwin_application_smoke::startup_feature
+                    | darwin_application_smoke::discovery_feature
                     | "circle_test"
                     | "control_test"
                     | "rite_test"
@@ -86,6 +92,18 @@ pub(super) fn selected(features: &[&str]) -> bool {
         })
 }
 
+// Every loader root reserves one low page table for the kernel, including
+// its zero-filled proof journals. A section may end exactly at the boundary.
+pub(super) fn check_resident_end(kernel_memory_end: u32) -> Result<(), String> {
+    const limit: u32 = 0x0020_0000;
+    if kernel_memory_end > limit {
+        return Err(format!(
+            "loader kernel and BSS end at {kernel_memory_end:#x}, past the resident limit {limit:#x}"
+        ));
+    }
+    Ok(())
+}
+
 pub(super) fn build(profile: program_profile) -> Result<built_image, String> {
     let selected_feature = match profile {
         program_profile::true_program => feature,
@@ -102,7 +120,41 @@ pub(super) fn build(profile: program_profile) -> Result<built_image, String> {
     Ok(image)
 }
 
-fn configure_smoke_cpu(command: &mut Command, profile: program_profile) {
+enum boot_source {
+    live,
+    replay,
+}
+
+impl boot_source {
+    fn body(
+        self,
+        transcript: &str,
+        profile: program_profile,
+    ) -> Result<std::borrow::Cow<'_, str>, String> {
+        // Charge every serial byte, including the six no-device reports,
+        // before passing the original loader evidence to its profile.
+        let limit = match profile {
+            program_profile::android => android_transcript_limit,
+            program_profile::true_program => transcript_byte_limit,
+            program_profile::echo => 1088 * 1024,
+            program_profile::cat => 1024 * 1024,
+        };
+        if transcript.len() > limit {
+            return Err(format!(
+                "{} transcript exceeds {} KiB",
+                profile.directory(),
+                limit / 1024
+            ));
+        }
+        match self {
+            Self::live => no_device_boot::verify(transcript, true).map(std::borrow::Cow::Owned),
+            Self::replay => no_device_boot::replay(transcript, true),
+        }
+    }
+}
+
+fn configure_smoke_guest(command: &mut Command, profile: program_profile) {
+    command.args(["-nic", "none"]);
     if profile == program_profile::android {
         // This Android proof needs a guest-visible entropy provider on TCG.
         command.args(["-accel", "tcg", "-cpu", "Nehalem,+rdrand"]);
@@ -127,7 +179,7 @@ pub(super) fn smoke(profile: program_profile) -> Result<(), String> {
     let mut evidence = Vec::new();
     for (memory, log) in ["96M", "320M"].into_iter().zip(logs) {
         let mut command = qemu_command_with_memory(&image.path, memory)?;
-        configure_smoke_cpu(&mut command, profile);
+        configure_smoke_guest(&mut command, profile);
         command.args([
             "-display",
             "none",
@@ -178,7 +230,8 @@ pub(super) fn smoke(profile: program_profile) -> Result<(), String> {
             if status.code() != Some(qemu_success_status) {
                 return Err(format!("loader entry QEMU status was {:?}", status.code()));
             }
-            observed = Some(observer.verify(transcript, &plan, &source)?);
+            let body = boot_source::live.body(transcript, profile)?;
+            observed = Some(observer.verify(&body, &plan, &source)?);
             Ok(())
         })?;
         evidence.push(observed.ok_or("loader entry emitted no verified evidence")?);
@@ -196,7 +249,7 @@ pub(super) fn smoke(profile: program_profile) -> Result<(), String> {
     }
     match profile {
         program_profile::android => println!(
-            "Verified Android 16 linker64 at 96/320 MiB. Bionic received 48 KiB for additional stacks and stopped at the 16 KiB mprotect request."
+            "Verified Android 16 linker64 at 96/320 MiB. Bionic changed four libc globals pages from read-only to writable and back. The next gettid remains pending."
         ),
         program_profile::true_program => println!(
             "Verified loader replies through sequence 25 at 96/320 MiB. libc received fixed 64 KiB stack limits and the caller retired through exit_group(0) at sequence 26"
@@ -229,7 +282,8 @@ pub(super) fn verify_transcript(transcript: &str, profile: program_profile) -> R
     let root = repository_root()?;
     let (plan, source) = linux_loader_entry_artifact::retained_plan_for(&root, profile)?;
     let observer = observer::retained(&root, profile)?;
-    observer.verify(transcript, &plan, &source).map(|_| ())
+    let body = boot_source::replay.body(transcript, profile)?;
+    observer.verify(&body, &plan, &source).map(|_| ())
 }
 
 #[derive(Clone)]
@@ -274,7 +328,7 @@ impl observer {
         source: &[u8],
     ) -> Result<run_evidence, String> {
         match self {
-            Self::android => android::verify(transcript, plan, source),
+            Self::android => android::verify_records(transcript, plan, source),
             Self::linux {
                 verifier,
                 file_source,
@@ -868,6 +922,18 @@ fn verify_retained_name(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn loader_residency_includes_bss_and_stops_at_one_leaf_table() {
+        for end in [0x1ff000, 0x200000] {
+            assert_eq!(check_resident_end(end), Ok(()));
+        }
+        for end in [0x200001, 0x208000] {
+            let error = check_resident_end(end).unwrap_err();
+            assert!(error.contains(&format!("{end:#x}")));
+            assert!(error.contains("resident limit 0x200000"));
+        }
+    }
 
     pub(super) const test_file_source: &[u8] = &[0x37; 8193];
 

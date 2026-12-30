@@ -1,5 +1,121 @@
 # Kernel foundation architecture
 
+## Reviewed console vessels
+
+The optional [ADR 0294](../../docs/adr/0294-run-reviewed-console-vessels.md)
+image admits one Dimension program at `0x600000001000` under the Ny vessel
+ABI. Its 1–8192 executable bytes are mapped user RX. State, arena, mailbox
+and stack retain the Ny profile's separate writable, non-executable storage
+and guards. The host requires a reviewed digest, a regular ELF of at most
+1 MiB and the unstripped Dimension layout. The profile excludes peer modes.
+
+Grant exactly `console_write | task_exit` (5). Select an operation only at
+its inspected gate continuation and verify its exact header and trace.
+Accept zero to fifteen complete NUL-free UTF-8 writes of 1–511 bytes each,
+with equal payload size and limit. Refuse further writes before body copy.
+Require one terminal exit with a signed 32-bit status and zero reserved
+bytes. The sequence starts at one, advances on every call and includes exit.
+Copy each body once and publish one reply per write. Never publish a terminal
+reply. Any violation fails this image.
+
+A successful transcript contains `kernel.console_vessel.ready`, task entry,
+one `kernel.console_vessel.write` per committed message, then
+`kernel.console_vessel.exited`, task release and `kernel.console_vessel.passed`.
+The write records encode bytes as lowercase hex. Task entry and release use
+the Ny vessel records. Success requires verified cleanup and restored memory
+accounting. Ordinary boot and the fixed Ny proof remain separate.
+
+## Post-boot console programs
+
+The optional [ADR 0295](../../docs/adr/0295-deliver-reviewed-console-programs-after-boot.md)
+profile uses the same rights and per-task console bounds. It
+excludes both peer profiles and the embedded program. All integers below
+are little-endian. A read-only catalog contains one to eight consecutive
+152-byte records. Each contains a 32-byte whole-file SHA-256, a 64-bit
+file length and the fourteen 64-bit words of the inspected Ny vessel header.
+Reject duplicate digests. The executable extent begins at file offset 4096,
+has the length in header word 1 (zero based) and must fit in the file.
+
+After `kernel.console_loader.ready`, accept the four bytes `NYC1` and
+a 32-bit launch count from 1 to 8. For each one-based
+`kernel.console_loader.request`, accept `ELF1`, a 32-bit byte count
+from 4097 through the advertised file limit, exactly that many bytes,
+then `END1`. Each part has
+a finite polling budget. The host may repeat a selection. Only an exact
+whole-file match to a catalog record can provide a header and code.
+
+Emit `kernel.console_loader.accepted` with index, input length and computed
+digest after release of the supervisor source. Require console readiness,
+task entry, writes, terminal exit and complete retirement for each program.
+Restore the original boot accounting and kernel root before the next
+request. One `kernel.console_loader.passed` ends a successful boot.
+A refused transfer ends the session before entry of that program.
+
+### Console memory layouts
+
+[ADR 0297](../../docs/adr/0297-select-a-console-memory-layout-per-program.md)
+and [ADR 0372](../../docs/adr/0372-expand-the-reviewed-console-map.md)
+define the following maps. Catalog header word 0 selects the map.
+The sender supplies no layout fields. Addresses are hexadecimal offsets
+from `0x600000000000`.
+
+| Field | Compact | Large | Expanded |
+| --- | ---: | ---: | ---: |
+| Header word 0 | `0x4e595f5645535331` | `0x4e595f5645535332` | `0x4e595f5645535333` |
+| RX start and entry | `1000` | `1000` | `1000` |
+| RX capacity | 8 KiB | 32 KiB | 128 KiB |
+| Zero-filled state | `3000`, 4 KiB | `9000`, 8 KiB | `21000`, 640 KiB |
+| Shared arena | `4000`, 4 KiB | `b000`, 16 KiB | `c1000`, 256 KiB |
+| Mailbox | `5000` | `f000` | `101000` |
+| Optional snapshot | `6000` | `10000` | `102000` |
+| Stack size | 4 KiB | 4 KiB | 64 KiB |
+| Maximum post-boot ELF | 64 KiB | 64 KiB | 256 KiB |
+
+For large and expanded programs require respectively the global absolute
+marker `anomalous_ny_vessel_large` or `anomalous_ny_vessel_expanded`
+equal to one. Reject both together or either on a compact program.
+The RW load describes exactly state and arena with no file data. Require
+the aligned eight-byte mode cell in the first state page. Require all
+code continuations within the carried RX bytes. Map all code pages RX,
+the contiguous state through snapshot RW/NX and a separate RW/NX stack
+after an unmapped guard. Check each page and wipe every page on retirement.
+
+Advertise `max_file_bytes` equal to 262144 for a catalog containing an
+expanded entry and 65536 otherwise. Enforce each entry's own file limit
+even in a mixed catalog. The input limit stays 65536 in all cases.
+Include `"layout":"large"` or `"layout":"expanded"` on the corresponding
+console ready record. Omit the field for a compact program.
+
+### Per-launch input
+
+[ADR 0296](../../docs/adr/0296-bind-a-snapshot-to-one-console-launch.md)
+adds an optional frame. Replace only the `ELF1` magic with `ELF2` for
+the selected launch. After verifying this ELF, emit
+`kernel.console_loader.input_requested` with the one-based index, maximum
+length and recipient ELF digest. The host must check all three before
+sending the following fields, in order.
+
+| Field | Size in bytes |
+| --- | ---: |
+| `INP1` | 4 |
+| Little-endian input length, 0 through 65536 | 4 |
+| Little-endian launch index | 4 |
+| Raw recipient ELF SHA-256 | 32 |
+| Raw snapshot SHA-256 | 32 |
+| Opaque bytes | Input length |
+| `END1` | 4 |
+
+Reject a mismatch before task entry. Copy the verified input to the
+private RW/NX extent directly after the selected layout's mailbox. Extend that extent by the whole pages needed, at least one for
+a present empty snapshot. Move the guard and stack together. Set the
+mode cell to `0x31504e4900000000 | length`. An ordinary `ELF1` console
+task retains zero mode and no extra pages. After both supervisor buffers
+are released, follow `kernel.console_loader.accepted` with one
+`kernel.console_loader.input_ready` record giving the index, byte count,
+digest and source release. Do not log input content. The program can
+choose to include it in console output. Retire and clear the complete
+private extent before receiving another program.
+
 ## Retained workspace admission
 
 Proposed [ADR 0067](../../docs/adr/0067-qualify-retained-native-workspace-admission.md)

@@ -94,6 +94,18 @@ class target_tests(unittest.TestCase):
             "workspace-virtualbox",
             "uniscreen-smoke",
             "uniscreen-render-smoke",
+            "uniscreen-radeon-run",
+            "uniscreen-radeon-smoke",
+            "uniscreen-radeon-reference",
+            "uniscreen-queue-run",
+            "uniscreen-queue-smoke",
+            "uniscreen-queue-reference",
+            "uniscreen-sdma-prefer-run",
+            "uniscreen-sdma-run",
+            "uniscreen-sdma-va-run",
+            "uniscreen-sdma-va-smoke",
+            "uniscreen-sdma-smoke",
+            "uniscreen-sdma-guest-smoke",
             "uniscreen-drawer-smoke",
             "uniscreen-tooltip-smoke",
             "uniscreen-palette-smoke",
@@ -103,6 +115,10 @@ class target_tests(unittest.TestCase):
             "vesper-smoke",
             "vesper-edid-probe",
             "vesper-edid-smoke",
+            "vesper-sdma-smoke",
+            "vesper-sdma-probe",
+            "vesper-sdma-policy-smoke",
+            "vesper-sdma-memory-smoke",
             "branches",
             "pins",
         }
@@ -125,17 +141,47 @@ class target_tests(unittest.TestCase):
             ("image", "image"),
             ("run", "qemu"),
             ("workspace-run", "workspace-run"),
+            ("network-device-smoke", "network-device-smoke"),
+            ("network-idle-image", "network-idle-image"),
+            ("network-idle-smoke", "network-idle-smoke"),
             ("uniscreen-image", "uniscreen-image"),
             ("uniscreen-run", "uniscreen-run"),
             ("native-setup-state-image", "build-native-setup-state"),
             ("native-renderer-replies-smoke", "smoke-native-renderer-replies"),
             ("source-mapping-execute-smoke", "source-mapping-execute-smoke"),
+            ("darwin-application-image", "darwin-application-image"),
+            ("darwin-application-smoke", "darwin-application-smoke"),
+            ("darwin-runtime-image", "darwin-runtime-image"),
+            ("darwin-runtime-smoke", "darwin-runtime-smoke"),
+            ("verify-darwin-runtime-log", "verify-darwin-runtime-log"),
+            ("darwin-c-image", "darwin-c-image"),
+            ("darwin-dynamic-image", "darwin-dynamic-image"),
+            ("darwin-startup-image", "darwin-startup-image"),
+            ("darwin-c-smoke", "darwin-c-smoke"),
+            ("darwin-dynamic-smoke", "darwin-dynamic-smoke"),
+            ("darwin-startup-smoke", "darwin-startup-smoke"),
+            ("verify-darwin-c-log", "verify-darwin-c-log"),
+            ("verify-darwin-dynamic-log", "verify-darwin-dynamic-log"),
+            ("verify-darwin-startup-log", "verify-darwin-startup-log"),
             ("elf-relaunch-image", "elf-relaunch-image"),
         ):
             self.process.reset_mock()
             argument = "one value; $HOME *"
             self.assertEqual(self.invoke(name, argument), 0)
             self.assertEqual(self.commands(), [(*xtask, verb, argument)])
+
+    def test_darwin_discovery_forwards_the_program_and_log_as_separate_paths(self):
+        program, log = "my program/$HOME *.macho", "guest logs/test;96M.log"
+        for name, args in (
+            ("darwin-discovery-image", ()),
+            ("darwin-discovery-smoke", ()),
+            ("darwin-discovery-run", (program,)),
+            ("verify-darwin-discovery-log", (program, log)),
+        ):
+            with self.subTest(name=name):
+                self.process.reset_mock()
+                self.assertEqual(self.invoke(name, *args), 0)
+                self.assertEqual(self.commands(), [(*xtask, name, *args)])
 
     def test_library_recipes_use_the_root_lock_and_mounted_package(self):
         library = self.root / "crates/desktop-theme"
@@ -174,6 +220,20 @@ class target_tests(unittest.TestCase):
             ("virtualbox", ["extra"]),
             ("uniscreen-drawer-smoke", ["extra"]),
             ("vesper-edid-probe", ["extra"]),
+            ("vesper-sdma-policy-smoke", ["extra"]),
+            ("vesper-sdma-policy-probe", []),
+            ("vesper-sdma-memory-smoke", ["extra"]),
+            ("vesper-sdma-memory-probe", []),
+            ("vesper-sdma-probe", ["extra"]),
+            ("vesper-sdma-smoke", ["extra"]),
+            ("uniscreen-sdma-prefer-run", ["extra"]),
+            ("uniscreen-sdma-prefer-smoke", []),
+            ("uniscreen-sdma-run", ["extra"]),
+            ("uniscreen-sdma-va-run", ["extra"]),
+            ("uniscreen-sdma-va-smoke", ["extra"]),
+            ("uniscreen-sdma-va-reference", []),
+            ("uniscreen-sdma-guest-smoke", ["extra"]),
+            ("uniscreen-sdma-reference", []),
         ):
             self.assertEqual(self.invoke(name, *args), 2)
         self.process.assert_not_called()
@@ -187,11 +247,19 @@ class target_tests(unittest.TestCase):
                 (*cargo, "anomalous-abi"),
                 (*cargo, "anomalous-elf-adapter"),
                 (*cargo, "anomalous-macho-adapter", "--features", "darwin_trap"),
+                (*cargo, "anomalous-macho-adapter", "--features", "darwin_link"),
+                (*cargo, "anomalous-macho-adapter", "--features", "darwin_startup"),
+                (*cargo, "anomalous-macho-adapter", "--features", "darwin_discovery"),
                 (*cargo, "kernel", "--lib"),
                 # The Darwin personality is feature-exclusive (ADR 0259): its
                 # host expectations do not compile unless it is selected, so a
                 # featureless kernel run is not coverage of them.
                 (*cargo, "kernel", "--lib", "--features", "darwin_application_test"),
+                (*cargo, "kernel", "--lib", "--features", "darwin_runtime_test"),
+                (*cargo, "kernel", "--lib", "--features", "darwin_c_test"),
+                (*cargo, "kernel", "--lib", "--features", "darwin_dynamic_test"),
+                (*cargo, "kernel", "--lib", "--features", "darwin_startup_test"),
+                (*cargo, "kernel", "--lib", "--features", "darwin_discovery_test"),
                 (*cargo, "xtask"),
             ],
         )
@@ -230,6 +298,26 @@ class target_tests(unittest.TestCase):
             },
         )
         self.assertIn((*xtask, "semantic-presentation-all-features-link"), commands)
+        adapter = ("--locked", "--package", "anomalous-macho-adapter")
+        for feature in ("darwin_discovery", "darwin_trap,darwin_discovery"):
+            flags = ("--features", feature)
+            self.assertIn(("cargo", "test", *adapter, *flags), commands)
+            for target in (("--all-targets",), ("--target", "x86_64-unknown-none")):
+                self.assertIn(
+                    ("cargo", "clippy", *adapter, *target, *flags, "--", "-D", "warnings"),
+                    commands,
+                )
+        for profile in ("application", "runtime", "c", "dynamic", "startup", "discovery"):
+            for target in ("image", "smoke"):
+                self.assertNotIn((*xtask, f"darwin-{profile}-{target}"), commands)
+            for action in ("test", "clippy"):
+                self.assertTrue(
+                    any(
+                        args[:5] == ("cargo", action, "--locked", "--package", "kernel")
+                        and f"darwin_{profile}_test" in args
+                        for args in commands
+                    )
+                )
         loader = next(i for i, args in enumerate(commands) if "anomalous-elf-loader" in args)
         self.assertLess(commands.index((*xtask, "elf-application-image")), loader)
         env = self.process.call_args_list[loader].kwargs["env"]
@@ -682,6 +770,100 @@ class target_tests(unittest.TestCase):
         self.process.reset_mock()
         self.assertEqual(self.invoke("uniscreen-render-smoke"), 0)
         self.assertEqual(self.commands(), [compile, execute])
+
+    def test_radeon_uses_checked_guest_and_separates_hardware_from_software(self):
+        for target, mode in (("run", "run"), ("smoke", "check"), ("reference", "reference")):
+            self.process.reset_mock()
+            self.assertEqual(self.invoke(f"uniscreen-radeon-{target}"), 0)
+            self.assertEqual(
+                self.commands(),
+                [(*xtask, "uniscreen-image"), ("vesper/radeon/scripts/uniscreen.sh", mode)],
+            )
+        self.process.reset_mock()
+        self.process.side_effect = subprocess.CalledProcessError(19, "cargo")
+        self.assertEqual(self.invoke("uniscreen-radeon-run"), 19)
+        self.assertEqual(self.commands(), [(*xtask, "uniscreen-image")])
+
+    def test_queue_uses_a_separate_image_and_requires_a_successful_build(self):
+        for mode in (
+            "queue-run",
+            "queue-smoke",
+            "queue-reference",
+            "sdma-prefer-run",
+            "sdma-run",
+            "sdma-smoke",
+            "sdma-va-run",
+            "sdma-va-smoke",
+        ):
+            self.process.reset_mock()
+            self.assertEqual(self.invoke(f"uniscreen-{mode}"), 0)
+            self.assertEqual(
+                self.commands(),
+                [
+                    (*xtask, "uniscreen-queue-image"),
+                    ("vesper/radeon/scripts/uniscreen.sh", mode),
+                ],
+            )
+        self.process.side_effect = subprocess.CalledProcessError(19, "cargo")
+        for target in (
+            "uniscreen-queue-run",
+            "uniscreen-sdma-prefer-run",
+            "uniscreen-sdma-run",
+            "uniscreen-sdma-smoke",
+            "uniscreen-sdma-va-run",
+            "uniscreen-sdma-va-smoke",
+        ):
+            self.process.reset_mock()
+            self.assertEqual(self.invoke(target), 19)
+            self.assertEqual(self.commands(), [(*xtask, "uniscreen-queue-image")])
+
+    def test_sdma_guest_checks_the_booted_image_without_a_linux_gpu_helper(self):
+        self.assertEqual(self.invoke("uniscreen-sdma-guest-smoke"), 0)
+        self.assertEqual(
+            self.commands(),
+            [
+                (*xtask, "uniscreen-queue-image"),
+                ("python3", "-B", "scripts/uniscreen-queue.py", "guest-check"),
+            ],
+        )
+        self.process.reset_mock()
+        self.process.side_effect = subprocess.CalledProcessError(19, "cargo")
+        self.assertEqual(self.invoke("uniscreen-sdma-guest-smoke"), 19)
+        self.assertEqual(self.commands(), [(*xtask, "uniscreen-queue-image")])
+
+    def test_sdma_profile_checks_do_not_build_an_image_or_start_qemu(self):
+        script = "vesper/radeon/scripts/sdma-probe.sh"
+        self.assertEqual(self.invoke("vesper-sdma-probe"), 1)
+        self.process.assert_not_called()
+        entry = self.root / script
+        entry.parent.mkdir(parents=True, exist_ok=True)
+        entry.touch(mode=0o755)
+        for action in ("smoke", "probe"):
+            self.process.reset_mock()
+            with patch.dict(os.environ, NIL_SDK="/custom sdk"):
+                self.assertEqual(self.invoke(f"vesper-sdma-{action}"), 0)
+            self.assertEqual(self.commands(), [(script, action)])
+            self.assertEqual(self.process.call_args.kwargs["env"]["NIL_SDK"], "/custom sdk")
+        self.process.reset_mock()
+        self.process.side_effect = subprocess.CalledProcessError(3, "sdma-probe")
+        self.assertEqual(self.invoke("vesper-sdma-probe"), 3)
+        self.assertEqual(self.commands(), [(script, "probe")])
+
+    def test_sdma_checks_use_only_the_driver_and_selected_sdk(self):
+        for check, file in (("policy", "sdma-policy.sh"), ("memory", "sdma-test.sh")):
+            with self.subTest(check=check):
+                self.process.reset_mock()
+                target = f"vesper-sdma-{check}-smoke"
+                script = f"vesper/radeon/scripts/{file}"
+                self.assertEqual(self.invoke(target), 1)
+                self.process.assert_not_called()
+                entry = self.root / script
+                entry.parent.mkdir(parents=True, exist_ok=True)
+                entry.touch(mode=0o755)
+                with patch.dict(os.environ, NIL_SDK="/custom sdk"):
+                    self.assertEqual(self.invoke(target), 0)
+                self.assertEqual(self.commands(), [(script, "smoke")])
+                self.assertEqual(self.process.call_args.kwargs["env"]["NIL_SDK"], "/custom sdk")
 
     def test_guest_proofs_use_strict_vm_and_clean_private_artifacts(self):
         sdk = "/sdk with spaces"

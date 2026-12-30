@@ -43,6 +43,15 @@ For hosted desktop development, run `./setup.sh --components` from the
 Anomalous root to include Cleanup. See the
 [verification guide](docs/djinn.md#check-storage-cleanup).
 
+## Package updates on Linux
+
+[Covenant (package manager)](specs/system/package-management.md#hosted-linux-preview)
+can update one component of a program while keeping compatible releases of
+the others. It checks the complete selection before switching and retains
+a working selection for operator rollback. The preview manages a Linux
+host directory. It leaves the guest and boot image alone.
+[Get the two source units](docs/source-units.md#covenant).
+
 ## Boot in QEMU
 
 Use x86-64 Linux with Git, Python 3.11 or newer, Bash, GNU binutils, a
@@ -97,7 +106,7 @@ optional VirtualBox workflow.
 ## Run Uniscreen in QEMU
 
 The native Ny desktop requires the [pinned guest SDK](docs/optional-runtime.md#uniscreen-guest)
-in `runtime/`. With that SDK installed, fetch Oculus, the display drivers
+in `runtime/` and `clang-18` on the build host. Fetch Oculus, the display drivers
 and the default agent, then launch the desktop.
 
 ```sh
@@ -106,16 +115,24 @@ and the default agent, then launch the desktop.
 ```
 
 Drag a free card's lower-right grip or press **Shift+Arrow** to resize it.
+Press **Enter** to stage it, then **H** to return to the free desk.
+Use **Canvas → Card motion** for immediate layout changes.
 Press **Tab** to switch desks or **Ctrl+K** to find commands, settings and
 shortcut bindings. Hover over an icon or press **/** to explore the UNIBAR.
 Use **Tab** on a tooltip to reach a related action such as **Personalize
 canvas** from Settings. **D** opens the drawer. Drag the preview in
-**Settings → Drawer settings** to change its position. Press **M** to
-enable particle motion and click the canvas for a ripple. **Q** from the
+**Settings → Drawer settings** to change its position. **Q** from the
 desk returns to the shell.
 
+To try the [Ember tide shader](docs/adr/0374-render-ember-tide-on-uniscreen.md),
+press **Ctrl+K**, type `shader` and press **Enter**. Press **M** to start
+or pause motion and **T** to switch themes. Click the canvas for a ripple.
+**C** opens the source picker. Both desks share the choice until you
+leave the session. A fresh desktop starts with Particle field paused.
+
 [Oculus](https://github.com/exec-software/exec-anomalous-grimoire-oculus/blob/main/readme.md#boot-the-uniscreen-in-anomalous) composites
-the desktop on the CPU. **Settings → Display** shows the PCI adapter
+the desktop on the CPU by default. **Settings → Display** shows the
+active desk in miniature, the PCI adapter
 identified by [Vesper Radeon](https://github.com/exec-software/exec-anomalous-vesper-radeon)
 and the preferred timing reported by [Vesper EDID](https://github.com/exec-software/exec-anomalous-vesper-edid)
 when available. The guest keeps the boot framebuffer. Search the palette
@@ -125,6 +142,41 @@ dispatch are still in development.
 
 Use `./djinn run -- uniscreen-smoke` for the [headless input, frame and
 shell checks](docs/development-guide.md#uniscreen-desktop).
+
+## Run the desktop on a Radeon GPU
+
+On a Linux development host, follow the [QEMU setup](docs/optional-runtime.md#booted-uniscreen-renderer)
+and run `./djinn run -- uniscreen-queue-run`. Anomalous boots in QEMU
+and sends each scene to Vesper on the host Radeon. The final paint shader
+[packs RGB8 for the guest](docs/adr/0280-use-gpu-packed-rgb-for-uniscreen.md).
+Vesper [wakes the waiting guest](docs/adr/0357-wake-the-queued-desktop.md)
+when it publishes a result. Anomalous [copies it once into private memory](docs/adr/0293-stage-queued-rgb8-directly.md)
+and rechecks the receipt. On compatible Q35 displays, it
+[writes eight pixels at a time](docs/adr/0359-widen-queued-framebuffer-transfers.md)
+and verifies the full frame. In **Settings → Display**, follow the
+[display path](docs/adr/0373-show-the-live-uniscreen-display-path.md)
+from Radeon through OpenGL or SDMA to Threshold. If the renderer stops
+responding, the guest replays the frame on CPU. An open Display inlay
+immediately shows **CPU fallback**.
+
+On the reference 8060S, run `./djinn run -- vesper-sdma-probe` to check
+the active device before boot. `./djinn run -- uniscreen-sdma-prefer-run`
+selects ordinary OpenGL readback on a clean profile refusal.
+Use `./djinn run -- uniscreen-sdma-run` to require
+[Vesper's SDMA readback](docs/optional-runtime.md#radeon-sdma-readback).
+The guest selects a logical copy for each frame. Vesper maps only the
+three buffers that copy needs and removes the GPU mappings before CPU
+readback. Its [Ny transfer policy](docs/adr/0278-require-cpu-release-before-presentation.md)
+requires a successful CPU unmap before publishing the frame.
+Use `./djinn run -- uniscreen-sdma-va-run` to let the
+[guest resolve the GPU addresses](docs/optional-runtime.md#guest-gpu-addresses)
+and verify which command page the renderer submitted.
+Without a GPU, run `./djinn run -- vesper-sdma-memory-smoke` to check the
+adapter and `./djinn run -- uniscreen-sdma-guest-smoke` to test guest recovery.
+
+For a [standalone host preview](docs/optional-runtime.md#hosted-radeon-renderer),
+use `./djinn run -- uniscreen-radeon-run`. Linux owns the physical GPU
+and monitor in both modes.
 
 ## Design goals
 
@@ -168,17 +220,47 @@ it. Searches and changes to the view preserve the file's identity and history.
   exits successfully, [`echo`](docs/adr/0210-capture-linux-echo-output-and-exit.md)
   writes a line, and [`cat`](docs/adr/0211-copy-linux-standard-input-through-cat.md)
   copies binary and text input. General Linux applications remain unsupported.
-- The [Android NDK test](https://github.com/exec-software/exec-anomalous-tools-android-ndk/blob/main/README.md) runs x86-64 startup code
-  and a syscall in the guest. The [Android 16 linker test](docs/adr/0263-map-the-android-linker-additional-stacks.md)
+- The [Android NDK test](https://github.com/exec-software/exec-anomalous-tools-android-ndk/blob/a04c0371644f5ae6dec5b1510bfdc76171f9d9dd/README.md) runs x86-64 startup code
+  and a syscall in the guest. The [Android 16 linker test](docs/adr/0366-protect-bionic-libc-globals.md)
   sets up the initial thread, supplies 40 bytes from guest RDRAND and
   names the page used for Bionic's random state. The linker receives
-  48 KiB for additional stacks and asks to protect the first 16 KiB.
-  The guest holds that request. The dynamic program has yet to reach
-  its entry point. Anomalous cannot launch APKs.
-- The [Windows x64 test](https://github.com/exec-software/exec-anomalous-tools-windows-x64/blob/0fd9593327e2de4690392a9296e5e77105c33065/README.md#choose-a-program-after-boot)
+  48 KiB for additional stacks. The guest protects the first 16 KiB
+  and registers the remaining 32 KiB as the thread's alternate signal stack.
+  Bionic names that stack, makes 40 KiB of relocated data read-only
+  and names the next segment's 112 KiB zero-fill range `.bss`. It
+  protects 16 KiB of libc globals, reopens them for initialization
+  and makes them read-only again. The guest stops at `gettid()`.
+  The dynamic program has yet to enter. Anomalous cannot launch APKs.
+- Six x86-64 Mach-O profiles exercise Darwin calls from user
+  space. The [raw caller](https://github.com/exec-software/exec-anomalous-tools-darwin/blob/6185e6610318c714295665de7a0156e5f7b68fb4/README.md)
+  checks BSD registers. An assembly program and the public
+  [Dimension C11 client](https://github.com/exec-software/exec-anomalous-dimension/blob/e46fcbec022bf158c0943f943f8989ae846f7bda/code/tests/darwin.c)
+  link the [Ny runtime](https://github.com/exec-software/exec-anomalous-grimoire-darwin/tree/17b1ca2b2697e29cc5328f60f4f80d067b200226)
+  statically. A [fourth test](docs/optional-runtime.md#darwin-dynamic-linking)
+  runs the same C client with a separate dylib. Anomalous resolves its
+  three imports at load time and seals the pointer table.
+  The [startup test](docs/optional-runtime.md#darwin-library-startup) splits
+  the runtime across two libraries, rebases a local pointer and runs both
+  initializers in dependency order before entering C.
+  These four library callers check `EBADF` and retry on stdout.
+  The [discovery profile](docs/optional-runtime.md#darwin-image-discovery)
+  loads separate executables against the same two libraries. Its
+  [C main example](docs/optional-runtime.md#returning-from-darwin-c-main)
+  writes `Hello, Darwin!` and returns zero to the runtime. A second
+  [C example](docs/optional-runtime.md#multiple-writes-from-c) splits
+  that greeting across three calls. The Ny service handles each trap.
+  General macOS applications remain unsupported.
+- The [Windows x64 test](https://github.com/exec-software/exec-anomalous-tools-windows-x64/blob/main/README.md#run-getkey) runs
+  LTR Data's released `getkey.exe` in a separate user task. Its console
+  echo and exit status match Wine for all 95 printable ASCII characters.
+  [Build the loader once](https://github.com/exec-software/exec-anomalous-tools-windows-x64/blob/main/README.md#build-once-and-launch-a-separate-file)
+  and supply the executable after boot. A Ny task reads the complete
+  file and resolves five imports. The guest accepts one pinned release.
+  General Windows application loading remains open.
+- The [Windows x64 test](https://github.com/exec-software/exec-anomalous-tools-windows-x64/blob/922a25c42ecd379f3921da2ad6846f41ed09176c/README.md#choose-a-program-after-boot)
   boots [one disk](docs/djinn.md#choose-either-windows-program-on-one-disk)
   for two LTR Data utilities. Choose a program after boot and supply
-  the original executable. A Ny task [checks the file and resolves five imports](docs/adr/0270-share-windows-image-placement.md).
+  the original executable. A Ny task [checks the file and resolves five imports](docs/adr/0303-share-windows-image-placement.md).
   GetKey echoes a key and exits with the same status as Wine for all
   95 printable ASCII characters. ROT13 transforms 1–32 printable bytes.
   In [live mode](docs/djinn.md#interactive-rot13) you can see the first
@@ -196,7 +278,7 @@ it. Searches and changes to the view preserve the file's identity and history.
   within that limit before exiting normally on EOF. In
   [stream mode](docs/djinn.md#stream-rot13-until-eof), one ROT13 process
   handles successive lines until the sender closes input.
-  [Separate compiled clients](docs/adr/0269-close-windows-console-handles-independently.md)
+  [Separate compiled clients](docs/adr/0302-close-windows-console-handles-independently.md)
   test closing stdout and stderr independently and reporting invalid
   handles. General Windows application loading remains open.
 
@@ -209,6 +291,36 @@ See the [glossary](docs/nomenclature.md) for the full vocabulary.
 Start with [Anomalous Dimension](https://github.com/exec-software/exec-anomalous-dimension),
 the public application development kit. Each interface has a manifest that
 distinguishes tested operations from declarations.
+
+For small freestanding C and C++ programs, the opt-in
+[console profile](docs/adr/0294-run-reviewed-console-vessels.md) builds a
+Threshold disk from one reviewed Dimension ELF. Run
+`cargo xtask console-vessel-inspect "$ELF" "$SHA256"` to check the file
+or `cargo xtask console-vessel-image "$ELF" "$SHA256"` to also build
+`build/console-vessel-test.img`. Supply the approved lowercase digest of
+the complete file. Dimension's `vessel-run` command boots it in QEMU and
+verifies the transcript before returning the program's output and status.
+This development image grants only console write and exit.
+
+To run several reviewed programs in one boot, use the
+[post-boot console loader](docs/adr/0295-deliver-reviewed-console-programs-after-boot.md).
+`cargo xtask console-loader-image "$ELF1" "$HASH1" "$ELF2" "$HASH2"`
+writes `build/console-loader-test.img`. The disk contains the approved
+identities and layout metadata. Dimension's `vessel-launch` command sends
+the selected ELF files after the kernel requests them. The same program
+can run more than once. Each launch has a new user address space.
+Programs linked with Dimension's `--large` can share a catalog with
+compact programs. The [large map](docs/adr/0297-select-a-console-memory-layout-per-program.md)
+provides 32 KiB for code and constants, 8 KiB of zeroed state and a
+16 KiB arena. The [expanded map](docs/adr/0372-expand-the-reviewed-console-map.md)
+adds `--expanded` with 128 KiB of code and constants, 640 KiB of state,
+a 256 KiB arena and a 64 KiB stack. Only the post-boot loader accepts
+these two options. All three layouts can share one catalog.
+
+Put `--input FILE` immediately before an ELF in Dimension to supply that
+launch with a [private snapshot](docs/adr/0296-bind-a-snapshot-to-one-console-launch.md)
+of up to 64 KiB. Other launches receive no copy. An application can read
+the snapshot through `fopen("input", "rb")` with the Dimension library.
 
 The [source units](docs/source-units.md) include independently versioned
 vessels, Rust libraries, frame references, tooling, Oculus and Eidolon.
@@ -295,7 +407,25 @@ Make and an initialized `grimoire/matrix` submodule. See the
 and [application kit decision](docs/adr/0177-name-a-library-a-dimension-and-publish-the-kit-alongside.md)
 for the division of responsibilities.
 
-### Android and native checks
+### Darwin, Android and native checks
+
+With the [pinned guest SDK](docs/optional-runtime.md#pinned-guest-sdk),
+run `./djinn run -- darwin-application-smoke` to boot the Mach-O test at
+96 and 320 MiB. For the library caller, follow the
+[additional assembler setup](docs/optional-runtime.md#darwin-runtime)
+and run `./djinn run -- darwin-runtime-smoke`. To compile and boot the
+public header consumer, follow the [C11 setup](docs/optional-runtime.md#darwin-c-consumer)
+and run `./djinn run -- darwin-c-smoke`. With the same inputs, run
+`./djinn run -- darwin-dynamic-smoke` to test guest binding. Run
+`./djinn run -- darwin-startup-smoke` to check both library initializers
+and the rebased pointer. To run two external programs on one disk,
+follow the [discovery setup](docs/optional-runtime.md#darwin-image-discovery)
+and run `./djinn run -- darwin-discovery-smoke`. To build a freestanding
+C program and check its return to the runtime, follow the
+[main example](docs/optional-runtime.md#returning-from-darwin-c-main).
+The separate
+`./djinn run -- darwin-image-inspect` command
+checks the file format without an SDK or a guest boot.
 
 To exercise the ELF parser and the Android runtime planner on the host, run
 `cargo test --locked -p anomalous-elf-adapter --lib --features android_image`.

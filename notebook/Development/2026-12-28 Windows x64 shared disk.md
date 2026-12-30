@@ -7,7 +7,7 @@ status: measured
 
 # Windows x64 program selection on one disk
 
-[ADR 0271](../../docs/adr/0271-select-a-windows-program-after-boot.md)
+[ADR 0304](../../docs/adr/0304-select-a-windows-program-after-boot.md)
 adds one optional image for the same two published files used in
 the [placement comparison](2026-12-28%20Windows%20x64%20shared%20placement.md).
 This run used the freestanding SDK manifest

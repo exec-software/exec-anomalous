@@ -85,6 +85,36 @@ class AuditTests(unittest.TestCase):
             os.umask(previous_umask)
         return status, output.getvalue(), scans
 
+    @unittest.skipUnless(os.getenv("ANOMALOUS_TEST_GITLEAKS"), "optional pinned scanner check")
+    def test_beholdd_public_header_digest_matches_only_its_two_records(self):
+        scanner = os.environ["ANOMALOUS_TEST_GITLEAKS"]
+        version = subprocess.check_output([scanner, "version"], text=True)
+        self.assertEqual(version.strip().removeprefix("v"), audit.SCANNER_VERSION)
+        config = Path(audit.__file__).resolve().parents[1] / ".gitleaks.toml"
+        folder = self.exported / "vessels/beholdd/tools/hip"
+        folder.mkdir(parents=True)
+        # The reviewed public checksum in both September qualification reports.
+        digest = "0c2270e8f18150798e969daec4838ef84d0bc761394ecc933268e8eda149b37e"
+        line = "hip_runtime_api_header_sha256=" + digest
+        expected = set()
+        for kind in ("results", "static"):
+            path = folder / f"graph-replay-{kind}-2026-09-08.md"
+            path.write_text(f"{line}\n{line}\n{line[:-1]}0\nother_{line}\n")
+            expected.update((path, number) for number in (3, 4))
+        for path in (folder / "other.md", self.exported / "graph-replay-static-2026-09-08.md"):
+            path.write_text(line + "\n")
+            expected.add((path, 1))
+
+        self.reports.mkdir(mode=0o700)
+        self.assertEqual(
+            audit.run_scan(scanner, "dir", self.exported, config, self.reports),
+            (1, len(expected)),
+        )
+        findings = json.loads((self.reports / "dir.json").read_text())
+        self.assertEqual(
+            {(Path(row["File"]), row["StartLine"]) for row in findings}, expected
+        )
+
     def test_snapshot_includes_tracked_and_untracked_but_not_untracked_ignored(self):
         (self.repository / ".gitignore").write_text("*.local\n")
         (self.repository / "tracked.local").write_text("tracked\n")
@@ -191,14 +221,18 @@ class AuditTests(unittest.TestCase):
 
     def test_mounted_guest_unit_is_exported_and_verified_like_its_own_project(self):
         self.add_reviewed_gitlinks()
+        # The driver and the other projects can advance independently.
+        from source_units import unit_version
+
         name = "vesper/radeon"
+        release = unit_version(name)
         path = self.repository / name
         self.git("-C", name, "init", "--quiet", "--template=")
-        (path / "version").write_text("v1-rc.1\n")
+        (path / "version").write_text(release + "\n")
         # A guest unit declares its own bare project name, not this
         # repository's anomalous-grimoire identity.
         (path / "djinn.radeon.nildata").write_text(
-            '  schema is "djinn.project.v1"\n  name is "radeon"\n  version is "v1-rc.1"\n'
+            f'  schema is "djinn.project.v1"\n  name is "radeon"\n  version is "{release}"\n'
         )
         (path / "driver.ny").write_text("# fixture\n")
         self.git("-C", name, "add", ".")
@@ -211,8 +245,45 @@ class AuditTests(unittest.TestCase):
             records = {item["file"]: item for item in audit.snapshot(self.repository, self.exported)}
             self.assertEqual(records[name + "/.gitlink"]["state"], "initialized-gitlink")
             self.assertIn(name + "/driver.ny", records)
+            with patch("source_units.unit_version", return_value=release + "-stale"):
+                with self.assertRaisesRegex(ValueError, "unexpected package identity or version"):
+                    audit.snapshot(self.repository, self.exported)
             (path / "driver.ny").write_text("# changed\n")
             with self.assertRaisesRegex(ValueError, "save changes"):
+                audit.snapshot(self.repository, self.exported)
+
+    def test_covenant_rite_and_vessel_keep_independent_package_identities(self):
+        from source_units import unit_version
+
+        self.add_reviewed_gitlinks()
+        revisions = {}
+        rite = "rite/covenant-plan"
+        vessel = "vessels/covenant"
+
+        def commit(name, project):
+            path = self.repository / name
+            release = unit_version(name)
+            (path / "version").write_text(release + "\n")
+            (path / f"djinn.{path.name}.nildata").write_text(
+                f'  schema is "djinn.project.v1"\n  name is "{project}"\n  version is "{release}"\n'
+            )
+            self.git("-C", name, "add", ".")
+            self.git("-C", name, "commit", "--quiet", "-m", "unit")
+            revisions[name] = self.git("-C", name, "rev-parse", "HEAD").decode().strip()
+            self.git("update-index", "--cacheinfo", f"160000,{revisions[name]},{name}")
+
+        for name in (rite, vessel):
+            self.git("-C", name, "init", "--quiet", "--template=")
+            commit(name, Path(name).name)
+        with patch.dict(audit.PINNED_GITLINKS, revisions):
+            files = {item["file"] for item in audit.snapshot(self.repository, self.exported)}
+            self.assertIn(f"{rite}/djinn.covenant-plan.nildata", files)
+            self.assertIn(f"{vessel}/djinn.covenant.nildata", files)
+
+        # A reviewed revision still has to identify the expected component.
+        commit(rite, "covenant")
+        with patch.dict(audit.PINNED_GITLINKS, revisions):
+            with self.assertRaisesRegex(ValueError, "identity or version"):
                 audit.snapshot(self.repository, self.exported)
 
     def test_untracked_name_resembling_an_index_record_is_scanned_verbatim(self):

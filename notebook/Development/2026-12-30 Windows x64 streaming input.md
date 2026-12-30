@@ -14,7 +14,7 @@ It committed 34,832 bytes, read EOF and exited 0. The final accounting
 across the six runs, including the native checks, recorded 8,219 calls,
 8,213 commits, 4,101 console writes and 4,098 deliveries.
 
-[Run the example](../../docs/djinn.md#stream-rot13-until-eof) · [ADR 0278](../../docs/adr/0278-stream-windows-console-input.md)
+[Run the example](../../docs/djinn.md#stream-rot13-until-eof) · [ADR 0383](../../docs/adr/0383-stream-windows-console-input.md)
 
 ## One disk, two accelerators
 

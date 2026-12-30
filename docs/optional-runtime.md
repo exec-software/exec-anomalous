@@ -44,6 +44,320 @@ assembler, linker, matching native archive and SDK manifest. The
 [native test](https://github.com/exec-software/exec-anomalous-grimoire-eidolon/blob/main/tests/test_ny_native_cli.py) verifies the
 manifest and the files it names.
 
+## Pinned guest SDK
+
+The Ny rite vessel, Uniscreen and the [Darwin veil](https://github.com/exec-software/exec-anomalous-tools-darwin/blob/6185e6610318c714295665de7a0156e5f7b68fb4/README.md)
+all read `runtime/` at the Anomalous root, independently of the host
+override `NY_RUNTIME_DIR`. The [artifact checker](../tools/xtask/src/ny_vessel_artifact.rs)
+expects manifest SHA-256
+`5ce04b9c771b5f2e159336433cecdd075eea1b35753401950a6f6e0da93d9551`
+and checks the compiler, interpreter, assembler and freestanding archive
+individually. The matching manifest records clean NIL Framework revision
+`8445a2de58d4b0b26d15faa13a4444c97dc6d607`. The Darwin guest build uses
+the same checks through `./djinn run -- darwin-application-smoke`.
+
+## Darwin runtime
+
+The raw Darwin test above needs only the vessel SDK. The library test
+adds GNU Make, GNU binutils and a second NIL assembler capable of
+exporting a callable Ny function without a program entry. Leave
+`runtime/` intact. The following commands use the tested NIL Framework
+revision and LLVM 18.1.3 on x86-64 Linux. Run them from the Anomalous root.
+
+```sh
+git clone https://github.com/exec-software/exec-nilf.git ../nil-darwin
+git -C ../nil-darwin checkout --detach 8ca1ef5d4fd177c39d0cf52c877ba5c23417c47b
+git -C ../nil-darwin submodule update --init --recursive
+cmake -S ../nil-darwin -B ../nil-darwin-build -G Ninja \
+    -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=clang \
+    -DCMAKE_CXX_COMPILER=clang++ -DLLVM_DIR=/usr/lib/llvm-18/lib/cmake/llvm \
+    -DNIL_ENABLE_LLVM=ON -DBUILD_TESTING=ON
+cmake --build ../nil-darwin-build --target nilassembler
+export ANOMALOUS_DARWIN_NILASSEMBLER="$PWD/../nil-darwin-build/bin/nilassembler"
+make -C grimoire/darwin check NILCOMPILER="$PWD/runtime/nilcompiler" \
+    NILASSEMBLER="$ANOMALOUS_DARWIN_NILASSEMBLER" OUT="$PWD/build/darwin-host-check"
+./djinn run -- darwin-runtime-smoke
+./djinn run -- verify-darwin-runtime-log build/qemu_darwin_runtime_96M.log
+```
+
+The host harness exercises only the result function. The boot test
+builds `build/darwin-runtime/fixture.macho` and embeds it in
+`build/darwin-runtime-test.img`. To build without booting, run
+`./djinn run -- darwin-runtime-image`. The assembler path is explicit.
+The host and the kernel each check the 408 resolved bytes against
+`30682c437f0df18f7d120d3206ef4ebf8a838bf319e2b33c677f1847c316b33b`.
+An SDK or linker producing different bytes needs review before use.
+The [design record](adr/0310-link-an-independent-darwin-runtime.md)
+describes the expected results and single-thread limit.
+
+## Darwin C consumer
+
+Use the export-capable assembler built above and the original vessel
+SDK. This test adds Clang, LLD and LLVM tools from LLVM 18.1.3, plus
+two pinned source files from the public Dimension kit. No Apple SDK,
+runtime libraries or operating system image are used. From the root
+of Anomalous, run the following commands.
+
+```sh
+git clone https://github.com/exec-software/exec-anomalous-dimension.git ../dimension-darwin
+git -C ../dimension-darwin checkout --detach e46fcbec022bf158c0943f943f8989ae846f7bda
+export ANOMALOUS_DARWIN_DIMENSION="$PWD/../dimension-darwin"
+export LLVM_BIN=/usr/lib/llvm-18/bin
+./djinn run -- darwin-c-smoke
+./djinn run -- verify-darwin-c-log build/qemu_darwin_c_96M.log
+./djinn run -- verify-darwin-c-log build/qemu_darwin_c_320M.log
+```
+
+The kit can also [verify the guest against its public interface](https://github.com/exec-software/exec-anomalous-dimension/blob/e46fcbec022bf158c0943f943f8989ae846f7bda/code/interop/darwin/readme.md#boot-the-c-consumer).
+With `jq` available, run the following command from the Anomalous root.
+It compiles the C source independently, repeats both boots, replays the
+logs and compares the object and final image with the kit's evidence.
+
+```sh
+ANOMALOUS_ROOT="$PWD" make -C "$ANOMALOUS_DARWIN_DIMENSION" darwin-guest
+```
+
+To build without booting, run `./djinn run -- darwin-c-image`. The
+`build/darwin-c/` directory contains the compiled `consumer.o`, the
+Mach-O archive `libanomalous_darwin_macho.a`, the private linker output
+`linked.macho` and the final guest `fixture.macho`. Only the final file
+is embedded in `build/darwin-c-test.img`. The build verifies the source,
+object and link digests and stops on a mismatch. The guest checks the
+payload independently. See [ADR 0311](adr/0311-run-the-darwin-dimension-c-consumer.md)
+for the required frame and symbol layout.
+
+## Darwin dynamic linking
+
+Use the same compiler, separate NIL assembler, LLVM tools and Dimension
+checkout as the [static C test](#darwin-c-consumer). From the Anomalous
+root, build and boot the two files with the following commands.
+
+```sh
+./djinn run -- darwin-dynamic-smoke
+./djinn run -- verify-darwin-dynamic-log build/qemu_darwin_dynamic_96M.log
+./djinn run -- verify-darwin-dynamic-log build/qemu_darwin_dynamic_320M.log
+"$LLVM_BIN/llvm-objdump" --macho --dyld-info build/darwin-dynamic/consumer.macho
+"$LLVM_BIN/llvm-objdump" --macho --exports-trie build/darwin-dynamic/libanomalous_darwin.dylib
+```
+
+Use `./djinn run -- darwin-dynamic-image` for a build without QEMU.
+The disk is `build/darwin-dynamic-test.img`. The two original files
+under `build/darwin-dynamic/` are embedded intact. The executable still
+has three binds on disk. The guest's `bound` event gives their resolved
+addresses before the C client runs. The later `runtime` event must
+identify the caller as `c11-dynamic`. The static and dynamic transcript
+verifiers reject each other's records.
+
+The [Dimension kit](https://github.com/exec-software/exec-anomalous-dimension/blob/e46fcbec022bf158c0943f943f8989ae846f7bda/code/interop/darwin/readme.md#executable-with-one-dynamic-library)
+can check the public interface against both linked files. With `jq`
+installed, run this command from the same Anomalous checkout.
+
+```sh
+ANOMALOUS_ROOT="$PWD" make -C "$ANOMALOUS_DARWIN_DIMENSION" darwin-dynamic-guest
+```
+
+The [loader decision](adr/0312-bind-the-darwin-c-client-to-a-dylib.md)
+covers one fixed pair. No Apple SDK, shared cache or dyld binary is
+required. Changes to either file require review of both the independent
+digest checks and the mapped layout.
+
+## Darwin library startup
+
+Use the [C11 environment](#darwin-c-consumer) with the same NIL and LLVM
+tools. Run these commands from the Anomalous root.
+
+```sh
+./djinn run -- darwin-startup-smoke
+./djinn run -- verify-darwin-startup-log build/qemu_darwin_startup_96M.log
+./djinn run -- verify-darwin-startup-log build/qemu_darwin_startup_320M.log
+for file in build/darwin-startup/consumer.macho build/darwin-startup/*.dylib
+do
+    "$LLVM_BIN/llvm-objdump" --macho --dyld-info "$file"
+done
+```
+
+Use `./djinn run -- darwin-startup-image` to build
+`build/darwin-startup-test.img` without booting it. The three original
+files remain under `build/darwin-startup/`. The executable lists
+`libanomalous_darwin.dylib` before `libanomalous_reply.dylib`. Since
+the first library imports the Ny function from the second, reply must
+initialize first. Its local pointer moves from `0x3b0` to `0x1000063b0`.
+
+Check the `bound` record for the three C imports and the `initialized`
+record for the Ny target, rebased pointer, both initializer PCs and
+the marker observed on the user stack. The runtime record identifies
+`c11-startup`. Both runs must report errno 9 after the failed write,
+ten bytes on retry, exit status zero and restored resources.
+
+The [Dimension check](https://github.com/exec-software/exec-anomalous-dimension/blob/e46fcbec022bf158c0943f943f8989ae846f7bda/code/interop/darwin/readme.md#executable-with-two-dynamic-libraries)
+independently compiles the C object, checks all four imports, the
+initializer records and the rebase, then replays both logs. With
+`jq` installed, run it from the same checkout.
+
+```sh
+ANOMALOUS_ROOT="$PWD" make -C "$ANOMALOUS_DARWIN_DIMENSION" darwin-startup-guest
+```
+
+To exercise the parser with both real file sets, build the
+[single-library guest](#darwin-dynamic-linking) too, then run the
+adapter's opt-in tests.
+
+```sh
+DARWIN_PAIR_DIR="$PWD/build/darwin-dynamic" \
+DARWIN_STARTUP_DIR="$PWD/build/darwin-startup" \
+cargo test --locked -p anomalous-macho-adapter --features darwin_startup --test linked -- --ignored
+```
+
+[ADR 0313](adr/0313-initialize-darwin-library-dependencies.md) describes
+the private startup convention and the limits of this two-library graph.
+
+## Darwin image discovery
+
+Start with the [C11 environment](#darwin-c-consumer). Use a Dimension
+revision that includes both public clients. From the Anomalous root,
+run the following commands with a clean kit checkout.
+
+```sh
+git -C "$ANOMALOUS_DARWIN_DIMENSION" fetch origin codex/darwin-discovery
+git -C "$ANOMALOUS_DARWIN_DIMENSION" checkout --detach 2c2088af9847ed9cf75d05a08a14ce8832c73d6b
+./djinn run -- darwin-discovery-smoke
+for ram in 96M 320M
+do
+    ./djinn run -- verify-darwin-discovery-log build/darwin-startup/consumer.macho \
+        "build/qemu_darwin_discovery_direct_${ram}.log"
+    ./djinn run -- verify-darwin-discovery-log build/darwin-discovery/consumer.macho \
+        "build/qemu_darwin_discovery_transitive_${ram}.log"
+done
+```
+
+The direct client prints `anomalous`. The second prints `relocated`.
+It imports only `_write` and `__exit` from bindings. The guest still
+finds reply through bindings and runs reply's initializer first.
+Each live discovery log has 24 records, including six reports from the
+kernel's network checks with no NIC attached. Replay also accepts older
+18-record logs that predate those checks.
+
+Compare the `discovered` records across the two memory sizes. All three
+bases must move, while the client digest stays the same. Swapping the
+programs during log replay must fail. Keep the two checked libraries
+in `build/darwin-discovery/` for replay.
+
+With `jq` installed, the [Dimension harness](https://github.com/exec-software/exec-anomalous-dimension/blob/2c2088af9847ed9cf75d05a08a14ce8832c73d6b/code/interop/darwin/readme.md#two-external-programs-on-one-disk)
+also checks both C objects, the two graphs, the contents of the disk
+and rejection of logs for the wrong executable or profile.
+
+```sh
+ANOMALOUS_ROOT="$PWD" make -C "$ANOMALOUS_DARWIN_DIMENSION" darwin-discovery-guest
+```
+
+Use `./djinn run -- darwin-discovery-image` to package the catalog disk
+alone. To try a separate program, follow the runtime's
+[example and link instructions](https://github.com/exec-software/exec-anomalous-grimoire-darwin/blob/93e2377574ffc3664dea39d24b6873d5b6e8182c/readme.md#link-a-separate-c-object).
+For example, compile the example with `-O2` in place of `-Os` to exercise
+the 16-byte code alignment. With LLVM 18.1.3 the entry offset changes
+from `0x3f8` to `0x400`. From the Anomalous root, set `program` to the
+resulting absolute path.
+
+```sh
+./djinn run -- darwin-discovery-run "$program"
+./djinn run -- verify-darwin-discovery-log "$program" build/qemu_darwin_discovery_external_96M.log
+```
+
+The run command builds the same catalog profile and supplies the raw
+program at boot. The demo uses the project's entry shim, a ten-byte
+constant, a failed write to descriptor -1, a retry to stdout and
+`_exit(0)`. Use only test inputs you intend to execute in the guest.
+[ADR 0314](adr/0314-discover-darwin-images-at-boot.md) explains the
+bounded loader and the distinction between file identity and trust.
+
+## Returning from Darwin C main
+
+The [Dimension example](https://github.com/exec-software/exec-anomalous-dimension/blob/a4b7c34db09958044ef1ae6564895294d3ca9e0b/code/tests/darwin_main.c)
+calls `write` once and returns from `int main(void)`. The runtime runs both
+initializers, calls C and forwards the result to `_exit`. The program
+prints `Hello, Darwin!` followed by a newline.
+
+Start with the [C11 environment](#darwin-c-consumer) and install `jq`.
+Use a clean Dimension checkout. From the Anomalous root, select the
+tested kit revision and run its guest check.
+
+```sh
+git -C "$ANOMALOUS_DARWIN_DIMENSION" fetch origin a4b7c34db09958044ef1ae6564895294d3ca9e0b
+git -C "$ANOMALOUS_DARWIN_DIMENSION" checkout --detach a4b7c34db09958044ef1ae6564895294d3ca9e0b
+ANOMALOUS_ROOT="$PWD" make -C "$ANOMALOUS_DARWIN_DIMENSION" darwin-main-guest
+```
+
+The harness compiles the C object, checks that its only import is
+`_write`, links it with the runtime and verifies both 96 and 320 MiB
+boots. In `build/qemu_darwin_discovery_external_96M.log`, look for
+a 15-byte `write`, a `returned` record with two distinct return
+addresses, then a zero exit status. The `runtime` record must report
+`c11-main` and zero errno on both observations. The harness also rejects
+a mismatched executable and an attempt to replay this as a startup log.
+
+To keep an executable of your own, compile a freestanding C object
+using the [runtime build instructions](https://github.com/exec-software/exec-anomalous-grimoire-darwin/blob/8cd88102d9f132937c26bdab2eb15c2213c7ec14/readme.md#link-a-returning-c-main).
+Set `object` to its absolute path. Run these commands from Anomalous.
+
+```sh
+make -C grimoire/darwin link-main CLIENT_OBJECT="$object" OUT="$PWD/build/darwin-main" \
+    NILCOMPILER="$PWD/runtime/nilcompiler" NILASSEMBLER="$ANOMALOUS_DARWIN_NILASSEMBLER"
+program="$PWD/build/darwin-main/consumer.macho"
+./djinn run -- darwin-discovery-run "$program"
+./djinn run -- verify-darwin-discovery-log "$program" build/qemu_darwin_discovery_external_96M.log
+```
+
+Use one static constant array containing 1 to 256 output bytes plus a
+trailing NUL. Write the entire payload to descriptor 1, excluding the
+terminator, and return zero. This test supplies no arguments, environment
+or general libc. Use only programs you intend to execute.
+[ADR 0368](adr/0368-run-a-returning-darwin-c-main.md) describes the
+two stack observations and the limits of the check.
+
+## Multiple writes from C
+
+The [three-call client](https://github.com/exec-software/exec-anomalous-dimension/blob/0cd5edad72f62a14f455c58406b0cea98827503c/code/tests/darwin_writes.c)
+prints the same greeting as the [one-call example](#returning-from-darwin-c-main).
+The calls write `Hello, `, `Darwin` and `!\n`. The client checks each
+result before making the next call.
+
+Use the [C11 environment](#darwin-c-consumer), `jq` and a clean kit
+checkout. From the Anomalous root, run the following commands.
+
+```sh
+git -C "$ANOMALOUS_DARWIN_DIMENSION" fetch origin 0cd5edad72f62a14f455c58406b0cea98827503c
+git -C "$ANOMALOUS_DARWIN_DIMENSION" checkout --detach 0cd5edad72f62a14f455c58406b0cea98827503c
+ANOMALOUS_ROOT="$PWD" make -C "$ANOMALOUS_DARWIN_DIMENSION" darwin-writes-guest
+jq -s '[.[] | select(.event == "kernel.darwin_application_test.write") | .value]' \
+    build/qemu_darwin_discovery_external_96M.log
+```
+
+Expect `[7, 6, 2]` at both 96 and 320 MiB. Each log has 28 records
+with four traps, three replies, one exit and zero errno. The kit
+checks the slice addresses, the output from each call and the
+return to the runtime.
+
+The [four-call client](https://github.com/exec-software/exec-anomalous-grimoire-darwin/blob/3e47ff532c6ad67051f893396bb52493d9c2045f/test_writes.c)
+writes `split and repeat` and a newline twice. It reads the errno
+cell after every write. This adds a direct import from the reply
+library. Running another external program replaces the two external
+logs, so copy them first if you want to keep both runs.
+
+```sh
+make -C grimoire/darwin check-main OUT="$PWD/build/darwin-writes" \
+    NILCOMPILER="$PWD/runtime/nilcompiler" NILASSEMBLER="$ANOMALOUS_DARWIN_NILASSEMBLER"
+program="$PWD/build/darwin-writes/writes/consumer.macho"
+./djinn run -- darwin-discovery-run "$program"
+./djinn run -- verify-darwin-discovery-log "$program" build/qemu_darwin_discovery_external_320M.log
+```
+
+A returning client can issue one to eight writes to descriptor 1
+and emit up to 256 bytes in total. Each call takes the next nonempty
+slice of the same constant array. Once the payload is complete the
+client can start again at offset zero. Finish the last pass before
+returning zero. See [ADR 0375](adr/0375-resume-a-darwin-caller-after-each-write.md)
+for the call and replay checks.
+
 ## Uniscreen guest
 
 Run `./setup.sh --components` to initialize the workspace with the
@@ -61,17 +375,26 @@ a separate [generation pin](../tools/xtask/src/ny_object_artifact.rs).
 
 The Windows planners use the same verifier. Run
 `cargo xtask ny-vessel-sdk-path` to check the installation and print its
-resolved directory. To build Uniscreen, run the following commands from
-the Anomalous root.
+resolved directory.
+
+The Uniscreen image also needs `clang-18` on PATH. The build asks the
+pinned assembler to emit LLVM IR and uses the host compiler to optimize
+that IR for the workspace's 256 KiB executable allocation. Both objects
+must pass the same import check. Clang is separate from the verified NIL
+generation. See [ADR 0268](adr/0268-fit-guest-card-motion-in-the-workspace.md).
+
+Check the installed generation and build the guest from the Anomalous root.
 
 ```sh
 cargo xtask ny-vessel-sdk-path
+sha256sum runtime/manifest.json
+clang-18 --version
 ./djinn run -- ny-vessel-inspect
 ./djinn run -- uniscreen-image
 ```
 
 Uniscreen targets compile without the standard library and reject a changed
-toolchain or unexpected native imports. The Linux preview uses a
+toolchain or unexpected native imports. The separate Oculus Linux preview uses a
 [separate host SDK](https://github.com/exec-software/exec-anomalous-grimoire-oculus/blob/main/readme.md#dependencies).
 
 Public Anomalous and NIL Framework GitHub releases currently lack an SDK
@@ -79,6 +402,243 @@ archive for the generation required by the artifact checker. If you already
 have it, install it in `runtime/` and run the verifier above. After
 `./setup.sh`, you can boot the [Rust workspace demo](../readme.md#boot-in-qemu)
 without this SDK.
+
+### Built-in canvas shader
+
+The booted desktop renders [Ember tide](adr/0374-render-ember-tide-on-uniscreen.md)
+on CPU without any extra runtime. The hosted renderer and QEMU queue
+use the pinned Vesper compute shader. Keep Oculus, the workspace service
+and Radeon at their matching pins when building a guest and host.
+Only the phase and theme cross the private drawing interface. The host
+keeps physical GPU ownership and Threshold scans out the guest frame.
+
+## Hosted Radeon renderer
+
+Start with the [Uniscreen guest](#uniscreen-guest) prerequisites. On
+x86-64 Linux add a C11 compiler, pkg-config, the development headers for
+libepoxy and SDL 2.0.18 or newer, and Mesa with surfaceless EGL. The
+compute shaders require OpenGL 4.5 and `GL_ARB_gpu_shader_int64`.
+The checked image build supplies the Ny object and freestanding runtime
+for all three commands. Run only from a trusted checkout.
+
+```sh
+./djinn run -- uniscreen-radeon-smoke
+./djinn run -- uniscreen-radeon-run
+./djinn run -- uniscreen-radeon-reference
+```
+
+The first command selects a Radeon context and compares each pixel with
+the CPU rows. The second opens one interactive SDL window. Press **S**,
+**Down** twice and **Enter** to check the renderer in Display. Press
+**Esc** then **Q** to quit. The third forces Mesa software for the same
+comparison. Hardware mode must fail under `LIBGL_ALWAYS_SOFTWARE=1`.
+The host controls scanout. See [ADR 0269](adr/0269-render-the-uniscreen-guest-on-a-hosted-radeon.md).
+
+To compare the physical GPU with independent QEMU captures, use fresh
+directories. Keep these local. The GPU check refuses to overwrite a file.
+
+```sh
+gpu=$(mktemp -d)
+guest=$(mktemp -d)
+ANOMALOUS_RADEON_CAPTURE="$gpu" ./djinn run -- uniscreen-radeon-smoke
+ANOMALOUS_UNISCREEN_CAPTURE="$guest" ./djinn run -- uniscreen-smoke
+for frame in cards-stage cards-reverse cards-free cards-enabled; do
+    cmp "$gpu/$frame.ppm" "$guest/$frame.ppm" || exit 1
+done
+```
+
+## Booted Uniscreen renderer
+
+Use the [hosted renderer prerequisites](#hosted-radeon-renderer) plus
+GNU objcopy, Linux memfd support, Python 3, QEMU x86-64 with Q35 and ivshmem-plain,
+an ISA serial device with a socket backend, and a GTK display for interactive use.
+Headless checks need no GTK session.
+Use a trusted host and checkout. The renderer receives drawing commands
+and can see the desktop pixels.
+
+```sh
+./djinn run -- uniscreen-queue-run
+./djinn run -- uniscreen-queue-smoke
+./djinn run -- uniscreen-queue-reference
+```
+
+Each command builds the separate `build/uniscreen-queue-dev.img`.
+Use `uniscreen-queue-image` to build it alone. Booting it without the
+launcher uses CPU vectors. The launcher requires the requested renderer
+at startup. For a machine without a Radeon, use the explicit Mesa
+reference check or launch the ordinary desktop with `uniscreen-run`.
+
+Press **S**, **Down** twice and **Enter**. The [Display inlay](adr/0373-show-the-live-uniscreen-display-path.md)
+shows the current desk in miniature. Look for **QEMU standard VGA** and
+the path **Radeon → OpenGL → Threshold**. The software reference shows
+**Mesa**. A CPU-only boot shows **Oculus → Direct → Threshold**.
+If the queue retires while Display is open, the transfer stage changes
+to **CPU fallback** without waiting for input.
+Press **Esc** then **Q** to return to the guest shell. Close the QEMU
+window to release both processes. Restart the VM to obtain a fresh queue.
+
+The launcher gives [Vesper a private wake channel](adr/0357-wake-the-queued-desktop.md).
+In the guest log, `workspace.queue_ready` reports `irq3` when the guest
+can use COM2. A true `woke` on `workspace.queue_complete` means that
+the handler received data during that wait. A result can arrive before
+the guest sleeps, or a timer can wake it first. Neither case needs a byte.
+To compare with the original path, pass `--timer-only` to
+`scripts/uniscreen-queue.py` with an existing renderer binary. This also
+works with a renderer built before the optional `--wake-fd` argument.
+
+Look for `Vesper queue final paint packs RGB8` in the renderer log.
+The [last paint pass](adr/0280-use-gpu-packed-rgb-for-uniscreen.md)
+packs RGB8 directly in guest row order. The host keeps the alpha bytes
+private. The linked renderer and intermediate blur passes keep RGBA.
+
+The guest [copies the complete payload directly into private memory](adr/0293-stage-queued-rgb8-directly.md).
+It checks the receipt on both sides of the copy. A changed receipt
+discards the frame before the first display write.
+
+On a matching 24-bit Q35 display, the guest
+[writes eight pixels in three 64-bit transfers](adr/0359-widen-queued-framebuffer-transfers.md)
+when the base and row pitch are eight-byte aligned. Four-byte alignment
+keeps the [32-bit transfers](adr/0281-present-queued-rgb8-in-aligned-words.md).
+It then reads back the entire frame before reporting
+`workspace_service.frame_presented`. CPU replay and other framebuffer
+layouts retain the ordinary presenter. If a display comparison fails,
+the workspace withdraws with reason `frame_readback`. Its frame count
+includes only previously verified frames. A renderer timeout follows
+the separate CPU replay path.
+
+The headless commands boot the same image first without the device,
+then with the requested renderer. They compare every rendered frame
+with CPU rows on the host, check for opaque alpha and compare complete
+guest scanouts, including free-card resizing and the palette. The
+renderer and transfer values and the transfer icon have separate pixel
+checks. Every other pixel must match the CPU frame. Stopping the
+renderer as Display opens forces the guest to replay the pending scene.
+The test checks the new status before resuming the renderer, observes
+its late reply and checks further input, Display and shell recovery.
+Set `ANOMALOUS_QEMU_ACCEL=kvm` or `tcg` to choose the CPU backend. Set
+`ANOMALOUS_UNISCREEN_CAPTURE` to an existing directory to keep the QMP
+captures.
+
+[ADR 0271](adr/0271-queue-booted-uniscreen-scenes.md) describes the
+fixed machine and the private protocol. Linux retains the physical
+adapter and monitor. The guest still stages and presents a 1024 × 768
+RGB8 frame through Threshold.
+
+## Radeon SDMA readback
+
+The [booted workspace](adr/0274-direct-radeon-readback-from-the-guest.md)
+chooses one of two logical copy destinations per scene. Vesper validates
+that choice and submits a matching private command. Keep the OS, workspace
+service and Vesper Radeon at the pinned revisions. The launcher requires
+the selected profile and the supervisor checks the receipt before presentation.
+
+Start with the checks that need no physical GPU or libdrm.
+
+```sh
+./djinn run -- vesper-sdma-policy-smoke
+./djinn run -- uniscreen-sdma-guest-smoke
+```
+
+The packet check uses the NIL SDK, a C compiler and binutils. It exercises
+the strict VM, native adapter, transfer ordering and guest entry. The guest check also needs
+the Uniscreen build tools, GNU objcopy, Linux memfd, Python 3 and QEMU
+with Q35, ivshmem-plain and socket-backed ISA serial. It boots a CPU
+reference. A simulated peer supplies two known frames for each of SDM1
+and SDM2 with early, duplicate and missing wake bytes. Two more boots
+omit COM2. The peer replies with the wrong SDM1
+destination and, separately, the wrong SDM2 command page with a correct
+slot. Both guests must retire the queue with `sdma_receipt` and match the
+reference desk and following tab change byte for byte.
+
+With libdrm and libdrm_amdgpu development headers and pkg-config, check
+the [mapping lifecycle](adr/0275-scope-sdma-mappings-to-one-copy.md)
+without a GPU, render node, display server or QEMU.
+
+```sh
+./djinn run -- vesper-sdma-memory-smoke
+```
+
+This links the same freestanding Ny policy and host adapter to a simulated
+DRM device. It changes each of the 36 layout and command words, tests
+failures during setup and rollback, and interrupts the transfer at each
+step. The [Ny transfer policy](adr/0278-require-cpu-release-before-presentation.md)
+runs in the hosted Vesper renderer. It allows a temporary CPU mapping of
+the active destination only after the last GPU unmap. A missing address
+or an unconfirmed CPU release prevents publication.
+
+On the reference Radeon 8060S with SDMA 6.1.1, use the [QEMU setup](#booted-uniscreen-renderer)
+above plus the libdrm and libdrm_amdgpu development packages. Mesa must
+expose the EGL device's render node, `GL_EXT_memory_object` and
+`GL_EXT_memory_object_fd`. Run as a normal user with access to that
+render node and the PCI identification words in sysfs.
+
+Inspect the active EGL device without building a guest or submitting a copy.
+The first command checks the cleanup path with simulated EGL. The second
+opens a temporary surfaceless context and uses a read-only render descriptor.
+
+```sh
+./djinn run -- vesper-sdma-smoke
+./djinn run -- vesper-sdma-probe
+```
+
+Exit 0 means the profile is eligible for an attempt. Exit 3 means the
+profile was refused and resources were released. For example,
+`pci_subsystem_unavailable` indicates an all-ones live PCI subsystem word.
+An earlier Linux enumeration cannot substitute for that word.
+
+Use `./djinn run -- uniscreen-sdma-prefer-run` for an opt-in launch.
+A clean refusal selects ordinary OpenGL readback. Collection and cleanup
+errors stop the launch. An eligible result selects SDM1 and the new renderer
+rechecks its own device. There is no retry after selection. Both strict
+launchers still require their requested SDMA mode.
+
+```sh
+./djinn run -- uniscreen-sdma-smoke
+./djinn run -- uniscreen-sdma-run
+```
+
+The hardware check starts with the simulated memory tests. Three separate
+test renderers then withhold the successful fence, final GPU unmap and
+CPU unmap results in turn. Each expected error must preserve the previous
+receipt and pixels and be followed by five matching CPU scanouts. The
+unmap tests check mapping permissions, ranges and the order of real
+driver calls. The regular renderer checks alternating `sdma_slot` values in
+`workspace.queue_complete` events and the guest's handling of a late reply.
+Use `ANOMALOUS_QEMU_ACCEL=kvm` and `ANOMALOUS_QEMU_ACCEL=tcg` to repeat
+the boots with each guest CPU backend.
+
+Look for `Vesper SDMA Ny lifecycle, per-copy CPU mappings enabled`, then
+`Vesper SDMA 6.1.1 ready, two full copies verified` in the host terminal.
+**Settings → Display** shows **Radeon → SDMA → Threshold**. The
+transfer detail identifies **SDM1** for host-selected addresses and
+**SDM2** for guest-selected addresses. Confirm physical copies in the
+renderer log. Unsupported hardware or software GL fails startup. Use
+the standard queue or CPU launcher on other machines. Close QEMU and check the copy count and teardown message.
+See [ADR 0273](adr/0273-use-radeon-sdma-for-queued-readback.md) for the
+ownership and recovery boundaries.
+
+### Guest GPU addresses
+
+To run the [guest-translated profile](adr/0276-verify-guest-gpu-addresses.md)
+on the same 8060S, use these targets.
+
+```sh
+./djinn run -- uniscreen-sdma-va-smoke
+./djinn run -- uniscreen-sdma-va-run
+```
+
+The booted Ny driver resolves source, destination and command ranges.
+The renderer must announce `Vesper SDMA guest VA reserved, relocation disabled`.
+If the exact 0x908000-byte reservation at GPU virtual address 0x200000000
+is unavailable, use `uniscreen-sdma-run` for host-selected addresses.
+The launcher refuses an unexpected profile.
+
+In the serial log, `workspace.queue_complete` reports `sdma_ib` as an
+integer. Expect 0x200904000 for slot 0 and 0x200906000 for slot 1.
+The smoke run checks each address, all three failure paths, the late reply
+and CPU scanout. Use the same KVM and TCG options as for SDM1.
+Physical GPU ownership, shader execution and display scanout stay
+unchanged.
 
 ## Refresh the shared runtime
 
@@ -88,8 +648,10 @@ checkout explicitly. The refresh executes that checkout's own builder and
 validator. The [NIL Framework parent](https://github.com/exec-software/exec-nilf)
 selects independently versioned sources in
 [`nilf.units.json`](https://github.com/exec-software/exec-nilf/blob/master/nilf.units.json).
-Initialize the submodules at the commits selected by that checkout before
-running the builder. A shared release label alone cannot identify the exact
+For the split framework, run `./djinn setup` from its root to initialize
+the pinned units and Execute kit. Check them with
+`python3 -I -B scripts/nilf_units.py verify`. A newly built SDK may differ
+from the guest pins even when verification succeeds. A shared release label alone cannot identify the exact
 sources. Run the refresh from the Anomalous root.
 
 ```sh
@@ -112,11 +674,34 @@ for NIL tool names, `nilstd/`, `nillib/`, documentation, a manifest and a
 freestanding archive. Legacy tool lookup for an **installed** SDK does
 not imply that a historical builder can satisfy this contract.
 
+## Build a separate host SDK
+
+On Linux x86-64 the [NIL Framework launcher](https://github.com/exec-software/exec-nilf/blob/master/docs/djinn.md)
+initializes and checks the [pinned source units](https://github.com/exec-software/exec-nilf/blob/master/nilf.units.json)
+before building. Run these commands from the Anomalous root, skipping
+the clone if you already have a current framework checkout.
+
+```sh
+git clone https://github.com/exec-software/exec-nilf.git ../exec-nilf
+(cd ../exec-nilf && ./djinn sdk)
+export NIL_SDK="$(cd ../exec-nilf/.execute/djinn-void/sdk && pwd -P)"
+export NY_RUNTIME_DIR="$NIL_SDK"
+python3 -I -B tools/source_units.py init oculus vessels/atoma
+./djinn run -- oculus-all-smoke
+./djinn run -- uniscreen-card-smoke
+```
+
+The installed SDK supports hosted checks without replacing the guest
+`runtime/`. The interactive Linux preview also needs a display provider
+and compatible Lambda and Dimension sources. See the
+[Oculus dependencies](https://github.com/exec-software/exec-anomalous-grimoire-oculus/blob/main/readme.md#dependencies).
+
 ## Other SDK consumers
 
 - The [Djinn rebuild script](../.execute/djinn/code/scripts/build.sh)
   reads `NIL_SDK`. It accepts an installed SDK or a built framework tree
-  with `build/bin/nilcompiler` and `nilstd/src/`.
+  with `nilstd/src/` and a compiler in `.execute/djinn-void/cmake/bin/`,
+  `build/cmake/bin/` or `build/bin/`.
 - The [Oculus host tests](https://github.com/exec-software/exec-anomalous-grimoire-oculus/blob/main/readme.md#dependencies) use
   `NIL_SDK` or `.runtime/oculus-host/`. They need a compatible installed
   host SDK and separate Lambda sources. The interactive display and

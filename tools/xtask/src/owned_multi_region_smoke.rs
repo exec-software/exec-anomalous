@@ -63,6 +63,12 @@ pub(super) fn selected(features: &[&str]) -> bool {
                     | "native_relaunch_test"
                     | "elf_relaunch_test"
                     | "elf_application_test"
+                    | darwin_application_smoke::feature
+                    | darwin_application_smoke::runtime_feature
+                    | darwin_application_smoke::c_feature
+                    | darwin_application_smoke::dynamic_feature
+                    | darwin_application_smoke::startup_feature
+                    | darwin_application_smoke::discovery_feature
                     | "linux_application_test"
                     | "veil_application_test"
                     | "shared_veil_test"
@@ -70,6 +76,7 @@ pub(super) fn selected(features: &[&str]) -> bool {
                     | "source_mapping_execute_test"
                     | "source_mapping_write_test"
                     | "source_mapping_zero_test"
+                    | "virtio_network_probe"
                     | "application_profile_test"
                     | "circle_test"
                     | "control_test"

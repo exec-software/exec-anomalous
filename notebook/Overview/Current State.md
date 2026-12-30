@@ -8,12 +8,33 @@ domain: foundations
 
 # Anomalous — Current State
 
+## Native console checkpoint
+
+The [console vessel profile](../../docs/adr/0294-run-reviewed-console-vessels.md)
+ran the archived HAG Info C entry in QEMU with a no-device provider. Its
+6,622 executable bytes produced four writes totalling 172 bytes and exit 0.
+The same profile ran C++ output, a silent C storage test and a C program
+returning −37 after fifteen writes. A sixteenth write failed the run.
+No application-specific comparison is built into this kernel profile.
+
+The [post-boot loader](../../docs/adr/0295-deliver-reviewed-console-programs-after-boot.md)
+ran C hello, C++ hello, HAG Info, the C storage test and a GNU C++ algorithm
+example in a single QEMU boot. All five returned 0 and restored the original
+free-frame count. Separate runs rejected changes inside and outside RX,
+a broken trailer and a file length of 65,537 before entering a second task.
+
+With [per-launch input](../../docs/adr/0296-bind-a-snapshot-to-one-console-launch.md),
+the same HAG Info source and an alternate provider consumed a six-byte
+record captured from Linux sysfs. The guest reported one AMD render node.
+All 283 output bytes matched the hosted reference. The test read device
+metadata without opening the render node.
+
 ## Windows x64 checkpoint — GetKey and ROT13
 
 LTR Data's [ROT13 utility](../Development/2026-12-28%20Windows%20x64%20text%20filter.md)
-runs in a second opt-in image. It can now [display the first result](../../docs/adr/0268-accept-windows-input-after-a-write.md)
+runs in a second opt-in image. It can now [display the first result](../../docs/adr/0301-accept-windows-input-after-a-write.md)
 before the user enters a second line. The first input takes 1–16 printable
-ASCII bytes and sets the next read's capacity. The [buffered command](../../docs/adr/0267-repeat-windows-console-input.md)
+ASCII bytes and sets the next read's capacity. The [buffered command](../../docs/adr/0300-repeat-windows-console-input.md)
 still takes 1–32 bytes. The host checks each write, EOF and exit. [Run the filter](https://github.com/exec-software/exec-anomalous-tools-windows-x64/blob/0fd9593327e2de4690392a9296e5e77105c33065/README.md#run-rot13).
 
 The publisher's x64 `getkey.exe` now runs as a separate user task.
@@ -63,26 +84,25 @@ ran one ROT13 process through 4,097 writes and a final EOF under KVM.
 ASCII chunks up to the preceding write count.
 Recovery from a processor exception remains open.
 
-## Current Android checkpoint — Bionic requests a stack guard region
+## Current Android checkpoint — Bionic initializes its libc globals
 
-`./djinn run -- android-linker-smoke` runs twelve launches. The eleventh
-holds the 48 KiB allocation request. In the twelfth, Bionic receives
-`0x180000000` while the 12 KiB thread allocation and named random state
-remain live. It asks to remove access to the first 16 KiB with
-`mprotect(0x180000000, 16384, PROT_NONE)`. The guest holds this call
-and retires all three allocations in reverse order.
+`./djinn run -- android-linker-smoke` runs eighteen launches. The last
+launch protects four pages inside the named `.bss`, allows Bionic to
+initialize them, then makes them read-only again. The ten RELRO pages
+stay read-only throughout. Both guest sizes preserve the thread word
+and the alternate signal stack.
 
-Next, protect just those four pages, verify that the remaining eight
-stay writable and observe the next call. The dynamic API 35 program
-has only printed its 21 bytes on the stock emulator.
+The guest holds `gettid()` at sequence 21. Signal delivery remains
+untested. The dynamic API 35 program has only printed its 21 bytes
+on the stock emulator.
 
 Keep `./djinn run -- android-ndk-guest-smoke` for the freestanding NDK entry and
 Rust editor comparison. Use `./djinn run -- android-ndk-inspect` for the separate
 four-image process plan.
 
-[ADR 0263](../../docs/adr/0263-map-the-android-linker-additional-stacks.md) ·
-[Run the checks](https://github.com/exec-software/exec-anomalous-tools-android-ndk/blob/main/README.md) ·
-[Linker measurements](../Development/2026-12-28%20Android%20Linker%20Additional%20Stacks.md)
+[ADR 0366](../../docs/adr/0366-protect-bionic-libc-globals.md) ·
+[Run the checks](https://github.com/exec-software/exec-anomalous-tools-android-ndk/blob/a04c0371644f5ae6dec5b1510bfdc76171f9d9dd/README.md) ·
+[Linker measurements](../Development/2026-12-29%20Android%20Linker%20Globals.md)
 
 Keep Linux as a regression while Android work continues. The Windows
 console experiment runs independently of Android and the Apple work.
@@ -92,28 +112,108 @@ here, per [ADR 0240](../../docs/adr/0240-implement-restricted-foreign-abis-ourse
 and the [upstream credit and reuse plan](../../specs/system/overview.md#upstream-projects-and-credit).
 Keep the Apple feasibility review and Linux multi-read case open.
 
-## macOS — host adapter only, nothing runs
+## Darwin x86-64 — external clients on one disk
 
-An inert host adapter admits one thin x86-64 Mach-O program or dynamic
-linker and describes what loading it would require. It maps, relocates
-and executes nothing, and no Apple binary has been read. The Darwin trap
-classes and the carry-flag return contract are implemented and tested
-beside it.
+`./djinn run -- darwin-discovery-smoke` boots two Dimension clients
+against the same two libraries. The guest resolves the transitive
+provider even when the client omits it. All three image bases change
+between 96 and 320 MiB. A third C client linked outside the build also
+passed under TCG and KVM. Its compiler checks cover six optimization
+levels and both orders of the library arguments.
 
-Run `./djinn run -- darwin-image-inspect`, which also runs inside
-`./djinn check`. It writes a self-built 403-byte `LC_UNIXTHREAD` image
-whose only code is raw `write` and `exit` traps, reads it back, and where
-an `llvm-readobj` is reachable compares every segment against that
-independent reader. No Apple software, hardware, SDK or binary is needed.
+Use `./djinn run -- darwin-discovery-run PROGRAM` for another client
+that follows either startup contract. The earlier clients exercise
+a failed write and a ten-byte retry. The [returning C example](../../docs/optional-runtime.md#returning-from-darwin-c-main)
+wrote 15 bytes and returned zero at both memory sizes. The
+[multiple-write example](../../docs/optional-runtime.md#multiple-writes-from-c)
+produced the same output in three calls. A fourth program wrote the
+same message twice, checking errno after each of four writes. Current
+limits are eight calls and 256 total bytes from one constant array.
+Process arguments, the environment and unrelated buffers remain open.
+[Build and run](../../docs/optional-runtime.md#darwin-image-discovery) ·
+[ADR 0314](../../docs/adr/0314-discover-darwin-images-at-boot.md)
 
-A Darwin caller cannot yet be answered at all: the veil completion writes
-one register and never the caller's saved flags, so every BSD failure and
-every two-value success is inexpressible. Closing that is a kernel
-boundary change needing its own record, and it is the next step — a
-program that cannot be told its call failed cannot get far.
+### Two-library startup regression
 
-[ADR 0241](../../docs/adr/0241-admit-a-bounded-thin-mach-o-subset.md) ·
-[Run the checks](https://github.com/exec-software/exec-anomalous-tools-darwin/blob/main/README.md) ·
+`./djinn run -- darwin-startup-smoke` runs the same public C11 object
+against two libraries. The executable lists bindings first. Its
+dependency on reply makes reply the first initializer to run. The
+guest resolves the three C imports, a fourth import into Ny and a
+local pointer in reply. The debugger observed that pointer move from
+`0x3b0` to `0x1000063b0` and the stack marker advance twice before C.
+
+TCG and KVM passed at 96 and 320 MiB. Reversing the two calls,
+skipping the second or supplying the original offset after the load
+stopped the client before C. The normal execution path still uses the
+separate Ny veil and releases every lease. This profile admits one
+fixed graph. Library search, general process startup, other dependency
+graphs and thread-local errno remain open.
+[Build and run](../../docs/optional-runtime.md#darwin-library-startup) ·
+[ADR 0313](../../docs/adr/0313-initialize-darwin-library-dependencies.md)
+
+### Single-library regression
+
+`./djinn run -- darwin-dynamic-smoke` embeds an unresolved executable
+and a separate [Darwin library](https://github.com/exec-software/exec-anomalous-grimoire-darwin/tree/5a062b502aa3633b2e9c6766bca8ebba06235e3a).
+The [adapter](https://github.com/exec-software/exec-anomalous-crates-macho-adapter/tree/edf6bba0323b19439ed21fed1318ea2f8e41b3fb)
+matches the three chained imports to the library's export trie. The guest
+installs the addresses before entering user mode. GDB observed the live
+pointer table and followed all six calls into the library. TCG and KVM
+passed at both memory sizes with the same signed results, errno and exit
+status as the static C client. Both files remain pinned in this profile.
+[Build and run](../../docs/optional-runtime.md#darwin-dynamic-linking) ·
+[ADR 0312](../../docs/adr/0312-bind-the-darwin-c-client-to-a-dylib.md)
+
+### Static C11 regression
+
+`./djinn run -- darwin-c-smoke` boots the
+[Dimension C11 client](https://github.com/exec-software/exec-anomalous-dimension/blob/fa3b8a3516798589b028517a5456bce19b7d67cb/code/tests/darwin.c).
+Clang targets x86-64 Darwin. The [runtime archive](https://github.com/exec-software/exec-anomalous-grimoire-darwin/tree/2d4863490fe1eeb621b160d92345fd521767e207)
+contains native Mach-O objects for the Ny result function and assembly
+bindings. The 1,025-byte executable enters at `0x1000002b0`. The C code
+checks both signed results, the errno value and the identity of the
+errno pointer before it calls `_exit(0)`. TCG and KVM passed at both
+96 and 320 MiB. This profile admits only the reviewed single-threaded
+program. Dynamic loading and per-thread errno remain open.
+[Build and run](../../docs/optional-runtime.md#darwin-c-consumer) ·
+[ADR 0311](../../docs/adr/0311-run-the-darwin-dimension-c-consumer.md)
+
+### Assembly caller regression
+
+`./djinn run -- darwin-runtime-smoke` boots a 768-byte Mach-O. A separate
+caller links the [Darwin dimension](https://github.com/exec-software/exec-anomalous-grimoire-darwin/tree/39584df5a9b031558d2ced2c555e114ffb97df0e)
+and calls `write`, `__error` and `_exit`. It sees -1 with errno 9 on the
+invalid descriptor, then 10 with errno still 9. The guest has one
+thread and a private stack slot. Both sizes passed on TCG and KVM.
+The [additional assembler](../../docs/optional-runtime.md#darwin-runtime)
+provides a standalone Ny function with a full-width result. The installed
+guest SDK and the service protocol stay unchanged.
+[ADR 0310](../../docs/adr/0310-link-an-independent-darwin-runtime.md)
+records the boundary.
+
+### Raw syscall regression
+
+`./djinn run -- darwin-application-smoke` runs a self-built 446-byte
+`LC_UNIXTHREAD` executable in ring three. A Ny veil in a separate address
+space handles its BSD calls. The caller checks carry, RAX and RDX after
+both an invalid write and a successful retry. The first call returns
+`EBADF` without output and preserves the pointer and count for the retry.
+The second writes `anomalous` and a newline. The program then exits with
+status zero.
+
+The same disk passed at 96 and 320 MiB under both TCG and KVM. Changing
+any one of the three return values on either path made the caller trap.
+The [pinned guest SDK](../../docs/optional-runtime.md#pinned-guest-sdk)
+is required to rebuild the disk.
+
+`./djinn run -- darwin-image-inspect` checks the guest bytes against an
+independent assembly and can compare both segments with `llvm-readobj`.
+Supplied files stay on the host. The test needs no Apple binary. External
+programs, dynamic linking, Mach IPC and arm64 remain open.
+
+[ADR 0308](../../docs/adr/0308-run-a-static-darwin-program-through-a-ny-veil.md) ·
+[ADR 0309](../../docs/adr/0309-check-darwin-bsd-replies-in-the-caller.md) ·
+[Run the checks](https://github.com/exec-software/exec-anomalous-tools-darwin/blob/6185e6610318c714295665de7a0156e5f7b68fb4/README.md) ·
 [Adapter log](../Development/2026-12-27%20Darwin%20Mach-O%20Adapter%20Log.md)
 
 ## Current Linux ELF checkpoint — cat copies standard input and exits

@@ -14,10 +14,15 @@ use anomalous_desktop_transport::{
     retained_host_transaction_fixture, surface_snapshot_v1_byte_count,
 };
 
+use darwin_application_smoke::profile as darwin_profile;
+
 mod android_process;
 mod application_profile_smoke;
 mod conversation_preferences_proof;
+mod darwin_application_smoke;
 mod darwin_process;
+mod darwin_runtime_artifact;
+mod darwin_veil_artifact;
 mod desktop_dev;
 mod desktop_preferences_proof;
 mod dispatcher_smoke;
@@ -28,6 +33,7 @@ mod elf_document_smoke;
 mod elf_relaunch_artifact;
 mod elf_relaunch_smoke;
 mod file_service_proof;
+mod firewall_rules;
 mod linux_application_artifact;
 mod linux_application_smoke;
 mod linux_loader_entry_artifact;
@@ -60,6 +66,8 @@ mod native_setup_bridge_smoke;
 mod native_setup_completion_smoke;
 mod native_setup_smoke;
 mod native_setup_state_smoke;
+mod network_device_smoke;
+mod no_device_boot;
 mod ny_object_artifact;
 mod ny_object_smoke;
 mod ny_vessel_artifact;
@@ -84,6 +92,7 @@ mod source_zero_smoke;
 mod supervised_renderer_oracle;
 mod veil_application_artifact;
 mod veil_application_smoke;
+mod virtio_network_probe_smoke;
 mod workspace_dev;
 
 const sector_size: u64 = 512;
@@ -868,6 +877,12 @@ const all_kernel_features: &[&str] = &[
     native_relaunch_smoke::feature,
     elf_relaunch_smoke::feature,
     elf_application_smoke::feature,
+    darwin_application_smoke::feature,
+    darwin_application_smoke::runtime_feature,
+    darwin_application_smoke::c_feature,
+    darwin_application_smoke::dynamic_feature,
+    darwin_application_smoke::startup_feature,
+    darwin_application_smoke::discovery_feature,
     linux_application_smoke::feature,
     veil_application_smoke::feature,
     shared_veil_smoke::feature,
@@ -879,6 +894,7 @@ const all_kernel_features: &[&str] = &[
     source_execute_smoke::feature,
     source_write_smoke::feature,
     source_zero_smoke::feature,
+    virtio_network_probe_smoke::feature,
 ];
 const semantic_surface_target_name: &str = "x86_64-anomalous-semantic-surface";
 const semantic_surface_target_spec: &str = "targets/x86_64-anomalous-semantic-surface.json";
@@ -2356,6 +2372,39 @@ fn run() -> Result<(), String> {
         Some("darwin-image-inspect") => {
             return darwin_process::inspect_image(env::args_os().skip(2).collect());
         }
+        Some(
+            command @ ("verify-darwin-application-log"
+            | "verify-darwin-application"
+            | "verify-darwin-runtime-log"
+            | "verify-darwin-c-log"
+            | "verify-darwin-dynamic-log"
+            | "verify-darwin-startup-log"),
+        ) => {
+            let kind = match command {
+                "verify-darwin-c-log" => darwin_profile::c,
+                "verify-darwin-dynamic-log" => darwin_profile::dynamic,
+                "verify-darwin-startup-log" => darwin_profile::startup,
+                "verify-darwin-runtime-log" => darwin_profile::runtime,
+                _ => darwin_profile::application,
+            };
+            let mut args = env::args_os().skip(2);
+            let path = args
+                .next()
+                .ok_or_else(|| format!("verify-darwin-{}-log requires a log path", kind.name()))?;
+            reject_extra_arguments(args)?;
+            return darwin_application_smoke::replay(kind, Path::new(&path));
+        }
+        Some("verify-darwin-discovery-log") => {
+            let mut arguments = env::args_os().skip(2);
+            let usage = "verify-darwin-discovery-log requires PROGRAM LOG";
+            let program = arguments.next().ok_or(usage)?;
+            let log = arguments.next().ok_or(usage)?;
+            reject_extra_arguments(arguments)?;
+            return darwin_application_smoke::discovery::replay(
+                Path::new(&program),
+                Path::new(&log),
+            );
+        }
         Some("linux-image-inspect") => {
             return linux_process::inspect_image(env::args_os().skip(2).collect());
         }
@@ -2611,6 +2660,43 @@ fn run() -> Result<(), String> {
             let root = repository_root()?;
             program_manifest::proof(&root, &root.join("build"))
         }
+        Some("network-device-smoke") => {
+            reject_extra_arguments(arguments)?;
+            // `smoke_test` and nothing else. It is the exit harness: it lets
+            // the kernel stop so a transcript can be read, and it touches
+            // nothing about the device. The network path under test is the
+            // one the shipped image runs.
+            let image = build_image(&["smoke_test"])?;
+            run_qemu_network_device_smoke(&image)
+        }
+        Some("network-idle-smoke") => {
+            reject_extra_arguments(arguments)?;
+            // `network_idle_probe` implies `smoke_test` for the exit harness,
+            // and additionally suppresses the early exit so boot reaches
+            // `shell::run`. The loop under test is the one the shipped image
+            // runs; only where the machine stops is different.
+            let image = build_image(&["network_idle_probe"])?;
+            run_qemu_network_idle_smoke(&image)
+        }
+        Some("firewall-rules") => {
+            // Half a channel: the rules come OUT. A way in is a separate
+            // decision with its own argument -- see the note at the top of
+            // `firewall_rules.rs`.
+            let Some(path) = arguments.next() else {
+                return Err("firewall-rules needs the path of a transcript to read".to_string());
+            };
+            reject_extra_arguments(arguments)?;
+            let transcript = std::fs::read_to_string(&path)
+                .map_err(|why| format!("could not read `{}`: {why}", path.to_string_lossy()))?;
+            println!("{}", firewall_rules::rules_from(&transcript)?);
+            Ok(())
+        }
+        Some("network-idle-image") => {
+            reject_extra_arguments(arguments)?;
+            let image = build_image(&["network_idle_probe"])?;
+            println!("idle probe image: {}", image.display());
+            Ok(())
+        }
         Some("image") => {
             reject_extra_arguments(arguments)?;
             let image = build_image(&[])?;
@@ -2655,6 +2741,7 @@ fn run() -> Result<(), String> {
             reject_extra_arguments(arguments)?;
             let transcript = proof_input::transcript(&path)
                 .map_err(|error| format!("read {}: {error}", path.display()))?;
+            let transcript = no_device_boot::replay(&transcript, false)?;
             verify_control_transcript(&transcript)?;
             println!(
                 "control transcript proves the exact attributable sigil-gated IPC lifecycle: {}",
@@ -2676,6 +2763,7 @@ fn run() -> Result<(), String> {
             reject_extra_arguments(arguments)?;
             let transcript = proof_input::transcript(&path)
                 .map_err(|error| format!("read {}: {error}", path.display()))?;
+            let transcript = no_device_boot::replay(&transcript, false)?;
             verify_rite_transcript(&transcript)?;
             println!(
                 "rite transcript proves the fixed x86-64 ring-3 rite lifecycle: {}",
@@ -3091,6 +3179,26 @@ fn run() -> Result<(), String> {
             let transcript = proof_input::transcript(path).map_err(|error| error.to_string())?;
             native_program_smoke::verify_transcript(&transcript)
         }
+        Some("virtio-network-probe-image") => {
+            reject_extra_arguments(arguments)?;
+            virtio_network_probe_smoke::build().map(|_| ())
+        }
+        Some("virtio-network-probe-smoke") => {
+            reject_extra_arguments(arguments)?;
+            virtio_network_probe_smoke::smoke()
+        }
+        Some("verify-virtio-network-probe-transcript") => {
+            let path = arguments
+                .next()
+                .map(PathBuf::from)
+                .ok_or("verify-virtio-network-probe-transcript requires one log path")?;
+            reject_extra_arguments(arguments)?;
+            let transcript = read_bounded_optional_utf8_file(
+                &path,
+                virtio_network_probe_smoke::transcript_byte_limit,
+            )?;
+            virtio_network_probe_smoke::verify_transcript(&transcript)
+        }
         Some("source-mapping-zero-image") => {
             reject_extra_arguments(arguments)?;
             source_zero_smoke::build().map(|_| ())
@@ -3326,6 +3434,61 @@ fn run() -> Result<(), String> {
             let transcript = proof_input::transcript(path).map_err(|error| error.to_string())?;
             veil_application_smoke::verify_transcript(&transcript)
         }
+        Some("darwin-application-image") => {
+            reject_extra_arguments(arguments)?;
+            darwin_application_smoke::build(darwin_profile::application).map(|_| ())
+        }
+        Some("darwin-application-smoke") => {
+            reject_extra_arguments(arguments)?;
+            darwin_application_smoke::smoke(darwin_profile::application)
+        }
+        Some("darwin-runtime-image") => {
+            reject_extra_arguments(arguments)?;
+            darwin_application_smoke::build(darwin_profile::runtime).map(|_| ())
+        }
+        Some("darwin-runtime-smoke") => {
+            reject_extra_arguments(arguments)?;
+            darwin_application_smoke::smoke(darwin_profile::runtime)
+        }
+        Some("darwin-c-image") => {
+            reject_extra_arguments(arguments)?;
+            darwin_application_smoke::build(darwin_profile::c).map(|_| ())
+        }
+        Some("darwin-c-smoke") => {
+            reject_extra_arguments(arguments)?;
+            darwin_application_smoke::smoke(darwin_profile::c)
+        }
+        Some("darwin-dynamic-image") => {
+            reject_extra_arguments(arguments)?;
+            darwin_application_smoke::build(darwin_profile::dynamic).map(|_| ())
+        }
+        Some("darwin-dynamic-smoke") => {
+            reject_extra_arguments(arguments)?;
+            darwin_application_smoke::smoke(darwin_profile::dynamic)
+        }
+        Some("darwin-startup-image") => {
+            reject_extra_arguments(arguments)?;
+            darwin_application_smoke::build(darwin_profile::startup).map(|_| ())
+        }
+        Some("darwin-startup-smoke") => {
+            reject_extra_arguments(arguments)?;
+            darwin_application_smoke::smoke(darwin_profile::startup)
+        }
+        Some("darwin-discovery-image") => {
+            reject_extra_arguments(arguments)?;
+            darwin_application_smoke::build(darwin_profile::discovery).map(|_| ())
+        }
+        Some("darwin-discovery-smoke") => {
+            reject_extra_arguments(arguments)?;
+            darwin_application_smoke::discovery::smoke()
+        }
+        Some("darwin-discovery-run") => {
+            let program = arguments
+                .next()
+                .ok_or("darwin-discovery-run requires PROGRAM")?;
+            reject_extra_arguments(arguments)?;
+            darwin_application_smoke::discovery::run(Path::new(&program))
+        }
         Some("linux-application-inspect") => {
             reject_extra_arguments(arguments)?;
             let root = repository_root()?;
@@ -3396,6 +3559,40 @@ fn run() -> Result<(), String> {
             reject_extra_arguments(arguments)?;
             let root = repository_root()?;
             ny_object_artifact::package_image(&root, &root.join("build")).map(|_| ())
+        }
+        Some("console-loader-image") => {
+            let root = repository_root()?;
+            let catalog = ny_vessel_artifact::console::package_catalog(&root, arguments)?;
+            let image = build_image_for_service(
+                &ny_vessel_artifact::console::loader_features,
+                None,
+                workspace_dev::service::workspace,
+                None,
+                Some(ny_vessel_artifact::console::attachment::loader(catalog)),
+            )?;
+            println!("Console loader image inspected: {}", image.path.display());
+            Ok(())
+        }
+        Some(command @ ("console-vessel-inspect" | "console-vessel-image")) => {
+            let usage = format!("{command} requires ELF SHA256");
+            let source = arguments.next().ok_or(&usage)?;
+            let digest = arguments.next().ok_or(&usage)?;
+            reject_extra_arguments(arguments)?;
+            let digest = digest.to_str().ok_or(&usage)?;
+            let root = repository_root()?;
+            let payload =
+                ny_vessel_artifact::console::package_image(&root, Path::new(&source), digest)?;
+            if command == "console-vessel-image" {
+                let image = build_image_for_service(
+                    &ny_vessel_artifact::console::features,
+                    None,
+                    workspace_dev::service::workspace,
+                    None,
+                    Some(ny_vessel_artifact::console::attachment::embedded(payload)),
+                )?;
+                println!("Console vessel image inspected: {}", image.path.display());
+            }
+            Ok(())
         }
         Some("ny-vessel-inspect") => {
             reject_extra_arguments(arguments)?;
@@ -3610,6 +3807,7 @@ fn run() -> Result<(), String> {
             let root = repository_root()?;
             let fault_address =
                 resolve_scheduler_fault_address(&root, &root.join("build/kernel.elf"))?;
+            let transcript = no_device_boot::replay(&transcript, true)?;
             verify_scheduler_transcript(&transcript, fault_address)?;
             println!(
                 "scheduler transcript proves bounded preemption and user-fault containment: {}",
@@ -3637,6 +3835,7 @@ fn run() -> Result<(), String> {
             let root = repository_root()?;
             let fault_address =
                 resolve_supervision_fault_address(&root, &root.join("build/kernel.elf"))?;
+            let transcript = no_device_boot::replay(&transcript, true)?;
             verify_supervision_transcript(&transcript, fault_address)?;
             println!(
                 "supervision transcript proves one bounded vessel restart: {}",
@@ -3769,6 +3968,10 @@ fn run() -> Result<(), String> {
             reject_extra_arguments(arguments)?;
             workspace_dev::run(workspace_guard)
         }
+        Some("uniscreen-queue-image") => {
+            reject_extra_arguments(arguments)?;
+            workspace_dev::build_uniscreen_queue().map(|_| ())
+        }
         Some("uniscreen-image") => {
             reject_extra_arguments(arguments)?;
             workspace_dev::build_uniscreen().map(|_| ())
@@ -3853,6 +4056,7 @@ fn run() -> Result<(), String> {
                 resolve_shell_vessel_fault_address(&root, &root.join("build/kernel.elf"))?;
             let transcript = proof_input::transcript(&path)
                 .map_err(|error| format!("read {}: {error}", path.display()))?;
+            let transcript = no_device_boot::replay(&transcript, true)?;
             verify_shell_vessel_transcript(&transcript, fault_address)?;
             println!(
                 "shell-vessel transcript proves fixed supervised rite composition: {}",
@@ -3868,6 +4072,7 @@ fn run() -> Result<(), String> {
             reject_extra_arguments(arguments)?;
             let transcript = proof_input::transcript(&path)
                 .map_err(|error| format!("read {}: {error}", path.display()))?;
+            let transcript = no_device_boot::replay(&transcript, true)?;
             verify_input_wait_transcript(&transcript)?;
             println!(
                 "input-wait transcript proves exact semantic input wake and interruption: {}",
@@ -3882,6 +4087,8 @@ fn run() -> Result<(), String> {
             reject_extra_arguments(arguments)?;
             let transcript = proof_input::transcript(&path)
                 .map_err(|error| format!("read {}: {error}", path.display()))?;
+            let transcript = no_device_boot::replay(&transcript, false)
+                .map_err(|_| "display-vessel boot transcript was rejected")?;
             verify_display_vessel_transcript_redacted(&transcript)?;
             println!(
                 "display-vessel transcript proves the bounded presentation lifecycle: {}",
@@ -4076,6 +4283,36 @@ fn build_semantic_presentation_image(
 
 fn build_feature_dependencies<'a>(features: &[&'a str]) -> Vec<&'a str> {
     let mut expanded = features.to_vec();
+    // The standalone selections use dependency order, including when
+    // callers supply only the most specific feature.
+    for (child, parent) in [
+        (
+            darwin_application_smoke::discovery_feature,
+            darwin_application_smoke::startup_feature,
+        ),
+        (
+            darwin_application_smoke::startup_feature,
+            darwin_application_smoke::dynamic_feature,
+        ),
+        (
+            darwin_application_smoke::dynamic_feature,
+            darwin_application_smoke::c_feature,
+        ),
+        (
+            darwin_application_smoke::c_feature,
+            darwin_application_smoke::runtime_feature,
+        ),
+        (
+            darwin_application_smoke::runtime_feature,
+            darwin_application_smoke::feature,
+        ),
+    ] {
+        if let Some(index) = expanded.iter().position(|&f| f == child)
+            && !expanded.contains(&parent)
+        {
+            expanded.insert(index, parent);
+        }
+    }
     if expanded.contains(&native_setup_bridge_smoke::baseline::feature)
         && !expanded.contains(&native_setup_bridge_smoke::persistence::feature)
     {
@@ -4170,6 +4407,7 @@ fn build_image_with_layout(
         semantic_presentation_host,
         workspace_dev::service::workspace,
         resident_padding,
+        None,
     )
 }
 
@@ -4178,8 +4416,16 @@ fn build_image_for_service(
     semantic_presentation_host: Option<&semantic_presentation_host_run>,
     service: workspace_dev::service,
     resident_padding: Option<u32>,
+    console: Option<ny_vessel_artifact::console::attachment>,
 ) -> Result<built_image, String> {
-    if service == workspace_dev::service::uniscreen && kernel_features != [workspace_dev::feature] {
+    ny_vessel_artifact::console::check_profile(
+        kernel_features,
+        console.as_ref().map(|input| input.profile()),
+    )?;
+    // main widened this guard from the plain Uniscreen service to both
+    // variants, which is the broader reading and the one its other three call
+    // sites use. The console profile check is this branch's and is kept.
+    if service.is_uniscreen() && kernel_features != [workspace_dev::feature] {
         return Err("Uniscreen requires the workspace development kernel alone".into());
     }
     if resident_padding.is_some()
@@ -4266,6 +4512,17 @@ fn build_image_for_service(
     } else {
         None
     };
+    let (darwin_payload, darwin_veil) =
+        if let Some(kind) = darwin_application_smoke::selected(kernel_features) {
+            (
+                Some(darwin_application_smoke::package_image(
+                    &root, &build, kind,
+                )?),
+                Some(darwin_veil_artifact::package_image(&root, &build)?),
+            )
+        } else {
+            (None, None)
+        };
     let linux_payload = if linux_application_smoke::selected(kernel_features) {
         Some(linux_application_artifact::package_image(&root, &build)?)
     } else {
@@ -4409,7 +4666,7 @@ fn build_image_for_service(
     } else {
         None
     };
-    let ny_vessel_payload = if ny_vessel_smoke::selected(kernel_features) {
+    let ny_vessel_payload = if console.is_none() && ny_vessel_smoke::selected(kernel_features) {
         Some(ny_vessel_artifact::package_image(
             &root,
             &build,
@@ -4418,7 +4675,9 @@ fn build_image_for_service(
     } else {
         None
     };
-    if service == workspace_dev::service::uniscreen {
+    if service == workspace_dev::service::uniscreen_queue {
+        build_kernel(&root, &["workspace_gpu_queue"])?;
+    } else if service.is_uniscreen() {
         build_kernel(&root, &["workspace_display_probe"])?;
     } else {
         build_kernel(&root, kernel_features)?;
@@ -4438,9 +4697,14 @@ fn build_image_for_service(
                     .as_ref()
                     .map(|artifact| artifact.object.as_path())
             }),
-        source_write_payload
+        darwin_payload
             .as_ref()
             .map(|artifact| artifact.object.as_path())
+            .or_else(|| {
+                source_write_payload
+                    .as_ref()
+                    .map(|artifact| artifact.object.as_path())
+            })
             .or_else(|| {
                 source_execute_payload
                     .as_ref()
@@ -4540,10 +4804,13 @@ fn build_image_for_service(
                 ny_vessel_payload
                     .as_ref()
                     .map(|artifact| artifact.object.as_path())
-            }),
+            })
+            .or_else(|| console.as_ref().map(|input| input.object())),
         kernel_link_options {
+            companion_payload: darwin_veil,
             resident_padding,
-            discard_unreferenced_sections: service == workspace_dev::service::uniscreen
+            discard_unreferenced_sections: service.is_uniscreen()
+                || darwin_payload.is_some()
                 || native_editor_workspace::selected(kernel_features)
                 || shared_veil_smoke::selected(kernel_features)
                 || linux_tls_smoke::selected(kernel_features)
@@ -4564,6 +4831,9 @@ fn build_image_for_service(
                 || elf_relaunch_smoke::selected(kernel_features),
         },
     )?;
+    if let Some(artifact) = &darwin_payload {
+        darwin_application_smoke::inspect_linked(&root, &kernel_elf, artifact)?;
+    }
     if let Some(artifact) = source_write_payload.as_ref() {
         source_write_artifact::inspect_image(&root, &kernel_elf, artifact)?;
     }
@@ -4688,8 +4958,11 @@ fn build_image_for_service(
         kernel_entry,
         native_manifest_selected,
     )?;
+    if linux_loader_entry_payload.is_some() {
+        linux_loader_entry_smoke::check_resident_end(kernel_memory_end)?;
+    }
 
-    let stage_2_elf = link_stage_2(&root, &build, service == workspace_dev::service::uniscreen)?;
+    let stage_2_elf = link_stage_2(&root, &build, service.is_uniscreen())?;
     let stage_2 = binary_from_elf(&root, &stage_2_elf, &build.join("threshold_stage_2.bin"))?;
     let stage_2_extent = inspect_extent(
         &stage_2,
@@ -4717,7 +4990,16 @@ fn build_image_for_service(
         .map_err(|error| format!("write {}: {error}", manifest_path.display()))?;
 
     let stage_1 = build_stage_1(&root, &build)?;
-    let image = build.join(if source_zero_smoke::selected(kernel_features) {
+    let image = build.join(if let Some(artifact) = &darwin_payload {
+        match artifact.kind {
+            darwin_profile::application => "darwin-application-test.img",
+            darwin_profile::runtime => "darwin-runtime-test.img",
+            darwin_profile::c => "darwin-c-test.img",
+            darwin_profile::dynamic => "darwin-dynamic-test.img",
+            darwin_profile::startup => "darwin-startup-test.img",
+            darwin_profile::discovery => "darwin-discovery-test.img",
+        }
+    } else if source_zero_smoke::selected(kernel_features) {
         "source-mapping-zero-test.img"
     } else if source_write_smoke::selected(kernel_features) {
         "source-mapping-write-test.img"
@@ -4790,6 +5072,10 @@ fn build_image_for_service(
         "native-runtime-test.img"
     } else if native_application_smoke::selected(kernel_features) {
         "native-application-test.img"
+    } else if kernel_features == ny_vessel_artifact::console::loader_features {
+        "console-loader-test.img"
+    } else if kernel_features == ny_vessel_artifact::console::features {
+        "console-vessel-test.img"
     } else if ny_vessel_smoke::selected(kernel_features) {
         "ny-vessel-test.img"
     } else if ny_object_smoke::selected(kernel_features) {
@@ -4822,6 +5108,9 @@ fn build_image_for_service(
         "anomalous.img"
     });
     assemble_raw_disk(&stage_1, &manifest_path, &stage_2, &kernel, &image)?;
+    if let Some(input) = &console {
+        ny_vessel_artifact::console::verify_disk(&root, &kernel_elf, &image, &manifest, input)?;
+    }
     Ok(built_image {
         path: image,
         manifest,
@@ -4885,6 +5174,7 @@ fn build_kernel(root: &Path, kernel_features: &[&str]) -> Result<(), String> {
 }
 
 struct kernel_link_options {
+    companion_payload: Option<PathBuf>,
     discard_unreferenced_sections: bool,
     resident_padding: Option<u32>,
 }
@@ -4928,6 +5218,9 @@ fn link_kernel(
     }
     if let Some(payload) = application_payload {
         arguments.push(payload.to_path_buf().into_os_string());
+    }
+    if let Some(companion) = options.companion_payload {
+        arguments.push(companion.into_os_string());
     }
     if let Some(payload) = workspace_payload {
         arguments.push(payload.to_path_buf().into_os_string());
@@ -7737,6 +8030,7 @@ fn inspect_normal_feature_exclusion(
     native_relaunch_artifact::verify_absent(&symbol_listing, &bytes)?;
     elf_relaunch_artifact::verify_absent(&symbol_listing, &bytes)?;
     elf_application_artifact::verify_absent(&symbol_listing, &bytes)?;
+    darwin_application_smoke::verify_absent(&symbol_listing, &bytes)?;
     linux_application_artifact::verify_absent(&symbol_listing, &bytes)?;
     veil_application_artifact::verify_absent(&symbol_listing, &bytes)?;
     linux_tls_artifact::verify_absent(&symbol_listing, &bytes)?;
@@ -8623,8 +8917,136 @@ fn run_qemu_circle_smoke(
     })
 }
 
+/// Boot the plain image beside a network device and read what it says.
+///
+/// The same restricted backend the probe uses: nothing the guest sends can
+/// reach the host or any network, and no socket is opened and nothing is
+/// forwarded. No file is served either -- this kernel only opens the device,
+/// and there is nothing yet for it to ask anybody.
+fn run_qemu_network_device_smoke(image: &Path) -> Result<(), String> {
+    let mut command = qemu_command(image)?;
+    command
+        .arg("-display")
+        .arg("none")
+        .arg("-monitor")
+        .arg("none")
+        .arg("-device")
+        .arg("isa-debug-exit,iobase=0xf4,iosize=0x04")
+        .arg("-netdev")
+        .arg("user,id=plain0,restrict=on")
+        // disable-legacy forces the modern layout, which is the one the
+        // kernel's decode expects.
+        .arg("-device")
+        .arg("virtio-net-pci,netdev=plain0,disable-legacy=on,disable-modern=off");
+    run_qemu_with_transcript(command, smoke_timeout, verify_network_device_smoke_output)
+}
+
+fn verify_network_device_smoke_output(status: ExitStatus, transcript: &str) -> Result<(), String> {
+    if status.code() != Some(qemu_success_status) {
+        return Err(format!(
+            "QEMU did not report success for the plain image (process status: {:?})",
+            status.code()
+        ));
+    }
+    network_device_smoke::verify_transcript(transcript)
+}
+
+fn run_qemu_network_idle_smoke(image: &Path) -> Result<(), String> {
+    // The same restricted backend the plain smoke uses: nothing listens on the
+    // host and nothing is forwarded into the guest. What differs is only where
+    // the kernel stops -- this image runs on into the shell's idle loop, which
+    // no other smoke image has ever reached.
+    let mut command = qemu_command(image)?;
+    command
+        .arg("-display")
+        .arg("none")
+        .arg("-monitor")
+        .arg("none")
+        .arg("-device")
+        .arg("isa-debug-exit,iobase=0xf4,iosize=0x04")
+        .arg("-netdev")
+        .arg("user,id=idle0,restrict=on")
+        .arg("-device")
+        .arg("virtio-net-pci,netdev=idle0,disable-legacy=on,disable-modern=off");
+    run_qemu_with_transcript(command, smoke_timeout, verify_network_idle_smoke_output)
+}
+
+fn verify_network_idle_smoke_output(status: ExitStatus, transcript: &str) -> Result<(), String> {
+    if status.code() != Some(qemu_success_status) {
+        return Err(format!(
+            "QEMU did not report success for the idle image (process status: {:?})",
+            status.code()
+        ));
+    }
+    network_device_smoke::verify_idle_transcript(transcript)
+}
+
+fn run_qemu_virtio_network_probe_smoke(image: &Path) -> Result<(), String> {
+    // The file the backend serves, written where only this probe looks for
+    // it. Written from the same function the verification compares against,
+    // so the two cannot drift: if they did, the sums would disagree and the
+    // run would fail rather than pass on a file nobody checked.
+    let served = image
+        .parent()
+        .ok_or_else(|| "the probe image has no directory to serve a file from".to_string())?
+        .join("virtio-network-probe-served");
+    fs::create_dir_all(&served)
+        .map_err(|error| format!("could not make {}: {error}", served.display()))?;
+    let serving = served.join(virtio_network_probe_smoke::probe_file_name);
+    fs::write(&serving, virtio_network_probe_smoke::probe_file_bytes())
+        .map_err(|error| format!("could not write {}: {error}", serving.display()))?;
+
+    let mut command = qemu_command(image)?;
+    command
+        .arg("-display")
+        .arg("none")
+        .arg("-monitor")
+        .arg("none")
+        .arg("-device")
+        .arg("isa-debug-exit,iobase=0xf4,iosize=0x04")
+        // The backend is restricted, so nothing the guest sends could reach
+        // the host or any network. The guest now speaks to it -- it asks for
+        // an address, pings the gateway and reads a file -- but every one of
+        // those is answered by the backend itself, inside this process, and
+        // none of it leaves the machine.
+        //
+        // The file is served by the backend's own file server, which is why
+        // reading one needs no listening socket on the host and nothing
+        // forwarded into the guest. The directory holds exactly the one file
+        // the guest asks for.
+        .arg("-netdev")
+        .arg(format!(
+            "user,id=probe0,restrict=on,tftp={}",
+            served.display()
+        ))
+        // disable-legacy forces the modern layout, which is the one the
+        // decode expects; a transitional device carries a different
+        // identity and would be a different proof.
+        .arg("-device")
+        .arg("virtio-net-pci,netdev=probe0,disable-legacy=on,disable-modern=off");
+    run_qemu_with_transcript(
+        command,
+        smoke_timeout,
+        verify_virtio_network_probe_smoke_output,
+    )
+}
+
+fn verify_virtio_network_probe_smoke_output(
+    status: ExitStatus,
+    transcript: &str,
+) -> Result<(), String> {
+    if status.code() != Some(qemu_success_status) {
+        return Err(format!(
+            "QEMU did not report virtio network probe success (process status: {:?})",
+            status.code()
+        ));
+    }
+    virtio_network_probe_smoke::verify_transcript(transcript)
+}
+
 fn run_qemu_control_smoke(image: &Path) -> Result<(), String> {
     let mut command = qemu_command(image)?;
+    command.args(["-nic", "none"]);
     command
         .arg("-display")
         .arg("none")
@@ -8637,6 +9059,7 @@ fn run_qemu_control_smoke(image: &Path) -> Result<(), String> {
 
 fn run_qemu_semantic_surface_transport_smoke(image: &Path) -> Result<(), String> {
     let mut command = qemu_command(image)?;
+    command.args(["-nic", "none"]);
     command
         .arg("-no-reboot")
         .arg("-display")
@@ -8655,10 +9078,10 @@ fn run_qemu_semantic_surface_transport_smoke(image: &Path) -> Result<(), String>
 }
 
 fn verify_semantic_surface_transport_transcript(transcript: &str) -> Result<(), String> {
-    verify_semantic_surface_transport_transcript_with_probe_directories(
-        transcript,
-        &semantic_surface_known_probe_directories()?,
-    )
+    let directories = semantic_surface_known_probe_directories()?;
+    reject_semantic_surface_private_sources(transcript.as_bytes(), "transcript", &directories)?;
+    let body = no_device_boot::verify(transcript, true)?;
+    verify_semantic_surface_transport_transcript_with_probe_directories(&body, &directories)
 }
 
 fn verify_semantic_surface_transport_transcript_with_probe_directories(
@@ -8995,6 +9418,7 @@ fn require_semantic_surface_fields(
 
 fn run_qemu_rite_smoke(image: &Path) -> Result<(), String> {
     let mut command = qemu_command(image)?;
+    command.args(["-nic", "none"]);
     command
         .arg("-display")
         .arg("none")
@@ -9010,6 +9434,7 @@ fn run_qemu_scheduler_smoke(
     fault_address: scheduler_fault_address,
 ) -> Result<(), String> {
     let mut command = qemu_command(image)?;
+    command.args(["-nic", "none"]);
     command
         .arg("-display")
         .arg("none")
@@ -9027,6 +9452,7 @@ fn run_qemu_supervision_smoke(
     fault_address: supervision_fault_address,
 ) -> Result<(), String> {
     let mut command = qemu_command(image)?;
+    command.args(["-nic", "none"]);
     command
         .arg("-display")
         .arg("none")
@@ -9044,6 +9470,7 @@ fn run_qemu_shell_vessel_smoke(
     fault_address: shell_vessel_fault_address,
 ) -> Result<(), String> {
     let mut command = qemu_command(image)?;
+    command.args(["-nic", "none"]);
     command
         .arg("-display")
         .arg("none")
@@ -9058,6 +9485,7 @@ fn run_qemu_shell_vessel_smoke(
 
 fn run_qemu_input_wait_smoke(image: &Path) -> Result<(), String> {
     let mut command = qemu_command(image)?;
+    command.args(["-nic", "none"]);
     command
         .arg("-display")
         .arg("none")
@@ -9076,6 +9504,7 @@ fn run_qemu_display_vessel_smoke(image: &Path) -> Result<(), String> {
     remove_optional_file(&frame_path)?;
 
     let mut child = Command::new("qemu-system-x86_64")
+        .args(["-nic", "none"])
         .current_dir(&root)
         .arg("-machine")
         .arg("q35")
@@ -9162,7 +9591,10 @@ fn run_qemu_display_vessel_smoke(image: &Path) -> Result<(), String> {
                 return Err(error);
             }
         };
-    if verify_display_vessel_transcript(&transcript).is_err() {
+    if no_device_boot::verify(&transcript, false)
+        .and_then(|body| verify_display_vessel_transcript(&body))
+        .is_err()
+    {
         discard_unverified_artifacts();
         return Err(
             "display-vessel transcript was rejected; unverified content was not echoed and artifacts were removed"
@@ -9214,7 +9646,10 @@ fn wait_for_display_vessel_serial_event(
     loop {
         let transcript =
             read_bounded_optional_utf8_file(serial_log, display_vessel_transcript_limit)?;
-        if display_vessel_serial_event_is_complete(&transcript, event) {
+        if transcript.ends_with('\n')
+            && no_device_boot::verify(&transcript, false)
+                .is_ok_and(|body| display_vessel_serial_event_is_complete(&body, event))
+        {
             return Ok(());
         }
         if let Some(status) = child
@@ -9310,6 +9745,7 @@ fn run_qemu_supervised_renderer_smoke(
     create_private_capture_file(&frame_part)?;
 
     let mut child = Command::new("qemu-system-x86_64")
+        .args(["-nic", "none"])
         .current_dir(&root)
         .arg("-machine")
         .arg("q35")
@@ -9398,7 +9834,10 @@ fn run_qemu_supervised_renderer_smoke(
                 return Err(error);
             }
         };
-    if verify_supervised_renderer_transcript(&transcript, inspected_image_pages).is_err() {
+    if no_device_boot::verify(&transcript, true)
+        .and_then(|body| verify_supervised_renderer_transcript(&body, inspected_image_pages))
+        .is_err()
+    {
         discard_unverified_artifacts();
         return Err(
             "supervised-renderer transcript was rejected; unverified content was not echoed and artifacts were removed"
@@ -9443,6 +9882,7 @@ fn run_qemu_semantic_presentation_smoke(
     let root = repository_root()?;
     let mut artifacts = semantic_presentation_capture_artifacts::prepare(&root.join("build"))?;
     let child = Command::new("qemu-system-x86_64")
+        .args(["-nic", "none"])
         .current_dir(&root)
         .arg("-machine")
         .arg("q35")
@@ -9507,8 +9947,14 @@ fn run_qemu_semantic_presentation_smoke(
         semantic_presentation_transcript_limit,
     )?;
     let frame = read_supervised_renderer_frame(&artifacts.frame_part)?;
+    reject_semantic_presentation_probes(
+        transcript.as_bytes(),
+        "transcript",
+        &host.protected_probes,
+    )?;
+    let body = no_device_boot::verify(&transcript, true)?;
     let evidence = match verify_semantic_presentation_evidence(
-        &transcript,
+        &body,
         &frame,
         inspected_source_pages,
         inspected_renderer_pages,
@@ -9981,6 +10427,7 @@ fn run_qemu_interrupt_smoke(image: &Path) -> Result<(), String> {
     }
 
     let mut child = Command::new("qemu-system-x86_64")
+        .args(["-nic", "none"])
         .current_dir(&root)
         .arg("-machine")
         .arg("q35")
@@ -10754,7 +11201,8 @@ fn verify_interrupt_smoke_output(
             status.code()
         ));
     }
-    verify_interrupt_transcript(transcript)
+    let transcript = no_device_boot::verify(transcript, true)?;
+    verify_interrupt_transcript(&transcript)
 }
 
 fn verify_interrupt_transcript(transcript: &str) -> Result<interrupt_run_evidence, String> {
@@ -12328,7 +12776,8 @@ fn verify_input_wait_smoke_output(status: ExitStatus, transcript: &str) -> Resul
             status.code()
         ));
     }
-    verify_input_wait_transcript(transcript)
+    let transcript = no_device_boot::verify(transcript, true)?;
+    verify_input_wait_transcript(&transcript)
 }
 
 fn verify_input_wait_transcript(transcript: &str) -> Result<(), String> {
@@ -12678,7 +13127,8 @@ fn verify_scheduler_smoke_output(
             status.code()
         ));
     }
-    verify_scheduler_transcript(transcript, fault_address)
+    let transcript = no_device_boot::verify(transcript, true)?;
+    verify_scheduler_transcript(&transcript, fault_address)
 }
 
 fn verify_scheduler_transcript(
@@ -13215,7 +13665,8 @@ fn verify_supervision_smoke_output(
             status.code()
         ));
     }
-    verify_supervision_transcript(transcript, fault_address)
+    let transcript = no_device_boot::verify(transcript, true)?;
+    verify_supervision_transcript(&transcript, fault_address)
 }
 
 fn verify_supervision_transcript(
@@ -13992,7 +14443,8 @@ fn verify_shell_vessel_smoke_output(
             status.code()
         ));
     }
-    verify_shell_vessel_transcript(transcript, fault_address)
+    let transcript = no_device_boot::verify(transcript, true)?;
+    verify_shell_vessel_transcript(&transcript, fault_address)
 }
 
 fn verify_shell_vessel_transcript(
@@ -14916,7 +15368,8 @@ fn verify_rite_smoke_output(status: ExitStatus, transcript: &str) -> Result<(), 
             status.code()
         ));
     }
-    verify_rite_transcript(transcript)
+    let transcript = no_device_boot::verify(transcript, false)?;
+    verify_rite_transcript(&transcript)
 }
 
 fn verify_display_vessel_transcript(transcript: &str) -> Result<(), String> {
@@ -16275,7 +16728,8 @@ fn verify_control_smoke_output(status: ExitStatus, transcript: &str) -> Result<(
             status.code()
         ));
     }
-    verify_control_transcript(transcript)
+    let transcript = no_device_boot::verify(transcript, false)?;
+    verify_control_transcript(&transcript)
 }
 
 fn verify_control_transcript(transcript: &str) -> Result<(), String> {
@@ -17260,6 +17714,9 @@ fn print_help() {
     println!(
         "Anomalous development tasks\n\n\
 Usage:\n\
+  cargo xtask console-loader-image ELF SHA256 [ELF SHA256 ...] approve 1-8 post-boot console programs\n\
+  cargo xtask console-vessel-inspect ELF SHA256 check and wrap a pinned Dimension vessel\n\
+  cargo xtask console-vessel-image ELF SHA256 build the opt-in console vessel image\n\
   cargo xtask program-manifest-pack INPUT_NIL OUTPUT.re package a bounded unsigned program image\n\
   cargo xtask program-manifest-inspect PACKAGE CEILING rederive claims under none|console_write\n\
   cargo xtask program-manifest-proof check bounded host-only admission and refusal fixtures\n\
@@ -17361,7 +17818,7 @@ Usage:\n\
   cargo xtask smoke-linux-loader-cat boot and verify pinned cat at two RAM sizes\n\
   cargo xtask verify-linux-loader-cat-transcript LOG verify cat against its retained artifacts\n\
   cargo xtask build-android-linker build the Android 16 linker observation image\n\
-  cargo xtask smoke-android-linker verify Android linker startup through the 48 KiB stack allocation at two RAM sizes\n\
+  cargo xtask smoke-android-linker verify Android linker startup through libc globals protection at two RAM sizes\n\
   cargo xtask verify-android-linker-transcript LOG verify a run against retained Android inputs\n\
   cargo xtask linux-loader-entry-inspect package the pinned unchanged Linux interpreter startup\n\
   cargo xtask build-linux-loader-entry build the first interpreter service-boundary image\n\
@@ -17379,6 +17836,25 @@ Usage:\n\
   cargo xtask linux-application-inspect inspect the Linux producer and deployment image\n\
   cargo xtask android-image-inspect PROGRAM inspect a native API 35 Android PIE\n\
   cargo xtask darwin-fixture-build OUTPUT write the self-built Mach-O fixture\n\
+  cargo xtask darwin-application-image build the fixed x86-64 Mach-O guest image\n\
+  cargo xtask darwin-application-smoke verify Darwin write and exit at 96M and 320M\n\
+  cargo xtask verify-darwin-application-log LOG replay the Darwin guest evidence\n\
+  cargo xtask darwin-runtime-image build the statically linked Darwin runtime guest\n\
+  cargo xtask darwin-runtime-smoke verify write, errno and exit at 96M and 320M\n\
+  cargo xtask verify-darwin-runtime-log LOG replay the Darwin runtime evidence\n\
+  cargo xtask darwin-c-image build the freestanding Darwin C consumer\n\
+  cargo xtask darwin-c-smoke verify the static C caller at 96M and 320M\n\
+  cargo xtask verify-darwin-c-log LOG replay the Darwin C guest evidence\n\
+  cargo xtask darwin-dynamic-image build an unresolved PIE and separate Ny dylib\n\
+  cargo xtask darwin-dynamic-smoke verify guest binding at 96M and 320M\n\
+  cargo xtask verify-darwin-dynamic-log LOG replay the dynamic Darwin guest evidence\n\
+  cargo xtask darwin-startup-image build a PIE and two dependent dylibs\n\
+  cargo xtask darwin-startup-smoke verify binding, rebasing and initialization\n\
+  cargo xtask verify-darwin-startup-log LOG replay the Darwin library startup evidence\n\
+  cargo xtask darwin-discovery-image build the Darwin guest with a two-library catalog\n\
+  cargo xtask darwin-discovery-smoke verify dependency discovery and sliding at 96M and 320M\n\
+  cargo xtask darwin-discovery-run PROGRAM boot a separate Darwin PIE with the library catalog\n\
+  cargo xtask verify-darwin-discovery-log PROGRAM LOG verify the guest transcript against the PIE\n\
   cargo xtask darwin-image-inspect PROGRAM inspect one thin x86-64 Mach-O image\n\
   cargo xtask android-process-inspect PROGRAM LINKER64 LIBC LIBDL RANDOM_16_BYTES NEW_OUTPUT_DIRECTORY plan Bionic startup without execution\n\
   cargo xtask linux-image-inspect PATH BIAS executable|shared-object inspect an unchanged Linux ELF\n\
@@ -17437,6 +17913,7 @@ Usage:\n\
   cargo xtask owned-workspace-smoke verify its entry, input, pixels and cleanup\n\
   cargo xtask workspace-image build the persistent native window service image\n\
   cargo xtask workspace-run launch native windows, composition and configuration\n\
+  cargo xtask uniscreen-queue-image build the QEMU shared-memory Uniscreen image\n\
   cargo xtask uniscreen-image build the opt-in Ny Uniscreen guest image\n\
   cargo xtask uniscreen-run launch the Uniscreen in the workspace development guest\n\
   cargo xtask workspace-smoke verify native window interaction and fault withdrawal\n\
@@ -21559,6 +22036,40 @@ mod tests {
     }
 
     #[test]
+    fn darwin_discovery_selects_only_the_complete_standalone_profile() {
+        use darwin_application_smoke::{
+            c_feature, discovery_feature, dynamic_feature, feature, runtime_feature, selected,
+            startup_feature,
+        };
+
+        let chain = [
+            feature,
+            runtime_feature,
+            c_feature,
+            dynamic_feature,
+            startup_feature,
+            discovery_feature,
+        ];
+        assert_eq!(build_feature_dependencies(&[discovery_feature]), chain);
+        assert_eq!(build_feature_dependencies(&chain), chain);
+        assert_eq!(selected(&chain), Some(darwin_profile::discovery));
+        assert_eq!(selected(&chain[..5]), Some(darwin_profile::startup));
+        for index in 0..chain.len() - 1 {
+            let mut incomplete = chain.to_vec();
+            incomplete.remove(index);
+            assert_eq!(selected(&incomplete), None);
+            let mut reordered = chain;
+            reordered.swap(index, index + 1);
+            assert_eq!(selected(&reordered), None);
+        }
+        for &extra in all_kernel_features {
+            let mut mixed = chain.to_vec();
+            mixed.push(extra);
+            assert_eq!(selected(&mixed), None, "{extra}");
+        }
+    }
+
+    #[test]
     fn all_feature_link_sets_are_exact_cumulative_terminal_tiers() {
         const older_features: &[&str] = &[
             "smoke_test",
@@ -21627,6 +22138,12 @@ mod tests {
             native_relaunch_smoke::feature,
             elf_relaunch_smoke::feature,
             elf_application_smoke::feature,
+            darwin_application_smoke::feature,
+            darwin_application_smoke::runtime_feature,
+            darwin_application_smoke::c_feature,
+            darwin_application_smoke::dynamic_feature,
+            darwin_application_smoke::startup_feature,
+            darwin_application_smoke::discovery_feature,
             linux_application_smoke::feature,
             veil_application_smoke::feature,
             shared_veil_smoke::feature,
@@ -21638,6 +22155,7 @@ mod tests {
             source_execute_smoke::feature,
             source_write_smoke::feature,
             source_zero_smoke::feature,
+            virtio_network_probe_smoke::feature,
         ];
         let (proof_features, development_tail) =
             all_kernel_features.split_at(all_kernel_features.len() - development_features.len());

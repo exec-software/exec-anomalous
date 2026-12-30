@@ -23,6 +23,10 @@ control_test = ["smoke_test"]
 rite_test = ["smoke_test"]
 # A Ny vessel on the rite ABI: toolchain-produced code, not assembled here.
 ny_vessel_test = ["smoke_test"]
+# Run one reviewed Dimension ELF with console and terminal exit rights only.
+ny_console_vessel_test = ["ny_vessel_test"]
+# Receive reviewed console programs after boot, one complete ELF at a time.
+ny_console_loader_test = ["ny_console_vessel_test", "dep:sha2"]
 # Give the parked vessel's independent peer one serial input delivery.
 ny_serial_peer_test = ["ny_vessel_test"]
 # A one-shot Ny planner supplies checked spans for the serial peer.
@@ -31,6 +35,15 @@ ny_planned_peer_test = ["ny_serial_peer_test", "dep:sha2"]
 ny_filter_peer_test = ["ny_planned_peer_test"]
 # Choose one reviewed layout before receiving a planned peer.
 ny_selectable_peer_test = ["ny_filter_peer_test"]
+# Locate one virtio network function and report what it describes. Reads
+# configuration space and measures its regions; maps nothing, runs no
+# handshake, and never enables decoding or bus mastering (ADR 0288).
+virtio_network_probe = ["smoke_test"]
+# Let boot reach the shell's idle loop -- the kernel's real steady state -- and
+# report what periodic attention does there before exiting. Every other smoke
+# image stops at `qemu_exit_success` well before `shell::run`, so without this
+# nothing has ever observed that loop running.
+network_idle_probe = ["smoke_test"]
 memory_test = ["smoke_test"]
 interrupt_test = ["smoke_test"]
 scheduler_test = ["smoke_test"]
@@ -80,8 +93,14 @@ native_interactive_editor_test = ["native_durable_test"]
 native_document_test = ["native_runtime_test", "dep:anomalous-document-protocol"]
 native_relaunch_test = ["native_runtime_test", "dep:anomalous-document-protocol"]
 elf_application_test = ["native_application_test", "dep:anomalous-elf-adapter"]
-# A Darwin personality beside the Linux one, never with it (ADR 0259).
-darwin_application_test = ["native_application_test", "dep:anomalous-macho-adapter"]
+# The two syscall personalities share a sealed handoff, never a decoder (ADR 0259).
+sealed_veil_calls = []
+darwin_discovery_test = ["darwin_startup_test", "anomalous-macho-adapter/darwin_discovery"]
+darwin_startup_test = ["darwin_dynamic_test", "anomalous-macho-adapter/darwin_startup"]
+darwin_dynamic_test = ["darwin_c_test", "anomalous-macho-adapter/darwin_link"]
+darwin_c_test = ["darwin_runtime_test"]
+darwin_runtime_test = ["darwin_application_test", "dep:sha2"]
+darwin_application_test = ["native_application_test", "sealed_veil_calls", "dep:anomalous-macho-adapter"]
 elf_document_test = ["native_document_test", "elf_application_test"]
 elf_relaunch_test = ["native_relaunch_test", "elf_application_test"]
 linux_application_test = ["elf_application_test"]
@@ -94,7 +113,7 @@ linux_loader_cat_test = ["linux_loader_entry_test"]
 source_mapping_execute_test = ["linux_loader_entry_test"]
 source_mapping_write_test = ["source_mapping_execute_test"]
 source_mapping_zero_test = ["source_mapping_write_test"]
-veil_application_test = ["linux_application_test", "dep:anomalous-veil-protocol"]
+veil_application_test = ["linux_application_test", "sealed_veil_calls", "dep:anomalous-veil-protocol"]
 supervision_test = ["smoke_test"]
 shell_vessel_test = ["smoke_test"]
 input_wait_test = ["smoke_test"]
@@ -108,6 +127,7 @@ semantic_surface_presentation_test = [
 desktop_dev = ["semantic_surface_presentation_test"]
 workspace_dev = ["scheduler_test"]
 workspace_display_probe = ["workspace_dev"]
+workspace_gpu_queue = ["workspace_display_probe"]
 owned_workspace_test = ["workspace_dev"]
 owned_workspace_cpu_test = ["owned_workspace_test"]
 mixed_workspace_test = ["application_profile_test", "owned_workspace_test"]
@@ -124,5 +144,6 @@ anomalous-abi.workspace = true
 anomalous-desktop-transport = { workspace = true, optional = true }
 
 [dev-dependencies]
+sha2 = { version = "=0.10.9", default-features = false, features = ["force-soft"] }
 anomalous-desktop-transport.workspace = true
 anomalous-session = { path = "../crates/session", features = ["kernel_conformance_test_support"] }

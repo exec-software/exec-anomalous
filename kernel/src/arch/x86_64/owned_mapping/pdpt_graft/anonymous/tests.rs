@@ -853,15 +853,41 @@ fn latest_graft_retains_thread_pages_until_the_heap_is_withdrawn() {
 
 #[test]
 fn android_second_mapping_keeps_three_thread_pages_until_reverse_withdrawal() {
-    android_mapping_lifecycle(false);
+    android_mapping_lifecycle(stack_case::absent);
 }
 
 #[test]
 fn android_third_mapping_preserves_thread_and_state_through_twelve_stack_pages() {
-    android_mapping_lifecycle(true);
+    android_mapping_lifecycle(stack_case::writable);
 }
 
-fn android_mapping_lifecycle(with_stacks: bool) {
+#[test]
+fn android_stack_guard_denies_only_the_first_four_pages_and_keeps_the_backing() {
+    android_mapping_lifecycle(stack_case::guarded);
+}
+
+#[test]
+fn android_stack_guard_fences_uncertain_stores_and_failed_invalidations_until_withdrawal() {
+    for case in [
+        stack_case::store_failed,
+        stack_case::flush_failed,
+        stack_case::readback_failed,
+    ] {
+        android_mapping_lifecycle(case);
+    }
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum stack_case {
+    absent,
+    writable,
+    guarded,
+    store_failed,
+    flush_failed,
+    readback_failed,
+}
+
+fn android_mapping_lifecycle(case: stack_case) {
     let mut ledger = vec![0; frames];
     let mut allocator = allocator(&mut ledger);
     let initial = allocator.accounting();
@@ -991,8 +1017,8 @@ fn android_mapping_lifecycle(with_stacks: bool) {
 
         memory.active = other_root;
         memory.set(data.base, 0, 0x5678);
-        if with_stacks {
-            exercise_android_stacks(view, &second, &mut allocator, &mut memory);
+        if case != stack_case::absent {
+            exercise_android_stacks(view, &second, &mut allocator, &mut memory, case);
         }
         second.detach(view, &mut memory).unwrap();
         second.confirm_invalidation(view, &mut memory).unwrap();
@@ -1025,6 +1051,7 @@ unsafe fn exercise_android_stacks(
     state: &anonymous_graft,
     allocator: &mut frame_allocator<'_>,
     memory: &mut model_memory,
+    case: stack_case,
 ) {
     let before = allocator.accounting();
     let root = prior.caller.root_address().unwrap();
@@ -1135,6 +1162,12 @@ unsafe fn exercise_android_stacks(
         }
         memory.set(data.base, 0, 0xaaaa);
         memory.set(data.base + 11 * page_size, 0, 0xbbbb);
+        if case != stack_case::writable {
+            exercise_guard(&mut third, view, allocator, memory, table, case);
+            assert_eq!(allocator.accounting(), active);
+            assert_eq!(memory.get(data.base, 0), 0xaaaa);
+            assert_eq!(memory.get(data.base + 11 * page_size, 0), 0xbbbb);
+        }
         third.detach(view, memory).unwrap();
         third.confirm_invalidation(view, memory).unwrap();
         stacks.confirm_withdrawal().unwrap();
@@ -1145,5 +1178,164 @@ unsafe fn exercise_android_stacks(
         assert_eq!(memory.get(random.base, 0), 0x5678);
         assert_eq!(memory.get(tls.base, 0), 0x1234);
         assert_eq!(state.verify_selection(prior, memory), Ok(root));
+    }
+}
+
+unsafe fn exercise_guard(
+    graft: &mut anonymous_graft,
+    view: owners<'_>,
+    allocator: &frame_allocator<'_>,
+    memory: &mut model_memory,
+    table: u64,
+    case: stack_case,
+) {
+    let base = 6 << 30;
+    let length = 4 * page_size;
+    let request = [base, length];
+    let root = view.caller.root_address().unwrap();
+    let data = view.anonymous.data_range(0).unwrap();
+    // Model a touched, dirty page at both ends of the new guard.
+    for slot in [0, 3, 4, 11] {
+        memory.set(table, slot, memory.get(table, slot) | accessed | (1 << 6));
+    }
+    let original: [u64; 12] = core::array::from_fn(|index| memory.get(table, index));
+    let writes = memory.writes;
+    // SAFETY: The model retains exclusive ownership of all backing. No real
+    // TLB exists. The active-root control must fail before the first store.
+    unsafe {
+        for wrong in [
+            [base, 0],
+            [base, length - 1],
+            [base + page_size, length],
+            [base, data.length],
+            [base, u64::MAX],
+        ] {
+            assert_eq!(
+                graft.guard_prefix(view, allocator, memory, wrong, |_| unreachable!()),
+                Err(graft_error::invalid_geometry)
+            );
+        }
+        memory.active = root;
+        assert_eq!(
+            graft.guard_prefix(view, allocator, memory, request, |_| unreachable!()),
+            Err(graft_error::active_root)
+        );
+        memory.active = other_root;
+        memory.set(table, 9, 0);
+        assert!(
+            graft
+                .guard_prefix(view, allocator, memory, request, |_| unreachable!())
+                .is_err()
+        );
+        memory.set(table, 9, original[9]);
+        assert_eq!(graft.guard_length(), 0);
+        assert_eq!(memory.writes, writes);
+        assert_eq!(graft.verify_selection(view, memory), Ok(root));
+
+        memory.fail_write_after_store = case == stack_case::store_failed;
+        let mut invalidated = false;
+        let result = graft.guard_prefix(view, allocator, memory, request, |memory| {
+            invalidated = true;
+            assert!((0..4).all(|slot| memory.get(table, slot) == 0));
+            memory.fail_next_read = case == stack_case::readback_failed;
+            case != stack_case::flush_failed
+        });
+        assert_eq!(invalidated, case != stack_case::store_failed);
+        let removed = if case == stack_case::store_failed {
+            1
+        } else {
+            4
+        };
+        assert_eq!(graft.guard_length(), removed as u64 * page_size);
+        assert_eq!(memory.writes, writes + removed);
+        for (slot, word) in original.into_iter().enumerate() {
+            assert_eq!(
+                memory.get(table, slot),
+                if slot < removed { 0 } else { word }
+            );
+        }
+        assert_eq!(
+            graft.guard_prefix(view, allocator, memory, request, |_| unreachable!()),
+            Err(graft_error::invalid_state)
+        );
+        if case != stack_case::guarded {
+            assert!(result.is_err());
+            assert_eq!(graft.phase(), graft_phase::uncertain);
+            assert!(graft.verify_selection(view, memory).is_err());
+            assert_eq!(
+                graft
+                    .preflight_user_copy(
+                        view,
+                        memory,
+                        copy_origin::suspended_under(other_root),
+                        copy_direction::from_user,
+                        base + length,
+                        8
+                    )
+                    .err(),
+                Some(user_copy_error::owner_unavailable)
+            );
+            return;
+        }
+        assert_eq!(result, Ok(()));
+        assert_eq!(graft.verify_selection(view, memory), Ok(root));
+        assert_eq!(graft.single_page_offset(base + length - 8, 8, 8), None);
+        assert_eq!(graft.single_page_offset(base + length, 8, 8), Some(length));
+
+        for active in [root, other_root] {
+            memory.active = active;
+            for direction in [copy_direction::from_user, copy_direction::to_user] {
+                let mut check = |address, length| {
+                    let origin = if active == root {
+                        copy_origin::current_caller
+                    } else {
+                        copy_origin::suspended_under(other_root)
+                    };
+                    graft.preflight_user_copy(view, memory, origin, direction, address, length)
+                };
+                for page in 0..12 {
+                    let offset = page * page_size;
+                    let spans = check(base + offset, page_size as usize);
+                    if page < 4 {
+                        assert_eq!(spans.err(), Some(user_copy_error::permission_denied));
+                    } else {
+                        assert_eq!(
+                            spans.unwrap().ranges(),
+                            &[physical_range::new(data.base + offset, page_size)]
+                        );
+                    }
+                }
+                assert_eq!(
+                    check(base + length - 1, 2).err(),
+                    Some(user_copy_error::permission_denied)
+                );
+                assert!(check(anonymous_base, 8).is_ok());
+                assert!(check(window_base, 8).is_ok());
+            }
+        }
+
+        // A stale or newly populated guard slot invalidates the whole tree.
+        // Even an unrelated copy from the older sibling must stop.
+        for (slot, word) in original[..4].iter().enumerate() {
+            for invalid in [accessed, *word] {
+                memory.set(table, slot, invalid);
+                assert!(graft.verify_selection(view, memory).is_err());
+                assert_eq!(
+                    graft
+                        .preflight_user_copy(
+                            view,
+                            memory,
+                            copy_origin::suspended_under(other_root),
+                            copy_direction::from_user,
+                            anonymous_base,
+                            8
+                        )
+                        .err(),
+                    Some(user_copy_error::translation_mismatch)
+                );
+                memory.set(table, slot, 0);
+            }
+        }
+        assert_eq!(graft.verify_selection(view, memory), Ok(root));
     }
 }

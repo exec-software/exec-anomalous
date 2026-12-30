@@ -53,7 +53,8 @@ Keep these images on virtual disks.
 | `./djinn check` | Rust formatting, host tests, freestanding configurations, artifact and image checks, Clippy, script tests and standalone Oculus proofs. |
 | `./djinn ci` | Scan, format check, project inspection, audit tests, manual build and verification, provider tests, `test`, `check`, the normal image and the QEMU boot smoke test, stopping at the first failure. |
 
-Run `./setup.sh --components` to add the Vesper drivers, Atoma and Cleanup.
+Run `./setup.sh --components` to add the Vesper drivers, Atoma, Cleanup
+and the [Covenant units](source-units.md#covenant).
 For an individual mounted library, use `./djinn run -- crate-build abi`
 or `./djinn run -- crate-test abi`. These use the root lockfile and require
 cached dependencies. Use `./djinn run -- frame-assets-check` to verify the
@@ -122,6 +123,17 @@ uninitialized in the image checkout. Audit each child history separately.
 Detailed reports remain private and temporary. To retain local evidence,
 follow the [contributor instructions](../CONTRIBUTING.md).
 
+The parent uses one scanner configuration across mounted sources.
+Beholdd records a public HIP runtime header checksum in two September
+2026 qualification reports. Its [own audit configuration](https://github.com/exec-software/exec-beholdd/blob/acd1a7b4a129d28fe6f8891eb4c7cff2a9e0173e/.gitleaks.toml)
+identifies that checksum. The parent matches only the exact record in
+those two files under the Beholdd mount. To test the scope with the
+pinned scanner, run the following after setup.
+
+```sh
+ANOMALOUS_TEST_GITLEAKS="$PWD/.execute/djinn-runtime/tools/gitleaks" python3 -B tools/test_audit_secrets.py
+```
+
 ## Read the local manual
 
 Install `python3-markdown` for `/usr/bin/python3` on Ubuntu. Run
@@ -140,6 +152,19 @@ configuration it exercises.
 ./djinn run -- smoke                   # require boot.ready and kernel.interrupts.ready
 ./djinn run -- fault-smoke             # check attribution of an invalid opcode
 ./djinn run -- threshold-stream-smoke  # exercise BIOS transfer sizes and rejection paths
+./djinn run -- darwin-application-smoke # raw BSD traps with the pinned Ny SDK
+./djinn run -- darwin-runtime-smoke # static Ny library with the additional assembler
+./djinn run -- verify-darwin-runtime-log build/qemu_darwin_runtime_96M.log
+./djinn run -- darwin-c-smoke          # compile and boot the Dimension C11 consumer
+./djinn run -- verify-darwin-c-log build/qemu_darwin_c_96M.log
+./djinn run -- darwin-dynamic-smoke    # bind the C client's three imports in the guest
+./djinn run -- verify-darwin-dynamic-log build/qemu_darwin_dynamic_96M.log
+./djinn run -- darwin-startup-smoke    # initialize two dependent libraries before C
+./djinn run -- verify-darwin-startup-log build/qemu_darwin_startup_96M.log
+./djinn run -- darwin-discovery-image  # package only the two runtime libraries
+./djinn run -- darwin-discovery-smoke  # run both external clients at two placements
+./djinn run -- darwin-discovery-run /absolute/path/to/consumer.macho
+./djinn run -- verify-darwin-discovery-log build/darwin-discovery/consumer.macho build/qemu_darwin_discovery_transitive_96M.log
 ./djinn run -- desktop-smoke           # verify desktop rendering and shell handoff
 ./djinn run -- workspace-smoke         # test the workspace in QEMU
 ```
@@ -161,22 +186,20 @@ for additional image, inspection and boot targets.
 ./djinn run -- pins
 ```
 
-Reports pinned units whose own repository has moved past the pin. Work
-merged in a unit is not reachable from this repository until the pin
-advances, so it can be landed and absent at the same time: the Oculus
-lattice snap sat merged and out of the image for exactly that reason.
+This compares each pin with the default branch of its repository. A
+difference may mean a newer release is available, or the parent may
+already be testing a child commit under review. The comparison alone
+does not tell which commit came first.
 
 ```
-oculus is pinned behind its repository:
+oculus pin differs from its default branch
   pinned 4768a9c09298580593332edfb90fa38c205d9746
   tip    136cb50877216910a5dd9e24ee05733b27f60eb0
 ```
 
-This contacts each unit's repository, so it runs only when asked and is
-never part of `./djinn ci`. A pin that is behind is reported rather than
-failed, because a pin names a reviewed revision and holding one back is
-often deliberate. A remote that cannot be reached *is* a failure: the
-report is then incomplete, and silence about a unit would read as agreement.
+Only an explicit request contacts the repositories. A difference is
+informational. An unreachable remote makes the report incomplete and
+the command fails.
 
 Advancing a pin means changing its record in `tools/source_units.py` and its
 gitlink together. Commit and push in the unit first.
@@ -231,7 +254,7 @@ with separate host output files. The `windows-x64-guest-smoke` target
 also needs Oculus and the pinned Ny vessel SDK. It boots all four
 clients in QEMU at 96 and 320 MiB, checks each linked import and counts
 successful closes, invalid handles and native writes in the trace.
-See [ADR 0269](adr/0269-close-windows-console-handles-independently.md)
+See [ADR 0302](adr/0302-close-windows-console-handles-independently.md)
 for the private handle model and its limits.
 
 ### Choose either Windows program on one disk
@@ -251,7 +274,7 @@ without a guest SDK.
 Expect the echo `A` and status 97, or `Uryyb, Al!` and status 0. For
 the live run type `Ny!` after the first write. Supply one printable
 ASCII byte for GetKey, 1–32 for buffered ROT13 or 1–16 to start live
-ROT13. See [ADR 0271](adr/0271-select-a-windows-program-after-boot.md)
+ROT13. See [ADR 0304](adr/0304-select-a-windows-program-after-boot.md)
 for the selection and layout rules.
 
 Use `./djinn run -- windows-x64-selectable-smoke` to build and exercise
@@ -274,7 +297,7 @@ The modes can repeat. The driver checks both local files before booting.
 The first example echoes `A` and exits 97, then prints `Uryyb, Al!` and
 exits zero. For the second, enter `Ny!` after the first write. GetKey
 then echoes `Z` and exits 122. The host displays both final results
-after verifying the whole boot. [ADR 0272](adr/0272-relaunch-windows-programs-in-one-boot.md)
+after verifying the whole boot. [ADR 0305](adr/0305-relaunch-windows-programs-in-one-boot.md)
 describes when the second selection is legal.
 
 Use `./djinn run -- windows-x64-pair-smoke` for both orders, repeated
@@ -301,7 +324,7 @@ The driver checks both files locally and sends ROT13 to the GetKey
 planner. The guest refuses it and clears the planner and file buffer.
 After checking the release record and retry prompt, the driver selects
 ROT13 and sends the complete file again. Only ROT13 runs. It prints
-`Uryyb, Al!` and exits zero. [ADR 0273](adr/0273-replace-a-refused-windows-image.md)
+`Uryyb, Al!` and exits zero. [ADR 0306](adr/0306-replace-a-refused-windows-image.md)
 lists the three decisions that allow a replacement.
 
 Run the following with the same local files or archive defaults as the
@@ -330,7 +353,7 @@ second read. ROT13 exits 1. After both tasks retire, GetKey echoes `Z`
 and exits 122. The second example runs ROT13 twice. Type `Again` after
 the new instance writes `Erfrg`. It prints `Ntnva` and exits zero.
 
-The [supervised pair](adr/0274-relaunch-after-a-windows-read-failure.md)
+The [supervised pair](adr/0307-relaunch-after-a-windows-read-failure.md)
 requires a live first launch. The second application uses ordinary
 `getkey`, `rot13` or `live` rules. To replay a result, set `evidence`
 to the directory printed by the smoke test. The last argument is the
@@ -354,7 +377,7 @@ choose the next program and its input.
 ```
 
 The first example prints `NO` for `AB`. ROT13 reads `CD` and attempts to
-write `PQ`. The [interrupted write](adr/0275-interrupt-a-windows-write-before-commit.md)
+write `PQ`. The [interrupted write](adr/0380-interrupt-a-windows-write-before-commit.md)
 commits zero bytes. ROT13 exits 1. After cleanup GetKey echoes `Z` and
 exits 122. In the second example, type `Again` when the fresh ROT13
 instance prints `Erfrg`. Its full output is `ErfrgNtnva`.
@@ -382,7 +405,7 @@ and written without a sign or leading zeros.
 ```
 
 The first example prints `NOP`. ROT13 tries to write `PQ` on its second
-call. The [limited device](adr/0276-return-a-short-windows-write.md)
+call. The [limited device](adr/0381-return-a-short-windows-write.md)
 accepts only `P`. ROT13 uses the returned count of 1 for its next read,
 observes EOF and exits 0. GetKey then echoes `Z` and exits 122. In the
 second example the first program prints `Uryyb, Al`. Type `Again` after
@@ -414,7 +437,7 @@ ROT13 transforms `AB` into `NO` and attempts `PQ` for `CD`. The guest
 commits `P` and asks for one byte. ROT13 reads `E`, prints `R` and exits
 0 on EOF. GetKey then echoes `Z` and exits 122. The second example
 prints `Uryyb, Al?`. Its last write takes one byte, so ROT13 must reduce
-its [final read capacity](adr/0277-read-after-a-short-windows-write.md)
+its [final read capacity](adr/0382-read-after-a-short-windows-write.md)
 again. The next program starts with the full `Reset` input.
 
 Set `evidence` to the directory printed by the smoke test. Pass the
@@ -443,7 +466,7 @@ printf 'Ny!\nAB\nC\n' | ./djinn run -- windows-x64-stream "$image" /path/to/rot1
 The piped example writes `Uryyb, Al!NOP` to `stdout-stream.bin` in
 the printed directory. ROT13 requests 7, 3, 2 and 1 bytes after its
 successive writes and exits 0 on EOF. Invalid local replies close
-input and fail the command. [Stream mode](adr/0278-stream-windows-console-input.md)
+input and fail the command. [Stream mode](adr/0383-stream-windows-console-input.md)
 runs a single program. The number of deliveries is determined during
 the session. The guest keeps fixed storage while host traces grow.
 The transcript verifier accepts up to 16 MiB per file.
@@ -485,7 +508,7 @@ returns `Uryyb sebz gur frpbaq qryvirel!` in two writes.
 `windows-x64-rot13-smoke` traces 13 samples and checks the refusal paths.
 `windows-x64-rot13-wine` runs the same samples on the host.
 
-Both disks compile the [same Ny placement code](adr/0270-share-windows-image-placement.md)
+Both disks compile the [same Ny placement code](adr/0303-share-windows-image-placement.md)
 with separate profiles. Their smoke tests also check that overlapping
 sections and out-of-range 64-bit thunk values produce no transfers.
 In the evidence directory, compare `plan/expected-spans.txt` with
@@ -510,7 +533,7 @@ Reuse a disk built with the live protocol through
 `windows-x64-rot13-live-launch IMAGE_DIR EXE FIRST`. The
 `windows-x64-rot13-live-smoke` target tests early EOF, short and full
 responses and three invalid serial frames after the first write.
-See [ADR 0268](adr/0268-accept-windows-input-after-a-write.md) for replay
+See [ADR 0301](adr/0301-accept-windows-input-after-a-write.md) for replay
 and the limits of this interactive mode.
 
 ## Maintain the build commands

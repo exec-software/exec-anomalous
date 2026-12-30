@@ -12,7 +12,7 @@ its second `ReadFile` return false. It called `ExitProcess(1)` itself.
 Anomalous released the tasks, accepted a new selection and ran GetKey
 in the same boot. GetKey echoed `Z` and exited 122.
 
-The [supervised pair](../../docs/adr/0274-relaunch-after-a-windows-read-failure.md)
+The [supervised pair](../../docs/adr/0307-relaunch-after-a-windows-read-failure.md)
 tests a simulated device error after an application has run.
 [Image recovery](2026-12-28%20Windows%20x64%20image%20recovery.md)
 covers refusal before application entry.

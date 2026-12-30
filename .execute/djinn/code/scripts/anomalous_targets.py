@@ -22,6 +22,11 @@ def _xtask_commands() -> dict[str, str]:
         "run": "qemu",
         "smoke": "smoke",
         "normal-exclusion": "normal-exclusion",
+        "verify-darwin-runtime-log": "verify-darwin-runtime-log",
+        "verify-darwin-c-log": "verify-darwin-c-log",
+        "verify-darwin-dynamic-log": "verify-darwin-dynamic-log",
+        "verify-darwin-startup-log": "verify-darwin-startup-log",
+        "verify-darwin-discovery-log": "verify-darwin-discovery-log",
         "display-demo": "display-demo",
         "supervised-renderer-demo": "supervised-renderer-demo",
         "native-renderer-replies-smoke": "smoke-native-renderer-replies",
@@ -45,6 +50,7 @@ def _xtask_commands() -> dict[str, str]:
             "shell-vessel",
             "memory",
             "interrupt",
+            "network-device",
             "input-wait",
             "display-vessel",
             "shell",
@@ -55,16 +61,23 @@ def _xtask_commands() -> dict[str, str]:
     register(
         (
             "dispatcher",
+            "network-idle",
             "source-mapping-zero",
             "application-profile",
+            "darwin-application",
+            "darwin-runtime",
+            "darwin-c",
+            "darwin-dynamic",
+            "darwin-startup",
             "owned-dispatcher",
             "owned-multi-region",
         ),
         "image",
         "smoke",
     )
-    register(("desktop", "workspace"), "image", "run", "smoke")
+    register(("desktop", "workspace", "darwin-discovery"), "image", "run", "smoke")
     register(("uniscreen",), "image", "run")
+    register(("uniscreen-queue",), "image")
     register(
         (
             "source-mapping-write",
@@ -157,12 +170,33 @@ def _xtask_commands() -> dict[str, str]:
 
 
 _xtasks = _xtask_commands()
+_uniscreen_radeon = {
+    "uniscreen-radeon-run": "run",
+    "uniscreen-radeon-smoke": "check",
+    "uniscreen-radeon-reference": "reference",
+}
+_uniscreen_queue = {
+    f"uniscreen-{mode}": mode
+    for mode in (
+        "queue-run",
+        "queue-smoke",
+        "queue-reference",
+        "sdma-prefer-run",
+        "sdma-run",
+        "sdma-smoke",
+        "sdma-va-run",
+        "sdma-va-smoke",
+    )
+}
 _uniscreen_proofs = {
     f"uniscreen-{part}-smoke": part for part in ("drawer", "tooltip", "palette", "shortcut", "card")
 }
 _vesper = {
     "vesper": "vesper/radeon/scripts/amd-display.sh",
     "vesper-edid": "vesper/edid/scripts/edid.sh",
+    "vesper-sdma": "vesper/radeon/scripts/sdma-probe.sh",
+    "vesper-sdma-policy": "vesper/radeon/scripts/sdma-policy.sh",
+    "vesper-sdma-memory": "vesper/radeon/scripts/sdma-test.sh",
 }
 _virtualbox = {
     "virtualbox": "image",
@@ -185,6 +219,18 @@ def targets() -> dict[str, str]:
         "frame-assets-check": "Compare the versioned desktop frame references with their exporter",
         "clean": "Clean Cargo output and top-level image and capture files in build/",
         "threshold-stream-smoke": "Check sector streaming with the normal boot image",
+        "uniscreen-radeon-run": "Run the Ny guest desktop on a hosted Radeon GPU",
+        "uniscreen-radeon-smoke": "Compare Radeon output with guest CPU rows on Linux",
+        "uniscreen-radeon-reference": "Compare Mesa software shaders with guest CPU rows",
+        "uniscreen-queue-run": "Boot Uniscreen with a shared-memory Radeon renderer",
+        "uniscreen-queue-smoke": "Check QEMU scanout and recovery with Radeon",
+        "uniscreen-queue-reference": "Check QEMU scanout and recovery with software Mesa",
+        "uniscreen-sdma-va-run": "Boot Uniscreen with guest-translated Radeon copy packets",
+        "uniscreen-sdma-va-smoke": "Verify guest GPU addresses, submission and CPU replay on Radeon",
+        "uniscreen-sdma-prefer-run": "Prefer SDMA and select OpenGL on a clean profile refusal",
+        "uniscreen-sdma-run": "Boot Uniscreen with Radeon SDMA readback",
+        "uniscreen-sdma-guest-smoke": "Check guest SDMA commands and CPU replay in QEMU without a GPU",
+        "uniscreen-sdma-smoke": "Check Radeon SDMA readback and recovery in QEMU",
         "uniscreen-render-smoke": "Run the guest rasterizer tests on the host",
         "uniscreen-smoke": "Test the renderer and exercise the Uniscreen guest in QEMU",
         **{
@@ -226,10 +272,18 @@ def targets() -> dict[str, str]:
         "windows-x64-wine-reference": "Check Windows console writes and handle closure against Wine",
         "windows-x64-guest-smoke": "Trace Windows console writes and independent handle closure in Ny",
         "android-ndk-inspect": "Test the Android NDK artifact inspector",
+        "verify-darwin-runtime-log": "Replay the retained Darwin runtime transcript",
+        "verify-darwin-c-log": "Replay the retained Darwin C consumer transcript",
+        "verify-darwin-dynamic-log": "Replay the retained dynamically linked Darwin C consumer transcript",
+        "verify-darwin-startup-log": "Replay the retained Darwin library startup transcript",
+        "darwin-discovery-image": "Build the Darwin guest with a two-library catalog",
+        "darwin-discovery-smoke": "Verify Darwin dependency discovery and sliding at 96M and 320M",
+        "darwin-discovery-run": "Boot PROGRAM with the Darwin guest library catalog in QEMU",
+        "verify-darwin-discovery-log": "Check PROGRAM against the Darwin discovery transcript in LOG",
         "darwin-image-inspect": "Test the self-built Mach-O fixture and its inert plan",
         "darwin-veil-policy": "Check the Darwin veil's Ny call policy and vessel imports",
         "branches": "Report local branches holding commits that reach no remote",
-        "pins": "Report pinned units whose repository has moved past the pin (contacts remotes)",
+        "pins": "Compare pins with published default branches (contacts remotes)",
         "android-ndk-guest-smoke": "Exercise the Android NDK client in the guest",
         "native-renderer-comparison-smoke": "Compare native renderer reader and replay receipts",
         "virtualbox": "Build the normal image and launch VirtualBox",
@@ -249,6 +303,21 @@ def targets() -> dict[str, str]:
         "proof": "Run the {} proof",
     }
     for name, script in _vesper.items():
+        if name == "vesper-sdma":
+            descriptions["vesper-sdma-smoke"] = (
+                "Check the Radeon probe lifecycle with simulated EGL"
+            )
+            descriptions["vesper-sdma-probe"] = (
+                "Check the active Radeon SDMA profile without submitting copies"
+            )
+            continue
+        if name in ("vesper-sdma-policy", "vesper-sdma-memory"):
+            descriptions[f"{name}-smoke"] = (
+                "Test Radeon SDMA packets and address layout without a GPU"
+                if name == "vesper-sdma-policy"
+                else "Check Radeon mapping, rollback and revocation with simulated DRM"
+            )
+            continue
         driver = Path(script).parts[1]
         descriptions[f"{name}-smoke"] = f"Test the Vesper {driver} driver with fixtures"
         descriptions[f"{name}-probe"] = f"Run the read-only Vesper {driver} host probe"
@@ -256,7 +325,7 @@ def targets() -> dict[str, str]:
         for action, description in actions.items():
             if name.endswith("-" + action):
                 subject = name.removesuffix("-" + action).replace("-", " ")
-                descriptions[name] = description.format(subject)
+                descriptions.setdefault(name, description.format(subject))
                 break
     return descriptions
 
@@ -309,6 +378,16 @@ def _features(feature):
 
 
 _bare = "x86_64-unknown-none"
+_macho_features = (
+    None,
+    "darwin_trap",
+    "darwin_link",
+    "darwin_trap,darwin_link",
+    "darwin_startup",
+    "darwin_trap,darwin_startup",
+    "darwin_discovery",
+    "darwin_trap,darwin_discovery",
+)
 _renderer_features = (
     "native_renderer_desktop",
     "native_renderer_sidebar",
@@ -463,6 +542,12 @@ _kernel_tests = (
     "native_relaunch_test",
     "elf_relaunch_test",
     "elf_application_test",
+    "darwin_application_test",
+    "darwin_runtime_test",
+    "darwin_c_test",
+    "darwin_dynamic_test",
+    "darwin_startup_test",
+    "darwin_discovery_test",
     "linux_application_test",
     *_loader_features,
     "shared_veil_test",
@@ -485,12 +570,14 @@ _kernel_tests = (
     "semantic_surface_presentation_test",
     "desktop_dev",
     "workspace_dev",
+    "workspace_gpu_queue",
     "owned_workspace_test",
     "owned_workspace_cpu_test",
 )
 _kernel_lints = (
     "desktop_dev",
     "workspace_dev",
+    "workspace_gpu_queue",
     "owned_workspace_test",
     "owned_workspace_cpu_test",
     "owned_workspace_cpu_test,owned_dispatcher_test",
@@ -524,6 +611,12 @@ _kernel_lints = (
     "elf_relaunch_test,workspace_dev",
     "elf_application_test",
     "elf_application_test,workspace_dev",
+    "darwin_application_test",
+    "darwin_runtime_test",
+    "darwin_c_test",
+    "darwin_dynamic_test",
+    "darwin_startup_test",
+    "darwin_discovery_test",
     "linux_application_test",
     "linux_application_test,workspace_dev",
     *_loader_features,
@@ -551,11 +644,19 @@ def _quick_tests(work: _workspace):
     work.tests("anomalous-abi")
     work.tests("anomalous-elf-adapter")
     work.tests("anomalous-macho-adapter", "darwin_trap")
+    work.tests("anomalous-macho-adapter", "darwin_link")
+    work.tests("anomalous-macho-adapter", "darwin_startup")
+    work.tests("anomalous-macho-adapter", "darwin_discovery")
     # The kernel opts out of implicit testing. --lib explicitly enables its tests.
     work.tests("kernel", library=True)
     # The Darwin personality is feature-exclusive (ADR 0259), so its host
     # expectations compile only when it is selected.
     work.tests("kernel", "darwin_application_test", library=True)
+    work.tests("kernel", "darwin_runtime_test", library=True)
+    work.tests("kernel", "darwin_c_test", library=True)
+    work.tests("kernel", "darwin_dynamic_test", library=True)
+    work.tests("kernel", "darwin_startup_test", library=True)
+    work.tests("kernel", "darwin_discovery_test", library=True)
     work.tests("xtask")
 
 
@@ -590,7 +691,7 @@ def _host_tests(work: _workspace):
         work.command("python3", f"scripts/program_{proof}_proof.py", "--self-test")
     work.tests("anomalous-document-protocol", None, "remote_workspace")
     work.tests("anomalous-elf-adapter", None, "linux_image", "android_image")
-    work.tests("anomalous-macho-adapter", None, "darwin_trap")
+    work.tests("anomalous-macho-adapter", *_macho_features)
     work.tests(
         "anomalous-veil-protocol",
         None,
@@ -677,7 +778,7 @@ def _lint(work: _workspace):
     for feature in (None, "linux_image", "android_image"):
         work.lint_host("anomalous-elf-adapter", feature)
         work.lint_guest("anomalous-elf-adapter", feature)
-    for feature in (None, "darwin_trap"):
+    for feature in _macho_features:
         work.lint_host("anomalous-macho-adapter", feature)
         work.lint_guest("anomalous-macho-adapter", feature)
 
@@ -1083,6 +1184,17 @@ def run(root: Path, name: str, args: list[str]) -> int:
         elif name == "threshold-stream-smoke":
             work.xtask("image")
             work.command("python3", "-B", "scripts/test_threshold_stream.py", "build/anomalous.img")
+        elif name in _uniscreen_radeon:
+            # Link the same checked Ny object. Every launch rebuilds the guest
+            # first so a failed import check can never reuse a stale image.
+            work.xtask("uniscreen-image")
+            work.command("vesper/radeon/scripts/uniscreen.sh", _uniscreen_radeon[name])
+        elif name == "uniscreen-sdma-guest-smoke":
+            work.xtask("uniscreen-queue-image")
+            work.command("python3", "-B", "scripts/uniscreen-queue.py", "guest-check")
+        elif name in _uniscreen_queue:
+            work.xtask("uniscreen-queue-image")
+            work.command("vesper/radeon/scripts/uniscreen.sh", _uniscreen_queue[name])
         elif name == "uniscreen-smoke":
             work.xtask("uniscreen-image")
             _uniscreen_render(work)

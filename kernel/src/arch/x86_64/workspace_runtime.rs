@@ -34,6 +34,9 @@ use core::sync::atomic::{AtomicBool, AtomicPtr, Ordering};
 mod display_pci;
 #[path = "workspace_mailbox.rs"]
 mod workspace_mailbox;
+#[cfg(feature = "workspace_gpu_queue")]
+#[path = "workspace_queue.rs"]
+mod workspace_queue;
 
 const page: u64 = 4096;
 const image_address: u64 = 0x0000_6000_0000_1000;
@@ -74,6 +77,8 @@ struct runtime {
     scratch: [u8; page as usize],
     stage: Option<rgb8_frame_stage<'static>>,
     presenter: framebuffer_presenter,
+    #[cfg(feature = "workspace_gpu_queue")]
+    queue: Option<workspace_queue::queue<'static>>,
     frames: u64,
     progress_tick: u64,
     controlled_fault: u64,
@@ -258,6 +263,8 @@ fn run_owned(
     let frame = (privilege.end().ok_or("workspace_privilege_extent")?
         - mem::size_of::<scheduler_frame>() as u64) as *mut scheduler_frame;
     let mut context = scheduler_frame::initial(image_address);
+    #[cfg(feature = "workspace_gpu_queue")]
+    let queue;
     #[cfg(feature = "workspace_display_probe")]
     {
         // The development service starts with six SysV integer arguments.
@@ -275,6 +282,23 @@ fn run_owned(
         context.counter = u64::from(header) | (last & high);
         context.register_8 = u64::from(board);
         context.register_9 = u64::from(state);
+        #[cfg(feature = "workspace_gpu_queue")]
+        {
+            queue = workspace_queue::attach(&root, framebuffer, state == 1 && id == 0x1111_1234);
+            if let Some(link) = &queue {
+                let provider = link.provider;
+                // The launcher reserves the line independently of the renderer.
+                // Never derive hardware ownership from writable queue memory.
+                let irq3 = queue_wake_initialize();
+                // Private selectors 5 and 6 enable logical and guarded
+                // copies respectively. Both keep the Radeon provider.
+                context.register_8 |= u64::from(link.selector()) << 32;
+                let _ = writeln!(
+                    serial_port::com1(),
+                    r#"{{"schema":1,"event":"workspace.queue_ready","level":"info","provider":{provider},"irq3":{irq3}}}"#
+                );
+            }
+        }
         let _ = writeln!(
             serial_port::com1(),
             r#"{{"schema":1,"event":"workspace.display_timing","level":"info","source":"vbe_ddc","available":{}}}"#,
@@ -366,6 +390,8 @@ fn run_owned(
         scratch: [0; page as usize],
         stage: Some(stage),
         presenter,
+        #[cfg(feature = "workspace_gpu_queue")]
+        queue,
         frames: 0,
         progress_tick: 0,
         controlled_fault: image_address + fault_offset,
@@ -623,6 +649,9 @@ unsafe extern "C" fn x86_64_workspace_rite_dispatch(
     // Return to the bootstrap continuation before reclaiming its resources.
     let exit = match handle_call(state) {
         Ok(exit) => exit,
+        // A preflighted display write failed its device comparison. Keep
+        // the fault teardown, but distinguish it from malformed user input.
+        Err("workspace_frame_readback") => stop(state, "frame_readback", true),
         Err(_) => stop(state, "user_fault", true),
     };
     if exit {
@@ -631,6 +660,82 @@ unsafe extern "C" fn x86_64_workspace_rite_dispatch(
     state.scratch.fill(0);
     gate_active.store(false, Ordering::Release);
     frame
+}
+
+#[cfg(feature = "workspace_gpu_queue")]
+fn queue_wake_initialize() -> bool {
+    use super::fw_cfg::{firmware_ports, hardware_ports, select_file};
+    // This is the first and only queue attachment, on the sole BSP with IF
+    // clear, before entering the task. Older launchers offer no such file.
+    let mut ports = hardware_ports;
+    let mut device = [0; 4];
+    if select_file(
+        &mut ports,
+        device.len() as u64,
+        b"opt/anomalous/uniscreen-wake",
+    )
+    .is_err()
+    {
+        return false;
+    }
+    ports.read_bytes(&mut device);
+    // SAFETY: The fixed Q35 profile explicitly dedicates COM2 to this queue.
+    device == *b"com2" && unsafe { interrupts::queue_wake::initialize() }
+}
+
+#[cfg(feature = "workspace_gpu_queue")]
+fn queue_chunk(
+    link: &mut workspace_queue::queue<'_>,
+    stage: &mut rgb8_frame_stage<'_>,
+    commands: &[u8],
+) -> Result<(), &'static str> {
+    if !link.push(commands)? {
+        return Ok(());
+    }
+    // A blocked host cannot hold the workspace indefinitely. Only a complete
+    // matching generation can begin a private frame. Input remains queued.
+    // SAFETY: As in task_yield, the sole BSP enters with IF clear. Kernel IRQs
+    // do not enter the workspace while its user gate is active.
+    let start = unsafe { crate::time::now_if_disabled() }.tick();
+    let mut cause = "timeout";
+    // Arm before the first receipt check. An early, stale or lost edge
+    // can only change when we check again. The PIT still bounds the wait.
+    // SAFETY: IF stays clear from entry through arm and after each halt.
+    let armed = unsafe { interrupts::queue_wake::arm() };
+    let receipt = link.receive(stage, || unsafe {
+        // Keep half of each 64-entry queue available for new input while
+        // the workspace replays its pending frame and resumes draining.
+        if interrupts::pointer::pressure() || crate::input::ps2_delivery_pressure_if_disabled() {
+            cause = "input_backlog";
+            return false;
+        }
+        asm!("sti", "hlt", "cli", options(nostack));
+        crate::time::now_if_disabled().tick().wrapping_sub(start) < 100
+    });
+    // SAFETY: Close every armed wait before propagating even a bad receipt.
+    let woke = armed && unsafe { interrupts::queue_wake::disarm() };
+    let (sequence, chunks) =
+        receipt.map_err(|error| if error == "timeout" { cause } else { error })?;
+    if let Some(mode) = link.sdma {
+        let slot = (sequence - 1) & 1;
+        if let Some(ib) = mode.command_page(slot) {
+            let _ = writeln!(
+                serial_port::com1(),
+                r#"{{"schema":1,"event":"workspace.queue_complete","level":"info","sequence":{sequence},"chunks":{chunks},"woke":{woke},"sdma_slot":{slot},"sdma_ib":{ib}}}"#
+            );
+            return Ok(());
+        }
+        let _ = writeln!(
+            serial_port::com1(),
+            r#"{{"schema":1,"event":"workspace.queue_complete","level":"info","sequence":{sequence},"chunks":{chunks},"woke":{woke},"sdma_slot":{slot}}}"#
+        );
+        return Ok(());
+    }
+    let _ = writeln!(
+        serial_port::com1(),
+        r#"{{"schema":1,"event":"workspace.queue_complete","level":"info","sequence":{sequence},"chunks":{chunks},"woke":{woke}}}"#
+    );
+    Ok(())
 }
 
 fn handle_call(state: &mut runtime) -> Result<bool, &'static str> {
@@ -682,28 +787,80 @@ fn handle_call(state: &mut runtime) -> Result<bool, &'static str> {
             &mut state.scratch,
         )?;
         let patch = decode_display_patch(&state.scratch);
-        let pixels = display_patch_pixels(&state.scratch, admission.payload_size())?;
+        let size = admission.payload_size();
         let stage = state.stage.as_mut().ok_or("workspace_stage_missing")?;
-        if !patch.has_supported_body()
-            || admission.payload_size() != 3112
-            || patch.x() != 0
-            || patch.width() != 1024
-            || patch.height() != 1
-            || stage.stage_row(patch.y() as usize, pixels).is_err()
-        {
+        let rejection = match patch.version() {
+            #[cfg(feature = "workspace_gpu_queue")]
+            2 => {
+                if stage.rows_staged() != 0 {
+                    Some(rite_status::bad_payload)
+                } else if let Some(link) = state.queue.as_mut() {
+                    match queue_chunk(link, stage, &state.scratch[..size as usize]) {
+                        Ok(()) => None,
+                        Err(reason) => {
+                            // A changed completion during the private copy must
+                            // discard that whole generation before CPU replay.
+                            if stage.is_complete() {
+                                let _ =
+                                    stage.completion().map_err(|_| "workspace_queue_discard")?;
+                                state.stage = Some(
+                                    state
+                                        .stage
+                                        .take()
+                                        .ok_or("workspace_stage_missing")?
+                                        .recycle()
+                                        .map_err(|_| "workspace_queue_recycle")?,
+                                );
+                            }
+                            state.queue = None;
+                            state.progress_tick = unsafe { crate::time::now_if_disabled() }.tick();
+                            let _ = writeln!(
+                                serial_port::com1(),
+                                r#"{{"schema":1,"event":"workspace.queue_retired","level":"warn","reason":"{reason}"}}"#
+                            );
+                            Some(rite_status::denied)
+                        }
+                    }
+                } else {
+                    Some(rite_status::denied)
+                }
+            }
+            _ => {
+                #[cfg(feature = "workspace_gpu_queue")]
+                if state.queue.as_ref().is_some_and(|link| link.assembling()) {
+                    return Err("workspace_mixed_display");
+                }
+                let pixels = display_patch_pixels(&state.scratch, size)?;
+                (!patch.has_supported_body()
+                    || size != 3112
+                    || patch.x() != 0
+                    || patch.width() != 1024
+                    || patch.height() != 1
+                    || stage.stage_row(patch.y() as usize, pixels).is_err())
+                .then_some(rite_status::bad_payload)
+            }
+        };
+        if let Some(status) = rejection {
             admission
-                .reject_after_revalidation(&state.tasks, rite_status::bad_payload)
+                .reject_after_revalidation(&state.tasks, status)
                 .map_err(|_| "workspace_row_rejection")?
         } else {
+            let stage = state.stage.as_mut().ok_or("workspace_stage_missing")?;
             if stage.is_complete() {
-                if !state
+                let prepared = state
                     .presenter
                     .prepare_complete_rgb8_frame(
                         stage.completion().map_err(|_| "workspace_stage_complete")?,
                     )
-                    .map_err(|_| "workspace_present_preflight")?
-                    .commit_and_verify()
-                {
+                    .map_err(|_| "workspace_present_preflight")?;
+                let verified = match patch.version() {
+                    // Only a successful Q35 queue submission reaches this arm.
+                    // Local rows, withdrawal and CPU replay use the generic presenter.
+                    #[cfg(feature = "workspace_gpu_queue")]
+                    2 if state.queue.is_some() => prepared.commit_and_verify_queue(),
+                    _ => prepared.commit_and_verify(),
+                };
+                if !verified {
                     return Err("workspace_frame_readback");
                 }
                 state.frames = state

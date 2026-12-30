@@ -59,6 +59,12 @@ pub(super) fn selected(features: &[&str]) -> bool {
                     | "semantic_surface_presentation_test"
                     | "desktop_dev"
                     | "elf_application_test"
+                    | darwin_application_smoke::feature
+                    | darwin_application_smoke::runtime_feature
+                    | darwin_application_smoke::c_feature
+                    | darwin_application_smoke::dynamic_feature
+                    | darwin_application_smoke::startup_feature
+                    | darwin_application_smoke::discovery_feature
                     | "linux_application_test"
                     | "veil_application_test"
                     | "shared_veil_test"
@@ -115,6 +121,19 @@ pub(super) struct smoke_profile {
     pub(super) records: usize,
     pub(super) verify: fn(&str) -> Result<run_evidence, String>,
     pub(super) verify_frame: fn(&[u8]) -> Result<(), String>,
+}
+
+impl smoke_profile {
+    pub(super) fn replay(self, transcript: &str) -> Result<(), String> {
+        // Older application logs allow leading blank lines.
+        let body = no_device_boot::replay(transcript.trim_start(), true)?;
+        (self.verify)(&body).map(|_| ())
+    }
+
+    pub(super) fn verify_live(self, transcript: &str) -> Result<run_evidence, String> {
+        let body = no_device_boot::verify(transcript, true)?;
+        (self.verify)(&body)
+    }
 }
 
 const native_profile: smoke_profile = smoke_profile {
@@ -229,6 +248,7 @@ fn run_size(
         File::create(&stderr_path).map_err(|error| format!("create QEMU diagnostics: {error}"))?;
     let mut command = qemu_command_with_memory(image, memory)?;
     command
+        .args(["-nic", "none"])
         .args([
             "-cpu",
             "Nehalem",
@@ -250,7 +270,7 @@ fn run_size(
     );
     let status = wait_exit(&mut child.0, deadline, &[log, &stderr_path])?;
     let transcript = read_bounded_optional_utf8_file(log, transcript_limit)?;
-    let evidence = verify_output(status, &transcript, profile.verify)?;
+    let evidence = verify_output(status, &transcript, |log| profile.verify_live(log))?;
     print!("{transcript}");
     println!(
         "{} {memory} debug-exit status33 verified; retained {}",
@@ -282,6 +302,7 @@ fn capture(image: &Path, directory: &Path, profile: smoke_profile) -> Result<(),
         Command::new("qemu-system-x86_64")
             .current_dir(repository_root()?)
             .args(["-machine", "q35", "-cpu", "Nehalem", "-m", "96M"])
+            .args(["-nic", "none"])
             .arg("-drive")
             .arg(format!("format=raw,file={}", image.display()))
             .args(["-no-reboot", "-no-shutdown", "-display", "none", "-serial"])
@@ -296,7 +317,7 @@ fn capture(image: &Path, directory: &Path, profile: smoke_profile) -> Result<(),
     loop {
         diagnostic_limits(&[&log, &stderr_path])?;
         let transcript = read_bounded_optional_utf8_file(&log, transcript_limit)?;
-        if capture_ready(&transcript, profile.verify) {
+        if capture_ready(&transcript, |log| profile.verify_live(log)) {
             break;
         }
         require_capture_running(&mut child.0, deadline)?;
@@ -341,9 +362,10 @@ fn capture(image: &Path, directory: &Path, profile: smoke_profile) -> Result<(),
             "native application host-quit capture exited with {status}"
         ));
     }
-    (profile.verify)(&read_bounded_optional_utf8_file(&log, transcript_limit)?)?;
+    let transcript = read_bounded_optional_utf8_file(&log, transcript_limit)?;
+    profile.verify_live(&transcript)?;
     (profile.verify_frame)(&read_frame(&frame_path)?)?;
-    fs::write(&receipt_path, format!("{{\"schema\":1,\"boot_kind\":\"host_quit_capture\",\"isa_debug_exit\":false,\"host_exit_status\":0,\"transcript_records\":{},\"width\":1024,\"height\":768,\"verified_x\":32,\"verified_y\":32,\"verified_width\":384,\"verified_height\":24,\"verified_pixels\":9216}}\n", profile.records))
+    fs::write(&receipt_path, format!("{{\"schema\":1,\"boot_kind\":\"host_quit_capture\",\"isa_debug_exit\":false,\"host_exit_status\":0,\"transcript_records\":{},\"width\":1024,\"height\":768,\"verified_x\":32,\"verified_y\":32,\"verified_width\":384,\"verified_height\":24,\"verified_pixels\":9216}}\n", transcript.lines().count()))
         .map_err(|error| format!("retain native application capture receipt: {error}"))?;
     println!(
         "native application public frame verified; retained {} and {}",
@@ -368,7 +390,7 @@ fn require_capture_running(child: &mut Child, deadline: Instant) -> Result<(), S
 
 pub(super) fn capture_ready(
     transcript: &str,
-    verify: fn(&str) -> Result<run_evidence, String>,
+    verify: impl FnOnce(&str) -> Result<run_evidence, String>,
 ) -> bool {
     transcript.ends_with('\n') && verify(transcript).is_ok()
 }
@@ -501,7 +523,7 @@ pub(super) struct run_evidence {
 fn verify_output(
     status: ExitStatus,
     transcript: &str,
-    verify: fn(&str) -> Result<run_evidence, String>,
+    verify: impl FnOnce(&str) -> Result<run_evidence, String>,
 ) -> Result<run_evidence, String> {
     if status.code() != Some(qemu_success_status) {
         return Err(format!(
@@ -512,7 +534,7 @@ fn verify_output(
 }
 
 pub(super) fn verify_transcript(transcript: &str) -> Result<(), String> {
-    verify_records(transcript).map(|_| ())
+    native_profile.replay(transcript)
 }
 
 pub(super) fn verify_records(transcript: &str) -> Result<run_evidence, String> {

@@ -10,7 +10,11 @@
 
 use super::mapping_plan::mapping_plan;
 use super::paging::page_size;
-#[cfg(any(test, feature = "owned_multi_region_test"))]
+#[cfg(any(
+    test,
+    feature = "owned_multi_region_test",
+    feature = "darwin_dynamic_test"
+))]
 use crate::task::executable_interval_set;
 use crate::task::task_bounds;
 
@@ -115,7 +119,11 @@ impl user_entry_plan {
     /// guard, headroom and initial alignment requirements as `new`.
     ///
     /// This metadata still proves no copying, mapping ownership or authority.
-    #[cfg(any(test, feature = "owned_multi_region_test"))]
+    #[cfg(any(
+        test,
+        feature = "owned_multi_region_test",
+        feature = "darwin_dynamic_test"
+    ))]
     pub(super) fn with_executable_intervals(
         plan: &mapping_plan,
         intervals: executable_interval_set,

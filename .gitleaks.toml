@@ -2,3 +2,14 @@ title = "Anomalous source and history audit"
 
 [extend]
 useDefault = true
+
+# The mounted Beholdd sources have their own reviewed public HIP checksum.
+# Match the complete record in its two frozen reports, including the mount.
+[[allowlists]]
+description = "Published SHA-256 of the HIP runtime API header"
+targetRules = ["generic-api-key"]
+condition = "AND"
+paths = ['''(^|/)vessels/beholdd/tools/hip/graph-replay-(results|static)-2026-09-08\.md$''']
+# Gitleaks 8.30.1 includes the preceding LF on interior lines.
+regexTarget = "line"
+regexes = ['''^\n?hip_runtime_api_header_sha256=0c2270e8f18150798e969daec4838ef84d0bc761394ecc933268e8eda149b37e$''']

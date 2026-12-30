@@ -14,7 +14,7 @@ ROT13 passed that DWORD straight back as its next `ReadFile` capacity.
 The binding required 1 before returning EOF. ROT13 exited 0 without
 retrying `Q`. GetKey then echoed `Z` and exited 122 in the same boot.
 
-[Run the check](../../docs/djinn.md#return-a-short-write) · [ADR 0276](../../docs/adr/0276-return-a-short-windows-write.md)
+[Run the check](../../docs/djinn.md#return-a-short-write) · [ADR 0381](../../docs/adr/0381-return-a-short-windows-write.md)
 
 ## Four outcomes on one disk
 

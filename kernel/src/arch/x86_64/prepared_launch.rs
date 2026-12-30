@@ -56,6 +56,10 @@ pub(super) struct prepared_launch {
     mapping: staged_mapping,
     admission: user_entry_plan,
     expected_code_pages: u64,
+    #[cfg(feature = "darwin_application_test")]
+    darwin_caller: bool,
+    #[cfg(feature = "darwin_discovery_test")]
+    darwin_geometry: Option<super::darwin_discovery::geometry>,
     #[cfg(any(test, feature = "mixed_workspace_test"))]
     mixed_workspace_profile: bool,
     #[cfg(any(test, feature = "owned_workspace_test"))]
@@ -103,6 +107,10 @@ impl prepared_launch {
             mapping,
             admission,
             expected_code_pages: code_pages,
+            #[cfg(feature = "darwin_application_test")]
+            darwin_caller: false,
+            #[cfg(feature = "darwin_discovery_test")]
+            darwin_geometry: None,
             #[cfg(any(test, feature = "mixed_workspace_test"))]
             mixed_workspace_profile: false,
             #[cfg(any(test, feature = "owned_workspace_test"))]
@@ -127,6 +135,31 @@ impl prepared_launch {
             #[cfg(any(test, feature = "owned_multi_region_test"))]
             multi_region: None,
         }
+    }
+
+    /// Only the foreign caller has no private data region. Its native veil
+    /// retains the ordinary three-region profile and copy binding.
+    #[cfg(feature = "darwin_application_test")]
+    pub(super) fn new_darwin(mapping: staged_mapping, admission: user_entry_plan) -> Self {
+        let mut launch = Self::new(mapping, admission);
+        launch.darwin_caller = true;
+        launch
+    }
+
+    #[cfg(feature = "darwin_discovery_test")]
+    pub(super) fn new_discovered(
+        mapping: staged_mapping,
+        admission: user_entry_plan,
+        geometry: super::darwin_discovery::geometry,
+    ) -> Self {
+        let mut launch = Self::new_darwin(mapping, admission);
+        launch.darwin_geometry = Some(geometry);
+        launch
+    }
+
+    #[cfg(feature = "darwin_application_test")]
+    pub(super) const fn is_darwin_caller(&self) -> bool {
+        self.darwin_caller
     }
 
     /// Trusted opt-in selection, independent of every artifact field. The
@@ -217,6 +250,10 @@ impl prepared_launch {
     }
 
     fn mapping_count(&self) -> u16 {
+        #[cfg(feature = "darwin_application_test")]
+        if self.darwin_caller {
+            return super::darwin_mapping::region_count;
+        }
         #[cfg(any(test, feature = "owned_multi_region_test"))]
         if let Some(profile) = &self.multi_region {
             return profile.mapping_count;
@@ -330,7 +367,8 @@ impl prepared_launch {
     /// this mapping through every active root/continuation, and restore and
     /// withdraw them before ending that borrow. It may validate or activate the
     /// mapping. The loader may also reduce the executable and interpreter
-    /// prefixes under distinct exclusive replies. Restore them in reverse
+    /// prefixes under distinct exclusive replies, or the pinned Android
+    /// interpreter's complete RELRO segment. Restore changes in reverse
     /// order only after irrevocable caller retirement. Every change requires
     /// an independent active root, authenticated leases and
     /// translation invalidation. No replacement, rebuild, cleanup or payload
@@ -531,6 +569,50 @@ impl prepared_launch {
     }
 
     fn validate_profile(&self) -> Result<(), launch_error> {
+        // Recheck the full fixed plan, including the low reservation and
+        // guards, before any allocation. The common admission check below
+        // still proves the entry belongs to the initialized RX prefix.
+        #[cfg(feature = "darwin_application_test")]
+        if self.darwin_caller {
+            #[cfg(feature = "darwin_dynamic_test")]
+            {
+                // Rebuild all executable intervals independently. The generic
+                // single-prefix check would admit the gap or lose the dylib.
+                let plan = self.mapping.plan();
+                if self.mapping.residency().is_none() || self.expected_code_pages != 1 {
+                    return Err(launch_error::invalid_profile);
+                }
+                #[cfg(feature = "darwin_discovery_test")]
+                if let Some(selected) = self.darwin_geometry {
+                    return if selected.mapping().as_ref() == Ok(plan)
+                        && selected.admission(plan).as_ref() == Ok(&self.admission)
+                    {
+                        Ok(())
+                    } else {
+                        Err(launch_error::invalid_profile)
+                    };
+                }
+                #[cfg(all(feature = "darwin_discovery_test", not(test)))]
+                return Err(launch_error::invalid_profile);
+                // Host fixtures also exercise the earlier pinned mapping.
+                #[cfg(any(test, not(feature = "darwin_discovery_test")))]
+                return if super::darwin_mapping::plan().as_ref() == Ok(plan)
+                    && super::darwin_dynamic_fixture::admission(plan).as_ref()
+                        == Ok(&self.admission)
+                {
+                    Ok(())
+                } else {
+                    Err(launch_error::invalid_profile)
+                };
+            }
+            #[cfg(not(feature = "darwin_dynamic_test"))]
+            if self.admission.bounds().initial_stack_pointer()
+                != super::darwin_mapping::darwin_stack_top
+                || super::darwin_mapping::plan().as_ref() != Ok(self.mapping.plan())
+            {
+                return Err(launch_error::invalid_profile);
+            }
+        }
         #[cfg(any(test, feature = "owned_multi_region_test"))]
         if let Some(profile) = &self.multi_region {
             return self.validate_multi_region(profile);
@@ -1366,6 +1448,51 @@ mod tests {
         let admission =
             user_entry_plan::new(mapping.plan(), 0, 4, code_base, 2, stack_top).unwrap();
         prepared_launch::new(mapping, admission)
+    }
+
+    #[cfg(feature = "darwin_application_test")]
+    #[test]
+    fn darwin_launch_rejects_a_native_plan_and_a_shifted_stack_before_allocation() {
+        use super::super::darwin_application_fixture::{entry_rip, fixture_size};
+        use super::super::darwin_mapping::{darwin_stack_top, plan};
+        let mut foreign = owner();
+        foreign.darwin_caller = true;
+        assert_eq!(
+            foreign.validate_profile(),
+            Err(launch_error::invalid_profile)
+        );
+
+        let user = plan().unwrap();
+        let resident = resident_plan::new_with_ancestry(
+            &user,
+            &[resident_request {
+                virtual_address: 0x100000,
+                page_count: 1,
+                permissions: page_permissions { user: false, ..rx },
+            }],
+            frame_count as u64 * page_size
+                | paging::present
+                | paging::writable
+                | paging::no_execute,
+            9,
+        )
+        .unwrap();
+        let admission = user_entry_plan::new(
+            &user,
+            0,
+            (fixture_size as u64).min(page_size),
+            entry_rip,
+            user.regions().count() - 1,
+            darwin_stack_top - 16,
+        )
+        .unwrap();
+        let stage = staged_mapping::new_resident(user, resident).unwrap();
+        let caller = prepared_launch::new_darwin(stage, admission);
+        assert_eq!(
+            caller.validate_profile(),
+            Err(launch_error::invalid_profile)
+        );
+        assert_eq!(caller.mapping().retained_leases(), 0);
     }
 
     fn multi_region_mapping(variant: usize) -> staged_mapping {

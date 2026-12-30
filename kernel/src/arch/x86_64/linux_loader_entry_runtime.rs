@@ -201,9 +201,9 @@ struct file_copy_observation {
     ordered: bool,
     report: [u8; 32],
 }
-// The largest journaled delivery for cat is the 832-byte ELF header read.
-// Native callers can still request a full page via the independent read gate.
-const delivery_capacity: usize = if cat_profile {
+// The largest journaled delivery for both echo and cat is the 832-byte
+// ELF header read. The independent caller-read gate still accepts a page.
+const delivery_capacity: usize = if command_profile {
     832
 } else {
     caller_read_capacity
@@ -2024,7 +2024,7 @@ unsafe fn initialize_owners(
     // each owner in place before activation or forming a runtime reference.
     unsafe {
         ptr::addr_of_mut!((*pointer).circles).write(
-            if anonymous_reply::heap_scenario(scenario) || (android_profile && scenario == 11) {
+            if anonymous_reply::heap_scenario(scenario) || (android_profile && scenario >= 11) {
                 circle_table::new_loader_heap_runtime()
             } else if (android_profile && scenario >= 8) || matches!(scenario, 13..=last_scenario) {
                 // Nine original regions plus two independently retained mappings.
@@ -2967,6 +2967,8 @@ unsafe extern "C" fn x86_64_native_application_gate_dispatch(
         18 if android_profile && state.selected == 2 && state.started[2] => {
             reply = if state.sequence == 1 {
                 android::read_stack(state, value)
+            } else if state.sequence == 14 {
+                android::read_descriptor(state, value)
             } else {
                 android::read_access(state, value)
             };

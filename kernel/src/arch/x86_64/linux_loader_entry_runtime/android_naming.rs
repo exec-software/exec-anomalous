@@ -10,12 +10,12 @@ use crate::scheduler::prepared_scheduler_call_reply;
 const width: usize = 16;
 
 #[derive(Default, Eq, PartialEq)]
-pub(super) enum event {
+pub(super) enum event<const size: usize = width> {
     #[default]
     empty,
-    refused,
-    installed([u8; width]),
-    verified([u8; width], u64),
+    refused([u64; 4]),
+    installed([u8; size]),
+    verified([u8; size], u64),
 }
 
 pub(super) fn reject(state: &mut runtime, result: u64) {
@@ -28,18 +28,30 @@ pub(super) fn reject(state: &mut runtime, result: u64) {
     {
         fail("android_name_refusal");
     }
-    state.android.name = event::refused;
+    state.android.name = event::refused(state.reply_correlations[9]);
 }
 
-pub(super) fn observe(
+pub(super) fn reject_stack(state: &mut runtime, result: u64) {
+    if result != 1
+        || state.android.stack_name != event::empty
+        || !state.execution.android_state_named()
+        || state.execution.android_stack_named()
+        || !altstack::can_advance(state)
+    {
+        fail("android_stack_name_refusal");
+    }
+    state.android.stack_name = event::refused(state.reply_correlations[14]);
+}
+
+pub(super) fn observe<const size: usize>(
     execution: &mut owned_execution_group<3>,
     circles: &circle_table,
     prepared: &prepared_scheduler_call_reply<'_>,
     window: android_read_window,
     source: u64,
-) -> [u8; width] {
-    let mut bytes = [0; width];
-    if !window.contains(source, width)
+) -> [u8; size] {
+    let mut bytes = [0; size];
+    if !window.contains(source, size)
         || execution
             .copy_from_suspended_caller(
                 prepared.tasks(),
@@ -56,17 +68,17 @@ pub(super) fn observe(
     bytes
 }
 
-impl event {
-    pub(super) fn ready(&self) -> bool {
-        matches!(self, Self::refused)
+impl<const size: usize> event<size> {
+    pub(super) fn ready(&self, ticket: [u64; 4]) -> bool {
+        *self == Self::refused(ticket)
     }
 
-    pub(super) fn committed(&mut self, label: [u8; width]) {
+    pub(super) fn committed(&mut self, label: [u8; size]) {
         *self = Self::installed(label);
     }
 
-    pub(super) fn checked(&mut self, fresh: [u8; width], sequence: u64) {
-        let expected = if sequence == 11 {
+    pub(super) fn checked(&mut self, fresh: [u8; size], sequence: u64, installation: u64) {
+        let expected = if sequence == installation + 1 {
             Self::installed(fresh)
         } else {
             Self::verified(fresh, sequence - 1)
@@ -77,29 +89,80 @@ impl event {
         *self = Self::verified(fresh, sequence);
     }
 
-    pub(super) fn qualified(&self, state: &runtime) -> bool {
-        if state.scenario < 9 {
-            return *self == Self::empty && !state.execution.android_state_named();
+    fn qualified(&self, state: &runtime, installation: usize, named: bool) -> bool {
+        if state.raw_calls <= installation as u64 {
+            return *self == Self::empty && !named;
         }
         matches!(self, Self::verified(_, through) if *through == state.raw_calls)
-            && state.execution.android_state_named()
-            && state.boundaries[9].result_bits == 0
-            && state.boundaries[9].arguments[2] == state.boundaries[8].result_bits
-            && state.boundaries[9].arguments[3] == state.boundaries[8].arguments[1]
+            && named
+            && state.boundaries[installation - 1].result_bits == 0
     }
 }
 
-pub(super) fn emit(state: &runtime, serial: &mut serial_port) {
-    let event::verified(label, _) = &state.android.name else {
-        fail("android_name_not_verified");
-    };
-    if state.execution.has_android_state_mapping() || state.execution.android_state_named() {
-        fail("android_name_not_retired");
+pub(super) fn qualified(state: &runtime) -> bool {
+    state
+        .android
+        .name
+        .qualified(state, 10, state.execution.android_state_named())
+        && (state.scenario < 9
+            || (state.boundaries[9].arguments[2] == state.boundaries[8].result_bits
+                && state.boundaries[9].arguments[3] == state.boundaries[8].arguments[1]))
+        && state
+            .android
+            .stack_name
+            .qualified(state, 15, state.execution.android_stack_named())
+        && state
+            .android
+            .bss_name
+            .qualified(state, 17, state.execution.android_bss_named())
+}
+
+#[derive(Clone, Copy)]
+pub(super) enum kind {
+    random_state,
+    stack,
+    bss,
+}
+
+impl<const size: usize> event<size> {
+    fn retired(&self, live: bool) -> &[u8] {
+        match self {
+            Self::verified(label, _) if !live => label,
+            _ => fail("android_name_not_retired"),
+        }
     }
-    let call = &state.boundaries[9];
+}
+
+pub(super) fn emit(state: &runtime, serial: &mut serial_port, which: kind) {
+    let (index, kind, label) = match which {
+        kind::random_state => (
+            9,
+            "vma_name_reply",
+            state.android.name.retired(
+                state.execution.has_android_state_mapping()
+                    || state.execution.android_state_named(),
+            ),
+        ),
+        kind::stack => (
+            14,
+            "stack_name_reply",
+            state.android.stack_name.retired(
+                state.execution.has_android_stack_mapping()
+                    || state.execution.android_stack_named(),
+            ),
+        ),
+        kind::bss => (
+            16,
+            "bss_name_reply",
+            state.android.bss_name.retired(
+                state.execution.has_android_mapping() || state.execution.android_bss_named(),
+            ),
+        ),
+    };
+    let call = &state.boundaries[index];
     let _ = write!(
         serial,
-        r#"{{"schema":1,"event":"kernel.android_linker_test.vma_name_reply","level":"info","scenario":{},"sequence":{},"result_bits":{},"address":{},"byte_length":{},"name_address":{},"name_bytes":{},"rejected_result":1,"completion_rejections":1,"retired_sequence":{},"fs_base":{}"#,
+        r#"{{"schema":1,"event":"kernel.android_linker_test.{kind}","level":"info","scenario":{},"sequence":{},"result_bits":{},"address":{},"byte_length":{},"name_address":{},"name_bytes":{},"rejected_result":1,"completion_rejections":1,"retired_sequence":{},"fs_base":{}"#,
         state.scenario,
         call.sequence,
         call.result_bits,
@@ -112,14 +175,36 @@ pub(super) fn emit(state: &runtime, serial: &mut serial_port) {
     );
     registration::emit_field(serial, "name_hex", label);
     registration::emit_field(serial, "request_hex", &invocation_bytes(call));
-    relro::emit_words(serial, "frame_before_hex", &state.reply_frames[9][0]);
-    relro::emit_words(serial, "frame_after_hex", &state.reply_frames[9][1]);
-    relro::emit_words(serial, "correlation_hex", &state.reply_correlations[9]);
+    for (key, words) in ["frame_before_hex", "frame_after_hex"]
+        .into_iter()
+        .zip(&state.reply_frames[index])
+    {
+        if !matches!(which, kind::random_state) {
+            relro::emit_words(serial, key, &projection::frame(words, call.sequence));
+        } else {
+            relro::emit_words(serial, key, words);
+        }
+    }
+    relro::emit_words(serial, "correlation_hex", &state.reply_correlations[index]);
     relro::emit_words(
         serial,
         "next_correlation_hex",
-        &state.reply_correlations[10],
+        &state.reply_correlations[index + 1],
     );
+    if matches!(which, kind::bss) {
+        let _ = writeln!(
+            serial,
+            r#","argument_count":5,"frame_projected":true,"pending_preserved":true,"owner_verified":true,"name_revalidated":true,"name_retired":true,"guard_preserved":true,"registration_preserved":true,"state_name_preserved":true,"stack_name_preserved":true,"relro_preserved":true,"initialized_page_excluded":true,"contents_preserved":true,"adjacent_writable":true,"resources_restored":true}}"#
+        );
+        return;
+    }
+    if matches!(which, kind::stack) {
+        let _ = writeln!(
+            serial,
+            r#","argument_count":5,"frame_projected":true,"pending_preserved":true,"owner_verified":true,"name_revalidated":true,"name_retired":true,"guard_preserved":true,"registration_preserved":true,"state_name_preserved":true,"resources_restored":true}}"#
+        );
+        return;
+    }
     let _ = writeln!(
         serial,
         r#","pending_preserved":true,"owner_verified":true,"name_revalidated":true,"name_retired":true,"stack_guard_verified":true}}"#

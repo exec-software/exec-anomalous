@@ -162,6 +162,7 @@ pub(super) fn smoke() -> Result<(), String> {
     let image = self::build()?;
     let mut command = qemu_command(&image.path)?;
     command
+        .args(["-nic", "none"])
         .arg("-display")
         .arg("none")
         .arg("-monitor")
@@ -179,7 +180,7 @@ pub(super) fn smoke() -> Result<(), String> {
                 status.code()
             ));
         }
-        verify_transcript(transcript)
+        verify_live_transcript(transcript)
     })?;
     println!(
         "Ny vessel booted and issued its own rites. Ny wrote {expected_first_bytes} bytes it \
@@ -229,6 +230,11 @@ impl<'a> expected_peer<'a> {
             live: false,
         }
     }
+}
+
+fn verify_live_transcript(transcript: &str) -> Result<(), String> {
+    let body = no_device_boot::verify(transcript, false)?;
+    verify_lifecycle(&body, expected_peer::native, &[], session_start::direct)
 }
 
 pub(super) fn verify_transcript(transcript: &str) -> Result<(), String> {
@@ -709,6 +715,17 @@ fn verify_records(
 }
 
 fn verify_session(
+    transcript: &str,
+    expected: expected_peer<'_>,
+    image_records: &[&str],
+    start: session_start<'_>,
+) -> Result<(), String> {
+    // Archived peer and vessel captures can predate the device probe.
+    let body = no_device_boot::replay(transcript, false)?;
+    verify_lifecycle(&body, expected, image_records, start)
+}
+
+fn verify_lifecycle(
     transcript: &str,
     expected: expected_peer<'_>,
     image_records: &[&str],
@@ -1494,6 +1511,30 @@ mod tests {
         let records = fixture();
         verify_transcript(&records.join("\n")).unwrap();
         verify_transcript(&records.join("\r\n")).unwrap();
+    }
+
+    #[test]
+    fn live_boot_requires_the_absent_adapter_and_replay_preserves_older_captures() {
+        let mut records = fixture();
+        let old = records.join("\n") + "\n";
+        verify_transcript(&old).unwrap();
+        assert!(verify_live_transcript(&old).is_err());
+
+        let probe = r#"{"schema":1,"event":"kernel.network_device","level":"info","opened":false,"refusal":"absent","mac":"00:00:00:00:00:00","buffers":0,"kept":false}"#;
+        records.insert(5, probe);
+        for ending in ["\n", "\r\n"] {
+            let current = records.join(ending) + ending;
+            verify_live_transcript(&current).unwrap();
+            verify_transcript(&current).unwrap();
+            for changed in [
+                current.replace(r#""kept":false"#, r#""kept":true"#),
+                current.replace(r#""runs":6"#, r#""runs":5"#),
+                current.replace(probe, &format!("{probe}{ending}{probe}")),
+            ] {
+                assert!(verify_live_transcript(&changed).is_err());
+                assert!(verify_transcript(&changed).is_err());
+            }
+        }
     }
 
     #[test]

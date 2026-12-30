@@ -15,7 +15,7 @@ one byte, processed the new input and wrote `R` without retrying `Q`.
 It requested one byte again, observed EOF and exited 0. After release,
 GetKey echoed `Z` and exited 122 in that boot.
 
-[Run the check](../../docs/djinn.md#read-after-a-short-write) · [ADR 0277](../../docs/adr/0277-read-after-a-short-windows-write.md)
+[Run the check](../../docs/djinn.md#read-after-a-short-write) · [ADR 0382](../../docs/adr/0382-read-after-a-short-windows-write.md)
 
 ## Five outcomes on one disk
 

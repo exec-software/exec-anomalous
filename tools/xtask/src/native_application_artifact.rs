@@ -903,9 +903,21 @@ fn inspect_embedding(
 ) -> Result<(), String> {
     let start = symbol_u64_from_listing(symbols, "x86_64_native_application_payload_start")?;
     check_symbols(symbols, artifact, start)?;
+    inspect_readonly_payload(bytes, elf, symbols, start, &artifact.image)
+}
+
+/// Both the native client and the fixed Mach-O guest require a single exact
+/// copy in kernel rodata. Each profile verifies its own symbol contract.
+pub(super) fn inspect_readonly_payload(
+    bytes: &[u8],
+    elf: &parsed_elf64,
+    symbols: &str,
+    start: u64,
+    image: &[u8],
+) -> Result<(), String> {
     let end = start
-        .checked_add(artifact.image.len() as u64)
-        .ok_or("native payload overflow")?;
+        .checked_add(image.len() as u64)
+        .ok_or("linked payload overflow")?;
     let sections = elf
         .section_headers
         .iter()
@@ -943,10 +955,10 @@ fn inspect_embedding(
             .is_none_or(|limit| end > limit)
         || loads.len() != 1
         || loads[0].flags != 5
-        || elf_virtual_bytes(bytes, loads[0], start, artifact.image.len())? != artifact.image
-        || count_subslice(bytes, &artifact.image) != 1
+        || elf_virtual_bytes(bytes, loads[0], start, image.len())? != image
+        || count_subslice(bytes, image) != 1
     {
-        return Err("native linked payload changed or lacks unique readonly backing".into());
+        return Err("linked payload changed or lacks unique readonly backing".into());
     }
     Ok(())
 }

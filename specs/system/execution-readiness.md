@@ -1,8 +1,249 @@
 # Native execution and compatibility readiness
 
-## Android 16 linker additional stacks (2026-12-28)
+## Darwin x86-64 boot evidence (2026-12-29)
 
-The pinned x86-64 `linker64` runs twelve times per boot at 96 and 320 MiB
+All six Darwin profiles boot without a NIC. Require 14 boot records.
+After `kernel.memory.ready`, the network probe must report an absent
+device. Between `boot.ready` and `kernel.interrupts.ready`, require
+the armed, question, clock, expiry and renewal reports in that order.
+No line is published and no address or lease is acquired. The clock
+must advance and the single timed packet must expire after its wait
+budget. Check these records before verifying the eight shared boot
+records and the profile-specific application events.
+
+For profiles that predate the network reports, offline replay also
+accepts archived logs with exactly the earlier eight-record boot
+sequence. A partial network sequence is invalid. Returning C programs
+always require all 14 boot records.
+
+## Returning Darwin C main (2026-12-30)
+
+[ADR 0368](../../docs/adr/0368-run-a-returning-darwin-c-main.md) adds
+a second entry convention to image discovery. Select it from the
+resolved initializer and call instructions before execution. Require
+the shim to clear R12 and R13 after the initializers and before the
+direct call into C. The compiler can use these registers inside main.
+Require a transfer of EAX into EDI after main returns and a call via
+the resolved `__exit` slot followed by a trap. Check the
+constant section's declared byte or 16-byte alignment against the file
+offset. Require 1 to 256 data bytes and a trailing NUL.
+
+[ADR 0375](../../docs/adr/0375-resume-a-darwin-caller-after-each-write.md)
+extends this convention to one through eight writes to descriptor 1.
+Let `L` be the payload length excluding only the final NUL and `C` the
+total number of bytes accepted so far. Start with `C = 0`. Require the
+next buffer address to be the payload base plus `C % L`. Require
+`1 <= count <= min(L - C % L, 256 - C)`. Compare the actual bytes with
+that slice. Each successful reply must return the count with zero
+secondary value and clear carry. Advance `C` only after validating
+the reply and the resumed frame. At exit require `C > 0` and `C % L = 0`.
+
+Check each call through the write stub, the live bindings, guard,
+initializer marker and zero errno. The write stack pointer must lie
+below the shim slot 40 bytes below the initial stack top. That slot
+holds the address following the call to main. At exit the stack pointer
+must equal the slot address and the slot must hold the address following
+the exit call, seven bytes later. Require status zero.
+
+After the 14 boot records require `ready`, `discovered`, `bound` and
+`initialized`, then one `held` and `write` pair per call, followed by
+`returned`, `exit`, `runtime` and `passed`. For N writes require
+22 + 2N records, N + 1 traps, N replies, one exit and full resource
+restoration. Resolve both return addresses from the supplied file for
+replay. Require caller `c11-main`, zero errno before and after the
+writes and no error sample. The two live runs must agree on the
+sequence of write lengths as well as the complete byte stream.
+
+## Darwin x86-64 image discovery (2026-12-28)
+
+The opt-in profile from [ADR 0314](../../docs/adr/0314-discover-darwin-images-at-boot.md)
+requires one copy of each startup dylib and no embedded client.
+`opt/anomalous-darwin-info` is an eight-byte little-endian file length
+and 32 raw SHA-256 bytes. `opt/anomalous-darwin-client` must contain
+exactly the indicated 8,193 to 12,288 bytes. Require a matching digest
+and complete structural admission before publishing the caller. Missing,
+ambiguous, malformed or inconsistent inputs fail closed.
+
+Match the two authenticated providers by exact catalog identity.
+The executable uses two or three ordered import slots. Bindings must
+resolve its Ny function in reply even when reply appears only as a
+transitive dependency. Read the executable entry, code, stubs and
+constant ranges from the image. For the client text section require
+an alignment exponent of 0 or 4 and an offset that satisfies the
+corresponding alignment. Resolve a separate RX page and
+read-only NX page per image within one 2 MiB window above the 4 GiB
+reservation. Leave the preferred base, gaps and link edits unmapped.
+Preserve the startup profile's stack, guard pages and authority.
+
+The seed equals eight times the free 4 KiB frame count rounded up in
+groups of 2,048. In pages above 4 GiB the offsets are
+`1 + seed % 167`, `171 + (3 * seed) % 163` and `341 + (5 * seed) % 157`.
+
+| QEMU RAM | Client | Bindings | Reply |
+| --- | --- | --- | --- |
+| 96 MiB | `0x100061000` | `0x100128000` | `0x10015e000` |
+| 320 MiB | `0x10009a000` | `0x10013c000` | `0x100173000` |
+
+Run reply before bindings. For the original refusal and retry clients,
+validate the live fixups, shim words, aligned stack and saved call
+site through the expected stub and slot at all three traps.
+The observed errno sequence
+must be 0, 9, 9. Compare stdout to the ten bytes preceding the single
+terminating NUL in the client constant. Require status zero and full
+resource restoration. Log replay requires the original program and the
+two providers. The 24 records include the client digest, placements,
+dependency and import counts, exact bindings and initialized addresses.
+Reject a swapped program, a stale placement or any missing or extra field.
+
+## Darwin x86-64 library startup (2026-12-28)
+
+The opt-in `darwin_startup_test` profile admits the complete 8,568-byte
+executable, 8,632-byte bindings library and 8,584-byte reply library
+from [ADR 0313](../../docs/adr/0313-initialize-darwin-library-dependencies.md).
+The executable starts at `0x1000003f8`. Each image contributes one RX page
+followed by one read-only NX page. The kernel copies the original pages
+and applies the following fixups before activating the caller.
+
+| Operation | User slot | Resolved address |
+| --- | --- | --- |
+| Client binds `__exit` | `0x100001000` | `0x1000033a7` |
+| Client binds `___error` | `0x100001008` | `0x100006340` |
+| Client binds `_write` | `0x100001010` | `0x100003378` |
+| Bindings imports the Ny result function | `0x100004000` | `0x100006350` |
+| Reply rebases its constant pointer | `0x100007000` | `0x1000063b0` |
+
+The link-edit pages at `0x100002000`, `0x100005000` and `0x100008000`
+stay unmapped. The five half-open return intervals are
+`[0x1000003f8, 0x1000004de)`, `[0x100003378, 0x1000033e2)`,
+`[0x1000033e4, 0x1000033ea)`, `[0x100006340, 0x10000634b)` and
+`[0x100006350, 0x1000063ac)`. The caller owns seven mappings, including
+its guarded two-page stack. Together the caller and veil account for
+28 data frames, 18 table frames and 14 bound leases.
+
+The shim calls reply at `0x100006386` through R12, then bindings at
+`0x1000033bf` through R13. The stack word at `0x7ffeffeffff8` must
+advance from zero to `0x7265706c79000001` and then to
+`0x626f756e64000002`. C starts only after the final comparison.
+Every trap must preserve the five resolved words and final marker
+with R12 and R13 clear. The C frame continuations are `0x10000046b`,
+`0x10000049b` and `0x1000004cc`. Both writes use the buffer at
+`0x1000004de` and resume at `0x10000338d`. Exit saves `0x1000033bd`
+and never returns.
+
+Require 23 records. The `bound` event follows `ready`. The
+`initialized` event reports the observed marker and checked library
+addresses before the first write result. The `runtime` event identifies
+`c11-startup` with the same signed results and errno sequence as the
+static C client. Exit status must be zero and all resources restored.
+
+## Darwin x86-64 dynamic linking (2026-12-28)
+
+The opt-in `darwin_dynamic_test` profile admits one 8,568-byte
+`MH_EXECUTE` and one 4,424-byte `MH_DYLIB`. The binding plan must
+match the executable's `LC_MAIN` entry at `0x1000003c0`, one dependency
+and three eager chained imports. The kernel places the dylib at
+`0x100003000` and resolves targets from its export trie.
+
+| Import | Read-only slot | Function address |
+| --- | --- | --- |
+| `__exit` | `0x100001000` | `0x10000323f` |
+| `___error` | `0x100001008` | `0x100003257` |
+| `_write` | `0x100001010` | `0x100003210` |
+
+The caller owns two separate RX pages, one read-only NX page for the
+GOT and two writable NX stack pages. Its return intervals are
+`[0x1000003c0, 0x10000046f)`, `[0x100000470, 0x100000482)` and
+`[0x100003210, 0x1000032a6)`. The client and veil together account for
+25 data frames, 18 table frames and 11 bound leases while active.
+
+The `bound` record follows `ready`. Each syscall must see the same
+three live pointers. The message starts at `0x100000482`. Both writes
+resume at `0x100003225` inside the dylib. The exit trap saves
+`0x100003255`. The C frame records continuations at `0x10000040e`,
+`0x10000043e` and `0x10000046f` with the same signed results and errno
+sequence as the static C test. Exit never resumes the caller. The
+`runtime` record identifies `c11-dynamic`. All leases must be released.
+[ADR 0312](../../docs/adr/0312-bind-the-darwin-c-client-to-a-dylib.md)
+limits admission to this pair and grants no further calls.
+
+## Darwin x86-64 C consumer (2026-12-28)
+
+The `darwin_c_test` profile admits one 1,025-byte static Mach-O. Clang
+compiles the public Dimension C11 client against its own header. LLD
+resolves the three Mach-O imports against the Anomalous archive. The
+guest enters the startup routine at `0x1000002b0` with the same stack
+and task isolation as the assembly runtime test. The shim reserves the
+errno slot and calls the compiled consumer.
+
+| Trap | Caller return PC | Previous signed result | errno |
+| --- | --- | ---: | ---: |
+| Invalid write | `0x1000002fe` | 0 | 0 |
+| Stdout retry | `0x10000032e` | -1 | 9 |
+| Exit | `0x10000035f` | 10 | 9 |
+
+Both writes resume inside the binding at `0x100000374`. Both enter
+with carry clear. The ten-byte buffer begins at `0x1000003f6`.
+The kernel checks the original C frame, errno pointer in R14, result at
+RBP minus 24 and guard. A return from the client traps. A successful
+trace includes `"caller":"c11"` on the runtime record and reports one
+non-returning exit with all resources restored. This proves one C
+consumer with fixed compiler output. Dynamic loading and multi-threaded
+errno storage remain open. See [ADR 0311](../../docs/adr/0311-run-the-darwin-dimension-c-consumer.md).
+
+## Darwin x86-64 static runtime (2026-12-28)
+
+The opt-in `darwin_runtime_test` profile selects the same supervision,
+separate Ny veil and teardown as the raw test below. It admits one
+768-byte project-built Mach-O. The application links the Darwin dimension
+and calls `write`, `__error` and `_exit`. Trap replies retain the raw BSD
+contract. Only the library converts the error to a signed -1 and stores
+the positive error number in the caller's private stack.
+
+| At entry to the trap | Saved caller return address | Previous result | errno |
+| --- | --- | --- | --- |
+| Invalid write | `0x10000019a` | 0 | 0 |
+| Stdout retry | `0x1000001cc` | -1 | 9 |
+| Exit | `0x1000001f8` | 10 | 9 |
+
+Both writes resume in the library at `0x100000255`. Exit must never
+resume at `0x100000286`. The guest and kernel check the errno pointer
+at `0x7ffeffeffff0` and the adjacent guard. The runtime transcript must
+report the observed results and errors between exit and successful
+restoration. The raw transcript must omit that record. This proves one
+thread with one fixed stack. The [public C declaration](https://github.com/exec-software/exec-anomalous-dimension/blob/99369ad68112ac3aaf28549eae61a2432e28a16b/code/interop/darwin/open.h)
+is exercised separately above. This profile uses assembly. See
+[ADR 0310](../../docs/adr/0310-link-an-independent-darwin-runtime.md).
+
+## Static Darwin x86-64 guest (2026-12-28)
+
+The standalone `darwin_application_test` profile admits the project's
+446-byte Mach-O executable. A 4 GiB user reservation precedes its single
+read-execute page. A separate user task runs the Ny service. The caller
+uses SYSCALL, the service uses a native gate, and the scheduler binds
+each request to the blocked caller and the selected service. The two
+tasks share no user mappings.
+
+The caller must observe a failed write to descriptor -1 followed by a
+successful write to stdout using the same ten-byte buffer. On the first
+return it checks carry set, RAX = 9 and RDX unchanged at 10. The caller
+reuses RSI and RDX for the retry. On the second return it checks carry
+clear, RAX = 10 and RDX = 0. An unexpected value traps before the next
+call. Each write enters with the opposite carry. The kernel compares all
+22 saved frame words before each return. Only RAX and carry may change
+on failure. Success may also update RDX. The rejected call contributes
+no bytes.
+
+The exit call retires both tasks without returning to userspace. Successful
+completion requires restoration of the bootstrap page tree, CPU state,
+frame counts, leases, scheduler and task ownership. The normal kernel
+excludes this test. [ADR 0308](../../docs/adr/0308-run-a-static-darwin-program-through-a-ny-veil.md)
+defines the guest boundary and [ADR 0309](../../docs/adr/0309-check-darwin-bsd-replies-in-the-caller.md)
+defines the two replies. General descriptor handling, external program
+loading and dynamic linking remain open.
+
+## Android 16 linker globals (2026-12-29)
+
+The pinned x86-64 `linker64` runs eighteen times per boot at 96 and 320 MiB
 with the API 35 PIE mapped alongside it. The first four launches hold
 `ARCH_SET_FS`, `getpid`, `mmap` and `set_tid_address` respectively.
 
@@ -56,6 +297,80 @@ earlier mappings remain live. Bionic calls
 arguments. The supervisor leaves the protection request unanswered
 and withdraws the allocations in reverse order.
 
+The thirteenth launch rejects result 1 on that same protection request.
+After the zero reply, the first four pages are absent from the caller's
+page table. The remaining eight retain their original backing, write
+permission and execution restriction. The supervisor rejects copies
+into or out of the guard, including the seam, and validates the suffix.
+The observer receives two inputs for `sigaltstack(0x7fff0000e930, NULL)`.
+It holds that call without registering a signal stack. All twelve pages
+remain owned through withdrawal.
+
+The fourteenth launch delivers the 24-byte descriptor once. The
+observer checks a base of `0x180004000`, zero flags and a size of
+32,768 bytes. A proposed result of 1 leaves registration pending.
+Under the prepared reply the supervisor rereads the descriptor and
+validates the guard, writable suffix and exact thread. A zero reply
+registers the stack for that thread.
+
+Bionic requests `prctl` with five arguments to name the same range
+`thread signal stack`. The supervisor rechecks the active binding and
+the page permissions before retiring the thread. The name request
+remains pending. Signal delivery, replacement and disabling remain open.
+
+The fifteenth launch refuses result 1 on the naming request and then
+returns zero. The supervisor reads all 20 bytes at `0x600089c6` under
+the prepared reply, including the NUL. Only the registered suffix
+receives the label. The guard and the original random-state label
+remain in place. The next call revalidates the thread, both names and
+the guarded allocation. Bionic requests
+`mprotect(0x60180000, 40960, PROT_READ)` on its RELRO range. Three
+inputs are visible. This call remains pending until retirement.
+
+The sixteenth launch refuses result 1 on the protection request and
+accepts zero for the same pending call. The supervisor verifies the
+complete segment and compares the 40,960 relocated bytes before and
+after removing write permission. All ten pages remain readable. Write
+preflight fails on every page. The following writable load begins at
+`0x6018c000` after a two-page gap. Its first and last pages still
+accept write preflight.
+
+Bionic calls `prctl` at sequence 17 to name the 114,688 bytes starting
+at `0x6018d000` as `.bss`. This range excludes the initialized first
+page. The observer holds all five arguments. The supervisor verifies
+the protected contents, both earlier names, the registered stack and
+the guard again. It restores the original write permissions after
+retirement and before releasing any mapping.
+
+The seventeenth launch refuses result 1 for the BSS name and then
+returns zero on the same pending ticket. The supervisor derives the
+28-page tail from the initialized source span and the writable load.
+It verifies the five bytes at `0x6000d478`, including the terminating
+zero. All 29 pages of that load must match the live snapshot taken
+during refusal. Naming leaves the page permissions unchanged.
+
+At sequence 18 Bionic requests `mprotect(0x60198000, 16384, PROT_READ)`
+for `__dl___libc_globals`. The observer receives three inputs and holds
+the request. The supervisor rechecks all three labels, the registered
+word, alternate stack, guard and protected RELRO contents. All 29
+data pages still accept write preflight. Retirement removes the BSS
+name before restoring the earlier RELRO permissions.
+
+The eighteenth launch applies three changes to the same four pages at
+`0x60198000`. Sequences 18, 19 and 20 require `PROT_READ`, then
+`PROT_READ | PROT_WRITE`, then `PROT_READ` again. Each time, the
+supervisor refuses result 1 and commits zero on the same ticket. The
+entire 29-page load must remain byte-identical while the caller is
+suspended. After resumption only the protected ranges must retain the
+saved contents. Initialization during the writable interval establishes
+the new reference bytes for the final read-only interval.
+
+The ten RELRO pages retain their separate protection. The twelve pages
+below the globals and thirteen above them remain writable, including
+the registered word at `0x6019d098`. The observer holds sequence 21,
+`gettid()` (186), with all six argument slots zero in the request and
+the projected frame. Retirement restores the globals before RELRO.
+
 From the fifth launch onward the caller retains its thread pointer and
 both links to the separate 12 KiB allocation. The registered word remains 1 until
 the supervisor retires the registration. All three tasks retire and the
@@ -79,8 +394,14 @@ loading, APKs and framework services remain open.
 [ADR 0261](../../docs/adr/0261-name-the-android-linker-random-state.md) ·
 [ADR 0262](../../docs/adr/0262-return-the-android-linker-scheduling-policy.md) ·
 [ADR 0263](../../docs/adr/0263-map-the-android-linker-additional-stacks.md) ·
-[Reproduction](https://github.com/exec-software/exec-anomalous-tools-android-ndk/blob/main/README.md) ·
-[Measurements](../../notebook/Development/2026-12-28%20Android%20Linker%20Additional%20Stacks.md)
+[ADR 0267](../../docs/adr/0267-protect-the-android-linker-stack-prefix.md) ·
+[ADR 0270](../../docs/adr/0270-register-the-android-linker-signal-stack.md) ·
+[ADR 0272](../../docs/adr/0272-name-the-android-linker-signal-stack.md) ·
+[ADR 0277](../../docs/adr/0277-protect-the-android-linker-relro-pages.md) ·
+[ADR 0279](../../docs/adr/0279-name-the-android-linker-bss.md) ·
+[ADR 0366](../../docs/adr/0366-protect-bionic-libc-globals.md) ·
+[Reproduction](https://github.com/exec-software/exec-anomalous-tools-android-ndk/blob/a04c0371644f5ae6dec5b1510bfdc76171f9d9dd/README.md) ·
+[Measurements](../../notebook/Development/2026-12-29%20Android%20Linker%20Globals.md)
 
 ## Pinned Linux cat input and output (2026-12-25)
 
@@ -2076,10 +2397,10 @@ establishes foreign or Electron compatibility.
 | Internal application profile | Proposed ADR 0048 implements eager x87/SSE2 ownership, current-task copies bounded to 4096 bytes, selected #DE/#UD/#GP/#PF containment, and last-current fault cleanup. All 28 targets passed on 265 unchanged frozen files, including two-size TCG and actual AMD-host KVM proofs. | Trusted removable fixture, not full untrusted-program admission. No TLS, AVX/XSAVE, #MF/#XM recovery, stable ABI, general loader, or Ny startup qualification. |
 | Bounded Ny object | Proposed ADR 0049 compiles one scalar source with the pinned SDK and preserves its emitted object, linking an inspected startup shim for initialized data, generated integer/f64 work, timer returns and failure/peer contrast. All 30 targets passed on 272 unchanged frozen files, including two-size TCG/AMD-host KVM proofs. | One fixed object and four narrow runtime hooks; no hosted runtime, general Ny target, arbitrary executable admission, stable application ABI or Antimatter execution. |
 | Bounded native application | Proposed ADR 0050 qualifies independent Rust editor/service tasks, canonical copied surface/input packets, seven real Antimatter reference states, terminal revocation and one deferred final presentation. All 33 matrix jobs passed on 291 unchanged frozen files, including two-size TCG/KVM and capture proofs. | Printable ASCII through 31 bytes, one undo entry, scripted commands and a 128×8 software surface. No full Electron editor, Ny frontend, physical input or stable application ABI; that checkpoint used host-extracted payloads. |
-| Windows x64 console | [ADR 0258](../../docs/adr/0258-exercise-windows-x64-console-imports.md) checks a PE32+ section in a user-mode Ny vessel. [ADR 0269](../../docs/adr/0269-close-windows-console-handles-independently.md) verifies independent stdout and stderr closure and invalid-handle errors. Wine and the guest agree on the surviving stream's 23-byte write. | Four pinned, statically bound clients. One thread and one native console. No handle allocation, general PE loading, NT syscalls, DLL runtime, GUI or IA-32. |
-| Windows x64 shared disk | [ADR 0271](../../docs/adr/0271-select-a-windows-program-after-boot.md) selects GetKey or ROT13 after boot. The driver supplies each release separately. [ADR 0272](../../docs/adr/0272-relaunch-windows-programs-in-one-boot.md) permits one more selection after retirement. [ADR 0273](../../docs/adr/0273-replace-a-refused-windows-image.md) allows one replacement after a clean image refusal. [ADR 0274](../../docs/adr/0274-relaunch-after-a-windows-read-failure.md) permits a second launch after ROT13 exits 1 on a simulated read failure. [ADR 0275](../../docs/adr/0275-interrupt-a-windows-write-before-commit.md) checks the same handoff after a second write commits zero bytes and returns false. [ADR 0276](../../docs/adr/0276-return-a-short-windows-write.md) verifies a positive partial write, the subsequent read capacity and the exit on EOF. [ADR 0277](../../docs/adr/0277-read-after-a-short-windows-write.md) delivers one more chunk within that capacity and checks the fourth read against the final write. [ADR 0278](../../docs/adr/0278-stream-windows-console-input.md) checks successive reads and writes in one ROT13 task through EOF, with a complete host transcript and fixed guest storage. | Either two sequential launches or up to two offers for one launch. Two pinned profiles. No arbitrary executable selection or DLL loading. |
-| Windows x64 filter | [ADR 0266](../../docs/adr/0266-run-a-windows-text-filter.md) runs LTR Data ROT13 with separate code and import permissions, writable zero-fill and [one or two writes before EOF](../../docs/adr/0267-repeat-windows-console-input.md). | Buffered input takes 1–32 printable ASCII bytes. [Live input](../../docs/adr/0268-accept-windows-input-after-a-write.md) takes 1–16 bytes and one response up to the first count. Only zero-duration Sleep. |
-| Windows x64 GetKey | [ADR 0257](../../docs/adr/0257-deliver-a-windows-image-after-boot.md) receives LTR Data GetKey over COM1 after boot. A separate Ny task resolves five imports. All 95 printable keys match Wine for echo and exit. GetKey and ROT13 [share placement checks](../../docs/adr/0270-share-windows-image-placement.md). | One pinned GetKey release, fixed placement policy, one input and one output byte. No general PE launcher. |
+| Windows x64 console | [ADR 0258](../../docs/adr/0258-exercise-windows-x64-console-imports.md) checks a PE32+ section in a user-mode Ny vessel. [ADR 0302](../../docs/adr/0302-close-windows-console-handles-independently.md) verifies independent stdout and stderr closure and invalid-handle errors. Wine and the guest agree on the surviving stream's 23-byte write. | Four pinned, statically bound clients. One thread and one native console. No handle allocation, general PE loading, NT syscalls, DLL runtime, GUI or IA-32. |
+| Windows x64 shared disk | [ADR 0304](../../docs/adr/0304-select-a-windows-program-after-boot.md) selects GetKey or ROT13 after boot. The driver supplies each release separately. [ADR 0305](../../docs/adr/0305-relaunch-windows-programs-in-one-boot.md) permits one more selection after retirement. [ADR 0306](../../docs/adr/0306-replace-a-refused-windows-image.md) allows one replacement after a clean image refusal. [ADR 0307](../../docs/adr/0307-relaunch-after-a-windows-read-failure.md) permits a second launch after ROT13 exits 1 on a simulated read failure. [ADR 0380](../../docs/adr/0380-interrupt-a-windows-write-before-commit.md) checks the same handoff after a second write commits zero bytes and returns false. [ADR 0381](../../docs/adr/0381-return-a-short-windows-write.md) verifies a positive partial write, the subsequent read capacity and the exit on EOF. [ADR 0382](../../docs/adr/0382-read-after-a-short-windows-write.md) delivers one more chunk within that capacity and checks the fourth read against the final write. [ADR 0383](../../docs/adr/0383-stream-windows-console-input.md) checks successive reads and writes in one ROT13 task through EOF, with a complete host transcript and fixed guest storage. | Either two sequential launches or up to two offers for one launch. Two pinned profiles. No arbitrary executable selection or DLL loading. |
+| Windows x64 filter | [ADR 0299](../../docs/adr/0299-run-a-windows-text-filter.md) runs LTR Data ROT13 with separate code and import permissions, writable zero-fill and [one or two writes before EOF](../../docs/adr/0300-repeat-windows-console-input.md). | Buffered input takes 1–32 printable ASCII bytes. [Live input](../../docs/adr/0301-accept-windows-input-after-a-write.md) takes 1–16 bytes and one response up to the first count. Only zero-duration Sleep. |
+| Windows x64 GetKey | [ADR 0257](../../docs/adr/0257-deliver-a-windows-image-after-boot.md) receives LTR Data GetKey over COM1 after boot. A separate Ny task resolves five imports. All 95 printable keys match Wine for echo and exit. GetKey and ROT13 [share placement checks](../../docs/adr/0303-share-windows-image-placement.md). | One pinned GetKey release, fixed placement policy, one input and one output byte. No general PE launcher. |
 | Userspace ELF loading | Proposed ADR 0051 implements a ring-3 parser of one canonical two-segment ELF64 profile, copied 96-byte inert plans, exact trusted-manifest admission, loader reclamation, and native/ELF route comparison. All 35 matrix jobs passed on 302 unchanged frozen files, including two-size TCG/KVM proofs and captures. | Inspected fixture with native `int 0xf4` startup/services. No arbitrary ELF, Linux personality, dynamic linker, TLS, foreign authority or stable loader API. |
 | Window content | Native immutable RGB8 frames, granted content owners, clipping, and complete-frame publication are implemented. | Producer and compositor share one trusted workspace vessel; no independent application or foreign graphics protocol. |
 | Reliquary and Covenant | Proposed architecture describes native entry/segment records, versioned chunks, governed context, provenance, signatures, and immutable generations. | No implemented Reliquary encoding/parser, signature policy, package resolver, or transactional artifact store. The ELF fixture is a separate format. |

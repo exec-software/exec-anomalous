@@ -174,7 +174,10 @@ pub(super) struct cpu_session_group<const task_count: usize> {
     active: bool,
     user_owner: Option<usize>,
     vendor: [u8; 12],
-    #[cfg(feature = "linux_application_test")]
+    #[cfg(any(
+        feature = "linux_application_test",
+        feature = "darwin_application_test"
+    ))]
     linux_entry: super::linux_syscall::syscall_session,
 }
 
@@ -191,7 +194,10 @@ impl<const task_count: usize> cpu_session_group<task_count> {
             active: false,
             user_owner: None,
             vendor: [0; 12],
-            #[cfg(feature = "linux_application_test")]
+            #[cfg(any(
+                feature = "linux_application_test",
+                feature = "darwin_application_test"
+            ))]
             linux_entry: super::linux_syscall::syscall_session::new(),
         }
     }
@@ -343,7 +349,10 @@ impl<const task_count: usize> cpu_session_group<task_count> {
     /// # Safety
     /// Same stable resident, sole-BSP and failure-retention contract as prepare.
     /// IRQ/NMI exclusion continues through MSR installation and every selection.
-    #[cfg(feature = "linux_application_test")]
+    #[cfg(any(
+        feature = "linux_application_test",
+        feature = "darwin_application_test"
+    ))]
     pub(super) unsafe fn prepare_linux(&mut self) -> Result<(), &'static str> {
         unsafe {
             self.prepare()?;
@@ -354,8 +363,11 @@ impl<const task_count: usize> cpu_session_group<task_count> {
     /// # Safety
     /// Previous user state captured, IF clear/NMI masked. The execution owner
     /// has already selected this exact retained supervisor stack in TSS.RSP0.
-    /// Enable only for the admitted Linux producer, before restore_task/IRETQ.
-    #[cfg(feature = "linux_application_test")]
+    /// Enable only for the admitted foreign caller, before restore_task/IRETQ.
+    #[cfg(any(
+        feature = "linux_application_test",
+        feature = "darwin_application_test"
+    ))]
     pub(super) unsafe fn select_linux_entry(&mut self, stack_top: u64, enabled: bool) -> bool {
         if !self.controls_are_active() || self.user_owner.is_some() {
             return false;
@@ -363,19 +375,28 @@ impl<const task_count: usize> cpu_session_group<task_count> {
         unsafe { self.linux_entry.select(stack_top, enabled) }
     }
 
-    #[cfg(feature = "linux_application_test")]
+    #[cfg(any(
+        feature = "linux_application_test",
+        feature = "darwin_application_test"
+    ))]
     pub(super) fn linux_entry_matches(&self, stack_top: u64, enabled: bool) -> bool {
         self.linux_entry.selection_matches(stack_top, enabled)
     }
 
-    #[cfg(feature = "linux_application_test")]
+    #[cfg(any(
+        feature = "linux_application_test",
+        feature = "darwin_application_test"
+    ))]
     pub(super) fn linux_entry_is_restored(&self) -> bool {
         !self.active
             && read_efer() == self.original_efer
             && self.linux_entry.restoration_is_verified()
     }
 
-    #[cfg(feature = "linux_application_test")]
+    #[cfg(any(
+        feature = "linux_application_test",
+        feature = "darwin_application_test"
+    ))]
     pub(super) fn linux_entry_storage_is_cleared(&self) -> bool {
         !self.linux_entry.is_active() && self.linux_entry.storage_is_cleared()
     }
@@ -397,14 +418,20 @@ impl<const task_count: usize> cpu_session_group<task_count> {
         {
             return false;
         }
-        #[cfg(feature = "linux_application_test")]
+        #[cfg(any(
+            feature = "linux_application_test",
+            feature = "darwin_application_test"
+        ))]
         let entry_matches = if self.linux_entry.is_active() {
             self.linux_entry
                 .controls_are_active(self.original_efer & !efer_ffxsr)
         } else {
             read_efer() == self.original_efer & !efer_ffxsr
         };
-        #[cfg(not(feature = "linux_application_test"))]
+        #[cfg(not(any(
+            feature = "linux_application_test",
+            feature = "darwin_application_test"
+        )))]
         let entry_matches = read_efer() == self.original_efer & !efer_ffxsr;
         entry_matches
     }
@@ -460,7 +487,10 @@ impl<const task_count: usize> cpu_session_group<task_count> {
         // still retained. This restores our operating EFER; restore_controls
         // below then restores the caller's complete original EFER, including
         // FFXSR. A failed readback retains both owners and every dependency.
-        #[cfg(feature = "linux_application_test")]
+        #[cfg(any(
+            feature = "linux_application_test",
+            feature = "darwin_application_test"
+        ))]
         if self.linux_entry.is_active() && !unsafe { self.linux_entry.finish() } {
             return false;
         }
@@ -483,9 +513,15 @@ impl<const task_count: usize> cpu_session_group<task_count> {
     }
 
     pub(super) fn storage_is_cleared(&self) -> bool {
-        #[cfg(feature = "linux_application_test")]
+        #[cfg(any(
+            feature = "linux_application_test",
+            feature = "darwin_application_test"
+        ))]
         let entry_cleared = self.linux_entry_storage_is_cleared();
-        #[cfg(not(feature = "linux_application_test"))]
+        #[cfg(not(any(
+            feature = "linux_application_test",
+            feature = "darwin_application_test"
+        )))]
         let entry_cleared = true;
         self.kernel.is_cleared()
             && self.tasks.iter().all(fp_image::is_cleared)

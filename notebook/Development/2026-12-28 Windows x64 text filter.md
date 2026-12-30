@@ -2,7 +2,7 @@
 
 Measured on 2026-12-28 with QEMU 8.2.2 on x86-64 Linux. Wine 9.0 ran
 only as a host reference. See [the run instructions](https://github.com/exec-software/exec-anomalous-tools-windows-x64/blob/166cad8e56cb2c6c40d9aa3f84281170c186b90d/README.md#run-rot13)
-and [ADR 0266](../../docs/adr/0266-run-a-windows-text-filter.md).
+and [ADR 0299](../../docs/adr/0299-run-a-windows-text-filter.md).
 
 ## Inputs
 
@@ -84,7 +84,7 @@ The component selection verified 51. The NIL Framework verifier at
 `ef38b5d6` accepted all 21 pinned units. The vessel SDK stayed at the
 generation recorded above.
 
-[ADR 0267](../../docs/adr/0267-repeat-windows-console-input.md) extends
+[ADR 0300](../../docs/adr/0300-repeat-windows-console-input.md) extends
 the maximum frame to 32 printable bytes. The 13 TCG cases alternated
 between 96 and 320 MiB and matched Wine byte for byte. The three
 additional inputs exercised writes of 16 + 1, 16 + 15 and 16 + 16 bytes.
@@ -104,7 +104,7 @@ loading remain open.
 
 ## Interactive follow-up
 
-[ADR 0268](../../docs/adr/0268-accept-windows-input-after-a-write.md)
+[ADR 0301](../../docs/adr/0301-accept-windows-input-after-a-write.md)
 adds a second protocol to this disk. In a terminal test the guest
 processed `Hello, ` and displayed `Uryyb, ` before receiving `Ny!`.
 The same running program returned `Uryyb, Al!` and exited 0. The host

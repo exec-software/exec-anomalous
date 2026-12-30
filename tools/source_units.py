@@ -28,17 +28,24 @@ class unit(NamedTuple):
     # exec-anomalous-<area>-<project> identity. A guest unit is an independent
     # Execute Starter Kit project and declares its bare project name.
     own: bool
+    # The repository a unit is pinned from, when it is not the one unit_url()
+    # derives from the mount path. A guest project that was published before
+    # the gigarepo naming scheme keeps the name its consumers already use, so
+    # the deviation is recorded here instead of being inferred from the path.
+    repo: str | None = None
 
 
 UNITS = {
     "grimoire/effigy": unit("e0ed5963ffa77cb14ae43688b2ebc9ab6562ff43", None, False),
     "grimoire/matrix": unit("6fccf42111aaf8a383719dbd8067e9e752416311", None, False),
     "eidolon": unit("7d87b41978b850c72488db1fdcb424e3762e4f7b", "v1-rc.1", True),
-    "oculus": unit("136cb50877216910a5dd9e24ee05733b27f60eb0", "v1-rc.1", True),
-    "vessels/cleanup": unit("8b76691b674fe85e5e00ecb1323532e3209e41b4", "v1-rc.1", False),
-    "vesper/radeon": unit("673c7aae519266b59ef2eb2afbcfb608085773a1", "v1-rc.1", False),
+    "oculus": unit("5e04dc83bc2945e3aa28e00e5d0a0e8a9c8760d3", "v1-rc.3", True),
+    "vessels/cleanup": unit("aca96c4455038b35df35363b25922cae7e92fce1", "v1-rc.1", False),
+    "vesper/radeon": unit("61e30337b2d994f9ff11f17d5cbe90720380fc1e", "v1-rc.12", False),
     "vesper/edid": unit("0b0fcbd1b4465c3fd26ae667af8aa30c1f9d7d1e", "v1-rc.1", False),
     "vessels/atoma": unit("a4855a3a341368fe4b8c667eeb46d1573841e2d4", "v1-rc.1", False),
+    "rite/covenant-plan": unit("5564a8fc3f5db22d84c20db6a4c220ff3efa2808", "v1-rc.1", False),
+    "vessels/covenant": unit("c669d949282bdb47c8129a47f6aec56549fb56d9", "v1-rc.1", False),
     "crates/abi": unit("6fa57b72cc6cfe1cf16ed5875a8143273d977722", "v1-rc.1", True),
     "crates/desktop-compositor": unit("aa0b589c14cfe55c3d7df96c8e2a81ac2b24ad8b", "v1-rc.1", True),
     "crates/desktop-recovery": unit("b9b2e0ae735dafe000580d3027775bc439781d36", "v1-rc.1", True),
@@ -51,7 +58,7 @@ UNITS = {
     "crates/document-protocol": unit("1dcd0934a432a27034507932db12d0968e4d5183", "v1-rc.1", True),
     "crates/editor-contract": unit("82668bd8495b3ffb3b30397d9ad78a4cc2c6de79", "v1-rc.1", True),
     "crates/elf-adapter": unit("36a6c808fd56de542ca050040617d95107aacd5b", "v1-rc.1", True),
-    "crates/macho-adapter": unit("af2c8b3724b7b8544fc4301ee5bac6568db2cc9b", "v1-rc.1", True),
+    "crates/macho-adapter": unit("bbdab3bcdc2cea1c1fe5839719d1a082c5200e1a", "v1-rc.5", True),
     "crates/native-runtime": unit("e87ae9e5098214640ce930055f8fccd0bef1cb9c", "v1-rc.1", True),
     "crates/program-executor": unit("f435f044c42543aacfc8cce5c7ea88701ee5e2ee", "v1-rc.1", True),
     "crates/program-flow": unit("13dc368b237f6973f5359ed127d22f481c56eacc", "v1-rc.1", True),
@@ -60,10 +67,10 @@ UNITS = {
     "crates/session": unit("60234de27f5c57df37dbb6d8743f479831da8e39", "v1-rc.1", True),
     "crates/veil-protocol": unit("c958b407341bb0b73374be5add96fc24f36c81aa", "v1-rc.1", True),
     "crates/window-surface": unit("0c33515c4a3a7d282a05805ff02265f304731393", "v1-rc.1", True),
-    "vessels/darwin-veil": unit("c82007d12dd63bef946b9d3a41288b923a386218", "v1-rc.1", True),
+    "vessels/darwin-veil": unit("2bc4334c0e91d71089b052edfab3e325c9b2e4f8", "v1-rc.5", True),
     "vessels/elf-loader": unit("a891fcabe9988ae05ca7ae8a7d5923c3f15b05d6", "v1-rc.1", True),
     "vessels/linux-client": unit("8e75097a45b4eeb433ef765753fa0e228c682412", "v1-rc.1", True),
-    "vessels/linux-veil": unit("5ed9077712e673fb8db8e7711e3d9db037d2c1a4", "v1-rc.1", True),
+    "vessels/linux-veil": unit("04f47ddf67a7a721d4aa9755eafad2c4177eb8e5", "v1-rc.7", True),
     "vessels/native-client": unit("3d269dfcba391c6c1f457d717ffc4c48b6d11f31", "v1-rc.1", True),
     "vessels/native-document-client": unit(
         "b3e4ebcc8545f3c0490c1f6f687d93109ef0bd19", "v1-rc.1", True
@@ -84,7 +91,7 @@ UNITS = {
         "0f3c378689a6c57c35558df549af2d7d44f646f1", "v1-rc.1", True
     ),
     "vessels/ny-probe": unit("afb3c58decf8d1e297b2774e51fcf168cbaafa6d", "v1-rc.1", True),
-    "vessels/ny-vessel": unit("30fb0c138f85c03dc9134249938ab8825f04c703", "v1-rc.2", True),
+    "vessels/ny-vessel": unit("f8aad674c2c5302700dec29c5b915a2421f23286", "v1-rc.2", True),
     "vessels/semantic-surface-consumer": unit(
         "2532af3aab953b96bd264a86a95b3622eef9e762", "v1-rc.1", True
     ),
@@ -97,15 +104,25 @@ UNITS = {
     "vessels/supervised-renderer": unit(
         "6135e962d78fdaaa4399513ec016b2d71e2e82de", "v1-rc.1", True
     ),
-    "vessels/workspace-service": unit("9669dea8c88aa68cddd93e6fc09d7db9f902dc9f", "v1-rc.1", True),
+    "vessels/workspace-service": unit("6432eae946cb4eef69917116ab60b15d73eaf802", "v1-rc.7", True),
     "vessels/desktop-preferences-probe": unit(
         "5db433b791b3337e62d3e856d4b6ae08ac178052", "v1-rc.1", True
     ),
-    "tools/android-ndk": unit("f57f75f6791d4720cee2d525d8a2fd286aa40307", "v1-rc.1", True),
-    "tools/darwin": unit("2c25b09e0a0ed464a4c6a59c7643016d391450f0", "v1-rc.1", True),
+    "tools/android-ndk": unit("a04c0371644f5ae6dec5b1510bfdc76171f9d9dd", "v1-rc.7", True),
+    # Higher rolling version of each side: main advanced Darwin to v1-rc.4,
+    # this branch advanced the Windows tools to v1-rc.10.
+    "tools/darwin": unit("6185e6610318c714295665de7a0156e5f7b68fb4", "v1-rc.4", True),
     "tools/windows-x64": unit("0fd9593327e2de4690392a9296e5e77105c33065", "v1-rc.14", True),
     "tools/lambda-gestures": unit("d317ab4ac425f46c51895a621ac4b0097bbf21a7", "v1-rc.2", True),
     "assets/frames": unit("c82f5c85d08633f5013644f3d11c851b36763cfe", "v1-rc.1", True),
+    "grimoire/darwin": unit("3e47ff532c6ad67051f893396bb52493d9c2045f", "v1-rc.8", True),
+    # Guest projects that predate the gigarepo naming scheme. Both are pinned
+    # from the repositories their consumers already reference, so `repo` names
+    # each one rather than deriving it from the mount path. See ADR 0284.
+    "grimoire/hag": unit("93c464c6c6256b142bb0cef3bae3f3eb03b63326", "v4", False, repo="exec-hag"),
+    "vessels/beholdd": unit(
+        "acd1a7b4a129d28fe6f8891eb4c7cff2a9e0173e", "v6", False, repo="exec-beholdd"
+    ),
 }
 PINNED_GITLINKS = {name: entry.pin for name, entry in UNITS.items()}
 # This repository's own units, which the integrated checks mount.
@@ -139,7 +156,8 @@ def git(root: Path, *args: str) -> bytes:
 
 def unit_url(name: str) -> str:
     """The one repository a unit is pinned from, as .gitmodules records it."""
-    return f"https://github.com/exec-software/exec-{package(name)}.git"
+    repository = UNITS[name].repo or f"exec-{package(name)}"
+    return f"https://github.com/exec-software/{repository}.git"
 
 
 def inventory(root: Path) -> None:
@@ -170,21 +188,14 @@ def remote_tip(url: str) -> str:
 
 
 def tips(root: Path) -> int:
-    """Report pinned units whose own repository has moved past the pin.
+    """Compare published default tips with the recorded pins on request.
 
-    Work merged in a unit is not reachable from this repository until the pin
-    advances, so it can be landed and absent at the same time. The Oculus
-    lattice snap sat merged and out of the image for exactly this reason, and
-    nothing asked the question.
-
-    Contacts each unit's repository, so it is never part of ./djinn ci and runs
-    only when asked. Being behind is often deliberate, a pin being a reviewed
-    revision rather than a moving target, so a stale pin is reported and not a
-    failure. A remote that cannot be reached is a failure, because then the
-    report is incomplete and silence about a unit would read as agreement.
+    A difference can be a pending review, an older release or a separate
+    branch. The remote tip alone cannot establish ancestry. Report differences
+    without failing, but fail if any remote could not be checked.
     """
     inventory(root)
-    behind, unreachable = [], []
+    different, unreachable = [], []
     for name, entry in UNITS.items():
         try:
             tip = remote_tip(unit_url(name))
@@ -192,17 +203,17 @@ def tips(root: Path) -> int:
             unreachable.append((name, str(error) or "timed out"))
             continue
         if tip != entry.pin:
-            behind.append((name, entry.pin, tip))
-    for name, pin, tip in behind:
-        print(f"{name} is pinned behind its repository:")
+            different.append((name, entry.pin, tip))
+    for name, pin, tip in different:
+        print(f"{name} pin differs from its default branch")
         print(f"  pinned {pin}")
         print(f"  tip    {tip}")
     for name, reason in unreachable:
         print(f"{name}: could not reach {unit_url(name)}: {reason}", file=sys.stderr)
-    if behind:
+    if different:
         print(
-            f"{len(behind)} of {len(UNITS)} pins are behind. Review the unit's commits, then "
-            "advance its record in tools/source_units.py and its gitlink together."
+            f"{len(different)} of {len(UNITS)} pins differ. Review the commits before changing "
+            "a record in tools/source_units.py and its gitlink together."
         )
     elif not unreachable:
         print(f"Every pin is current: {len(UNITS)} checked.")
@@ -212,14 +223,15 @@ def tips(root: Path) -> int:
 def verify_checkout(root: Path, name: str) -> None:
     """Require a real, clean, pinned worktree with matching release metadata."""
     path = root / name
+    setup = f"python3 -I -B tools/source_units.py init {name}"
     if path.resolve() != path or not (path / ".git").exists() or (path / ".git").is_symlink():
-        raise ValueError(f"missing {name} checkout. Run ./setup.sh --components")
+        raise ValueError(f"missing {name} checkout. Run {setup}")
     try:
         toplevel = git(path, "rev-parse", "--show-toplevel").decode().strip()
     except subprocess.CalledProcessError as error:
         # A populated directory whose `.git` is not a real gitdir reaches here.
         # Report it as the unusable checkout it is, not as a subprocess failure.
-        raise ValueError(f"missing {name} checkout. Run ./setup.sh --components") from error
+        raise ValueError(f"missing {name} checkout. Run {setup}") from error
     if Path(toplevel) != path:
         raise ValueError(f"expected a separate checkout at {name}")
     if git(path, "rev-parse", "HEAD").decode().strip() != PINNED_GITLINKS[name]:
@@ -238,8 +250,16 @@ def verify_checkout(root: Path, name: str) -> None:
     # unit is an independent project, so only its declared name is checked.
     project = package(name) if UNITS[name].own else Path(name).name
     manifest = path / f"djinn.{project}.nildata"
-    version = path / "version"
-    if any(p.is_symlink() or not p.is_file() for p in (version, manifest)):
+    if manifest.is_symlink() or not manifest.is_file():
+        raise ValueError(f"missing project metadata in {name}")
+    declared = manifest.read_text().splitlines()
+    # Read the version from the file the manifest declares, which is the one
+    # Djinn and Covenant read. Assuming a fixed lowercase `version` silently
+    # excluded every guest project that ships `VERSION`, so a unit could be
+    # correctly packaged and still fail this check for its spelling.
+    names = [line.strip() for line in declared if line.strip().startswith('versionFile is "')]
+    version = path / (names[0].split('"')[1] if names else "version")
+    if version.is_symlink() or not version.is_file():
         raise ValueError(f"missing project metadata in {name}")
     fields = {
         '  schema is "djinn.project.v1"',
@@ -248,9 +268,7 @@ def verify_checkout(root: Path, name: str) -> None:
     }
     if UNITS[name].own:
         fields.add('    driver is "project-unit"')
-    if version.read_text().strip() != unit_version(name) or not fields.issubset(
-        manifest.read_text().splitlines()
-    ):
+    if version.read_text().strip() != unit_version(name) or not fields.issubset(declared):
         raise ValueError(f"unexpected package identity or version in {name}")
 
 

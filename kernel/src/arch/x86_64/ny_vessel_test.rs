@@ -38,11 +38,13 @@ use core::ptr;
 use core::sync::atomic::{AtomicBool, AtomicPtr, Ordering, compiler_fence};
 
 use super::address_space::{address_space, extent_permissions, mapping_evidence};
+#[cfg(feature = "ny_vessel_test")]
+use super::ny_launch_profile::profile;
+#[cfg(feature = "ny_selectable_peer_test")]
+use super::ny_launch_profile::{request, selection, session};
 #[cfg(feature = "ny_selectable_peer_test")]
 use super::ny_peer_plan::{image_error, input_length};
-use super::ny_vessel_layout::layout;
-#[cfg(feature = "ny_selectable_peer_test")]
-use super::ny_vessel_layout::{request, selection, session};
+use super::ny_vessel_layout::{code_address, page_size, user_window_address, vessel_layout};
 use super::ny_vessel_links::link_session;
 use super::rite_transport::{
     call_size, clear_and_verify_bytes, copy_admitted_body, decode_display_patch,
@@ -63,18 +65,10 @@ use crate::memory::physical::{
 use crate::rite::{rite_admission, rite_channel, rite_decision};
 use crate::task::{synthetic_origin_metadata, task_binding, task_bounds, task_state, task_table};
 
-const page_size: u64 = 4096;
+#[cfg(feature = "ny_console_loader_test")]
+#[path = "ny_vessel_loader.rs"]
+mod loader;
 
-/// The vessel's memory map, in the same user window the rite fixtures use. It
-/// has to be above the 512 GiB boundary, because the first page-table entry is
-/// this kernel's own branch and `address_space` refuses a user mapping there.
-/// Reaching it is why the object is emitted for the large code model: the
-/// small model materializes every address as a 32-bit absolute and cannot be
-/// linked this high at all. The linker script in
-/// `vessels/ny-vessel` states the same addresses, and the payload
-/// stage refuses an image that disagrees.
-const user_window_address: u64 = 0x0000_6000_0000_0000;
-const code_address: u64 = user_window_address + 0x1000;
 /// Two pages of code, mapped as one extent. One page held the vessel until it
 /// gained a failure path, and the extent keeps the mapping count at the three
 /// a circle admits rather than spending a second one on the pair.
@@ -82,7 +76,8 @@ const code_pages: u64 = 2;
 const writable_address: u64 = user_window_address + 0x3000;
 const arena_address: u64 = user_window_address + 0x4000;
 
-impl layout {
+#[cfg(feature = "ny_vessel_test")]
+impl profile {
     const fn mailbox_offset(self) -> u64 {
         (self.writable_pages() - 1) * page_size
     }
@@ -157,9 +152,9 @@ impl<'a> task_image<'a> {
     fn writable_pages(&self) -> u64 {
         #[cfg(feature = "ny_planned_peer_test")]
         if matches!(self.source, planner::source::planner { .. }) {
-            return self.header.profile.writable_pages() + planner::input_pages;
+            return self.header.writable_pages() + planner::input_pages;
         }
-        self.header.profile.writable_pages()
+        self.header.writable_pages()
     }
 
     fn payload_start(&self) -> *const u8 {
@@ -179,6 +174,8 @@ const status_completed: u64 = 0x40;
 /// The host selects the guest code path and its authority independently.
 #[derive(Clone, Copy, Eq, PartialEq)]
 enum vessel_mode {
+    /// A reviewed application chooses how many writes to make before exiting.
+    console,
     speaking,
     failing,
     /// A separate launch with only a terminal exit. Its output is inert data.
@@ -256,10 +253,18 @@ const denied_send_phases: [gate_phase; 4] = [
 /// and a phase for it would assert that a rite happened when none did.
 const drawing_phases: [gate_phase; 2] = [gate_phase::display_fill, gate_phase::task_exit];
 /// The longest run, which is what the observation array has to hold.
-#[cfg(feature = "ny_selectable_peer_test")]
-const max_call_count: usize = three_delivery_phases.len();
-#[cfg(not(feature = "ny_selectable_peer_test"))]
-const max_call_count: usize = speaking_phases.len();
+const max_call_count: usize = if cfg!(feature = "ny_console_vessel_test") {
+    crate::act::act_ledger_capacity
+} else {
+    #[cfg(feature = "ny_selectable_peer_test")]
+    {
+        three_delivery_phases.len()
+    }
+    #[cfg(not(feature = "ny_selectable_peer_test"))]
+    {
+        speaking_phases.len()
+    }
+};
 
 impl vessel_mode {
     const fn is_filter_peer(&self) -> bool {
@@ -302,7 +307,7 @@ impl vessel_mode {
         match self {
             #[cfg(feature = "ny_planned_peer_test")]
             Self::planning => 0,
-            Self::speaking => 0,
+            Self::console | Self::speaking => 0,
             Self::failing => 1,
             // Modes 1..=3 count deliveries before EOF. A failed second
             // read has its own private mode outside that range.
@@ -320,6 +325,7 @@ impl vessel_mode {
         match self {
             #[cfg(feature = "ny_planned_peer_test")]
             Self::planning => "planning",
+            Self::console => "console",
             Self::speaking => "speaking",
             Self::failing => "failing",
             Self::peering(_) => "peering",
@@ -334,6 +340,9 @@ impl vessel_mode {
         match self {
             #[cfg(feature = "ny_planned_peer_test")]
             Self::planning => &[gate_phase::task_exit],
+            // Only the initial state is fixed. The inspected return site selects
+            // each subsequent operation, including an immediate exit.
+            Self::console => &[gate_phase::application_write],
             Self::speaking => &speaking_phases,
             Self::failing => &failing_phases,
             Self::peering(None) => &peering_phases,
@@ -363,7 +372,7 @@ impl vessel_mode {
                     | rite_rights::session_input_read
                     | rite_rights::task_yield
             }
-            Self::failing | Self::peering(None) => rite_rights::console_write,
+            Self::console | Self::failing | Self::peering(None) => rite_rights::console_write,
             Self::peering(Some(_)) => rite_rights::console_write | rite_rights::session_input_read,
             Self::drawing => rite_rights::display_update,
             Self::linking | Self::unattended | Self::revoked => {
@@ -398,6 +407,13 @@ impl vessel_mode {
         .map_err(|_| "ny_vessel_invalid_actor_policy")
     }
 
+    // A streamed pair may be retired before this slot is reused. Console
+    // observations have no retired prefix and can repeat the write phase.
+    fn sequence_at(self, index: usize) -> Result<u64, &'static str> {
+        u64::try_from(2 * self.prior_input().0 + index + 1)
+            .map_err(|_| "ny_vessel_sequence_missing")
+    }
+
     const fn call_count(self) -> usize {
         self.phases().len()
     }
@@ -408,6 +424,7 @@ impl vessel_mode {
         code == match self {
             #[cfg(feature = "ny_planned_peer_test")]
             Self::planning => return u8::try_from(code).is_ok(),
+            Self::console => return true,
             Self::speaking => expected_exit_code,
             Self::failing => expected_failure_exit_code,
             Self::peering(None) => expected_peer_exit_code,
@@ -443,10 +460,15 @@ const expected_third_text: &[u8] = b"ny heard: say it back";
 /// third message is the evidence that the delivery reached Ny's own code.
 const expected_delivered_text: &[u8] = b"say it back";
 const input_preface: &[u8] = b"ny heard: ";
-/// The fixture keeps a copy of the last message each run committed. The
-/// largest it may have to hold is not one of the vessel's own: it is the
-/// runtime's failure message, bounded by the cell the binding copies that into.
-const console_capacity: usize = failure_message_capacity;
+/// The fixture keeps a copy of the last message each run committed. For the
+/// fixed fixtures the largest it may hold is not one of the vessel's own: it
+/// is the runtime's failure message, bounded by the cell the binding copies
+/// that into. An application may supply up to 511 bytes in one console rite.
+const console_capacity: usize = if cfg!(feature = "ny_console_vessel_test") {
+    511
+} else {
+    failure_message_capacity
+};
 const expected_exit_code: i32 = 42;
 /// What the binding exits with when Ny fails inside it. Stated in
 /// `vessels/ny-vessel/entry.S`, and deliberately outside the range
@@ -498,7 +520,6 @@ const input_trace_word: u64 = 0x4e59_5645_5353_4c33;
 const yield_trace_word: u64 = 0x4e59_5645_5353_4c34;
 
 /// The payload header the build stage writes ahead of the image.
-const header_magic: u64 = 0x4e59_5f56_4553_5331;
 const header_words: usize = 14;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -517,6 +538,8 @@ enum gate_phase {
     failure_console_write,
     /// The matching delivery sequence, or zero for the peer without input.
     peer_console_write(u8),
+    /// One complete application message. The sequence counts calls, not phases.
+    application_write,
     /// Link 1, asked for too quietly and refused.
     ///
     /// The kernel refuses this, not the fixture and not the stub. What makes
@@ -568,7 +591,7 @@ impl gate_phase {
 
     fn sequence(self, mode: vessel_mode) -> Option<u64> {
         self.index(mode)
-            .and_then(|index| u64::try_from(2 * mode.prior_input().0 + index + 1).ok())
+            .and_then(|index| mode.sequence_at(index).ok())
     }
 
     const fn trace_word(self) -> Option<u64> {
@@ -579,7 +602,8 @@ impl gate_phase {
             | Self::second_console_write
             | Self::third_console_write
             | Self::failure_console_write
-            | Self::peer_console_write(_) => Some(console_trace_word),
+            | Self::peer_console_write(_)
+            | Self::application_write => Some(console_trace_word),
             Self::input_read(_) => Some(input_trace_word),
             Self::processor_yield => Some(yield_trace_word),
             Self::task_exit => Some(exit_trace_word),
@@ -600,7 +624,8 @@ impl gate_phase {
             | Self::second_console_write
             | Self::third_console_write
             | Self::failure_console_write
-            | Self::peer_console_write(_) => Some(rite_operation::console_write),
+            | Self::peer_console_write(_)
+            | Self::application_write => Some(rite_operation::console_write),
             Self::input_read(_) => Some(rite_operation::session_input_read),
             Self::processor_yield => Some(rite_operation::task_yield),
             Self::task_exit => Some(rite_operation::task_exit),
@@ -643,8 +668,9 @@ impl gate_phase {
                 vessel_mode::peering(None) if sequence == 0 => Some(expected_peer_text),
                 _ => None,
             },
-            Self::failure_console_write
-            | Self::input_read(_)
+                Self::application_write
+                | Self::failure_console_write
+                | Self::input_read(_)
             | Self::processor_yield
             | Self::task_exit
             // The link payloads are declarations and bonded values, not
@@ -681,7 +707,9 @@ fn phase_from_index(mode: vessel_mode, index: usize) -> Option<gate_phase> {
 #[derive(Clone, Copy)]
 struct vessel_header {
     // Chosen by the supervisor, never decoded from the header words.
-    profile: layout,
+    profile: profile,
+    /// The map the image's magic names, which only the image can state.
+    layout: vessel_layout,
     image_length: u64,
     entry: u64,
     /// The door the second task is entered at, in the same code extent.
@@ -703,6 +731,30 @@ struct vessel_header {
     declare_return: u64,
     send_return: u64,
     receive_return: u64,
+}
+
+impl vessel_header {
+    /// Who decides the writable extent differs by what is being launched. A
+    /// launch profile is chosen before the image arrives and can name the
+    /// filter's extra arena page; the image's own magic names a map the
+    /// profile cannot know about, such as the loader's large one. Where a
+    /// profile was chosen it decides, because only it distinguishes the
+    /// filter; otherwise the image does. For the compact map both agree, and
+    /// the static assertions hold them to that.
+    const fn writable_pages(&self) -> u64 {
+        if cfg!(any(
+            feature = "ny_selectable_peer_test",
+            feature = "ny_filter_peer_test"
+        )) {
+            self.profile.writable_pages()
+        } else {
+            self.layout.writable_pages()
+        }
+    }
+
+    const fn mailbox_address(&self) -> u64 {
+        self.layout.writable_address() + (self.writable_pages() - 1) * page_size
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -804,8 +856,17 @@ struct peer_handoff {
     privilege_stack_top: u64,
 }
 
+struct task_delivery<'a> {
+    rx: &'a [u8],
+    #[cfg(feature = "ny_console_loader_test")]
+    input: Option<&'a [u8]>,
+}
+
 struct task_space {
-    profile: layout,
+    profile: profile,
+    layout: vessel_layout,
+    #[cfg(feature = "ny_console_loader_test")]
+    input_length: Option<usize>,
     root: address_space,
     code_page: u64,
     writable_base: u64,
@@ -815,13 +876,41 @@ struct task_space {
 }
 
 impl task_space {
-    /// The mailbox immediately precedes any planner input pages.
+    /// Who decides the writable extent differs by what is being launched, the
+    /// same way it does for the header: a launch profile chosen before the
+    /// image arrives, or the map the image's own magic names. Only the profile
+    /// distinguishes the filter, so where one was chosen it decides.
+    const fn writable_pages(&self) -> u64 {
+        if cfg!(any(
+            feature = "ny_selectable_peer_test",
+            feature = "ny_filter_peer_test"
+        )) {
+            self.profile.writable_pages()
+        } else {
+            self.layout.writable_pages()
+        }
+    }
+
+    /// The length of any post-boot delivery this space was prepared with.
+    /// Answered here so a caller need not know whether the field is compiled.
+    const fn delivered_input_length(&self) -> Option<usize> {
+        #[cfg(feature = "ny_console_loader_test")]
+        {
+            self.input_length
+        }
+        #[cfg(not(feature = "ny_console_loader_test"))]
+        {
+            None
+        }
+    }
+
+    /// The mailbox follows state and arena, before any optional input.
     const fn mailbox_alias(&self) -> u64 {
-        self.writable_base + self.profile.mailbox_offset()
+        self.writable_base + (self.writable_pages() - 1) * page_size
     }
 
     const fn arena_alias(&self) -> u64 {
-        self.writable_base + page_size
+        self.writable_base + self.layout.state_pages * page_size
     }
 }
 
@@ -859,8 +948,10 @@ const _: () = {
     assert!(reply_size == 40);
     assert!(mem::size_of::<rite_gate_frame>() == 22 * mem::size_of::<u64>());
     assert!(arena_address == writable_address + page_size);
-    assert!(layout::standard.mailbox_address() == user_window_address + 0x5000);
-    assert!(layout::filter.mailbox_address() == user_window_address + 0x6000);
+    assert!(vessel_layout::compact.writable_address() == user_window_address + 0x3000);
+    assert!(vessel_layout::compact.mailbox_address() == user_window_address + 0x5000);
+    assert!(profile::standard.mailbox_address() == user_window_address + 0x5000);
+    assert!(profile::filter.mailbox_address() == user_window_address + 0x6000);
     assert!(expected_first_text.len() < transport_payload_limit as usize);
     assert!(expected_second_text.len() <= console_capacity);
     assert!(expected_third_text.len() <= console_capacity);
@@ -937,7 +1028,7 @@ struct vessel_carrier {
     plan: planner::carrier,
 }
 
-impl layout {
+impl profile {
     fn carrier(self) -> vessel_carrier {
         #[cfg(feature = "ny_selectable_peer_test")]
         if self == Self::standard {
@@ -1022,6 +1113,19 @@ pub(super) fn run(mut screen: screen_console) -> ! {
 
     let mut serial = serial_port::com1();
     serial.initialize();
+    if cfg!(feature = "ny_console_vessel_test") {
+        let event = if cfg!(feature = "ny_console_loader_test") {
+            "kernel.console_loader.passed"
+        } else {
+            "kernel.console_vessel.passed"
+        };
+        let _ = writeln!(
+            serial,
+            r#"{{"schema":1,"event":"{event}","level":"info","terminal":true}}"#
+        );
+        super::qemu_exit_success();
+        super::halt_forever()
+    }
     // The five non-speaking runs contribute 18 calls, 12 commits and
     // one write. Each speaking run adds six calls plus its peer's reads,
     // writes and exit. The native peer only writes and exits.
@@ -1068,7 +1172,7 @@ fn ready_for_launch(kernel_cr3: u64) -> bool {
 
 fn announce_launch(
     serial: &mut serial_port,
-    profile: layout,
+    profile: profile,
 ) -> Result<vessel_header, &'static str> {
     let header = read_header(profile)?;
     writeln!(
@@ -1082,6 +1186,17 @@ fn announce_launch(
     Ok(header)
 }
 
+// A console-only build returns from the console launch below, which makes the
+// peer sequence after it genuinely dead in that configuration rather than
+// merely unreached. Every other build runs the sequence and never the console
+// launch, so neither path can be removed.
+#[cfg_attr(
+    all(
+        feature = "ny_console_vessel_test",
+        not(feature = "ny_selectable_peer_test")
+    ),
+    allow(unreachable_code)
+)]
 fn run_with_allocator(
     allocator: &mut frame_allocator<'_>,
     kernel_cr3: u64,
@@ -1102,16 +1217,46 @@ fn run_with_allocator(
 
     let mut serial = serial_port::com1();
     serial.initialize();
+    if cfg!(feature = "ny_console_vessel_test") && cfg!(feature = "ny_serial_peer_test") {
+        return Err("console_vessel_profile_invalid");
+    }
+    #[cfg(feature = "ny_console_loader_test")]
+    if !cfg!(feature = "ny_serial_peer_test") {
+        loader::run(allocator, kernel_cr3, screen, &mut serial, initial)?;
+        return Ok(run_counts::default());
+    }
     #[cfg(feature = "ny_selectable_peer_test")]
     let opening = select_profile(&mut serial, selection::first)?;
     #[cfg(feature = "ny_selectable_peer_test")]
     let profile = opening.profile;
     #[cfg(not(feature = "ny_selectable_peer_test"))]
     let profile = if cfg!(feature = "ny_filter_peer_test") {
-        layout::filter
+        profile::filter
     } else {
-        layout::standard
+        profile::standard
     };
+    // The console vessel runs one launch and reports its own receipt.
+    // Gated rather than branched at run time because the selectable
+    // sequence gives run_once an argument this call cannot supply.
+    #[cfg(all(
+        feature = "ny_console_vessel_test",
+        not(feature = "ny_selectable_peer_test")
+    ))]
+    {
+        let mut header = read_header(profile)?;
+        console_ready(&mut serial, &header)?;
+        run_once(
+            allocator,
+            kernel_cr3,
+            &mut header,
+            vessel_mode::console,
+            screen,
+            &mut serial,
+            initial,
+            None,
+        )?;
+        return Ok(run_counts::default());
+    }
     let mut screen = screen;
     let mut counts = run_counts::default();
     let mut header = announce_launch(&mut serial, profile)?;
@@ -1128,6 +1273,7 @@ fn run_with_allocator(
             screen,
             &mut serial,
             initial,
+            None,
         )?;
         screen = next_screen;
         counts.include(run);
@@ -1165,11 +1311,33 @@ fn run_with_allocator(
             screen,
             &mut serial,
             initial,
+            None,
         )?;
         screen = next_screen;
         counts.include(run);
     }
     Ok(counts)
+}
+
+#[cfg(feature = "ny_console_vessel_test")]
+fn console_ready(serial: &mut serial_port, header: &vessel_header) -> Result<(), &'static str> {
+    if header.console_return == header.exit_return {
+        return Err("console_vessel_profile_invalid");
+    }
+    // A small image can use any map. Keep the original compact receipt.
+    let layout = match header.layout {
+        vessel_layout::compact => "",
+        #[cfg(feature = "ny_console_loader_test")]
+        vessel_layout::large => r#","layout":"large""#,
+        #[cfg(feature = "ny_console_loader_test")]
+        vessel_layout::expanded => r#","layout":"expanded""#,
+        _ => return Err("console_vessel_layout_invalid"),
+    };
+    writeln!(
+            serial,
+            r#"{{"schema":1,"event":"kernel.console_vessel.ready","level":"info","arch":"x86_64","vector":243,"grant":{},"image_bytes":{},"entry":{},"max_writes":{},"max_bytes":{}{layout}}}"#,
+            vessel_mode::console.grant(), header.image_length, header.entry, max_call_count - 1, console_capacity
+        ).map_err(|_| "console_vessel_report_failed")
 }
 
 /// Return the console and the checked counts for this run's peer, if any.
@@ -1183,6 +1351,7 @@ fn run_once(
     screen: screen_console,
     serial: &mut serial_port,
     initial: frame_accounting,
+    prepared: Option<task_space>,
 ) -> Result<(screen_console, run_counts), &'static str> {
     let mut screen = screen;
     // Both contexts point at this one console. Naming the slot separately
@@ -1262,6 +1431,7 @@ fn run_once(
         &mut peer,
         serial,
         initial,
+        prepared,
     )?;
     // Neither context is used past this point, so the console can move.
     Ok((screen, counts))
@@ -1281,20 +1451,34 @@ fn run_prepared(
     peer: &mut Option<peer_handoff>,
     serial: &mut serial_port,
     initial: frame_accounting,
+    prepared: Option<task_space>,
 ) -> Result<run_counts, &'static str> {
     let mut circles = circle_table::new();
     let mut tasks = task_table::new();
     let circle = circles
         .create()
         .map_err(|_| "ny_vessel_circle_create_failed")?;
-    let mut space = prepare_task_space(allocator, kernel_cr3, &task_image::native(header))?;
+    // A post-boot delivery has already been copied and checked in a fresh
+    // task space. Its supervisor receive lease is gone before task entry.
+    let mut space = match prepared {
+        Some(space) if mode == vessel_mode::console => space,
+        Some(_) => return Err("ny_vessel_unexpected_delivery"),
+        None => prepare_task_space(allocator, kernel_cr3, &task_image::native(header), None)?,
+    };
     // Ask for this run. The cell is in the vessel's own state page and the
     // header stated where; the vessel only reads it. Writing it here is the
     // same kind of act as installing the region: the host prepares memory the
     // vessel will find, and nothing of the choice travels in a register.
     // SAFETY: The writable extent's lease is exclusively held and not yet
     // active, and the header's cell was bounded inside its first page.
-    unsafe { write_mode_cell(space.writable_base, header, mode.cell_value())? };
+    unsafe {
+        write_mode_cell(
+            space.writable_base,
+            header,
+            mode,
+            space.delivered_input_length(),
+        )?
+    };
     attach_task_space(&mut circles, circle)?;
     let task = create_task(&mut circles, &mut tasks, circle, &space)?;
 
@@ -1492,11 +1676,33 @@ fn run_prepared(
 unsafe fn write_mode_cell(
     writable_base: u64,
     header: &vessel_header,
+    mode: vessel_mode,
+    delivered_input: Option<usize>,
+) -> Result<(), &'static str> {
+    let value = mode.cell_value();
+    #[cfg(not(feature = "ny_console_loader_test"))]
+    let _ = delivered_input;
+    #[cfg(feature = "ny_console_loader_test")]
+    let value = match delivered_input {
+        Some(length) if mode == vessel_mode::console => loader::input_tag | length as u64,
+        Some(_) => return Err("console_input_unexpected_mode"),
+        None => value,
+    };
+    // SAFETY: The caller owns this extent until the task can run again.
+    unsafe { publish_mode_value(writable_base, header, value) }
+}
+
+/// # Safety
+///
+/// The caller must hold exclusive access to the task's writable extent.
+unsafe fn publish_mode_value(
+    writable_base: u64,
+    header: &vessel_header,
     value: u64,
 ) -> Result<(), &'static str> {
     let offset = header
         .mode_cell
-        .checked_sub(writable_address)
+        .checked_sub(header.layout.writable_address())
         .filter(|offset| *offset + mem::size_of::<u64>() as u64 <= page_size)
         .ok_or("ny_vessel_mode_cell_outside_state_page")?;
     let alias = writable_base
@@ -1506,8 +1712,7 @@ unsafe fn write_mode_cell(
     if !(cell as usize).is_multiple_of(mem::align_of::<u64>()) {
         return Err("ny_vessel_mode_cell_misaligned");
     }
-    // SAFETY: The caller supplies the exclusive lease and the offset was
-    // bounded inside its first page above.
+    // SAFETY: The cell is aligned inside the exclusive state page.
     unsafe { ptr::write_volatile(cell, value) };
     compiler_fence(Ordering::SeqCst);
     // SAFETY: The same cell, read back through the same alias.
@@ -1518,6 +1723,18 @@ unsafe fn write_mode_cell(
 }
 
 fn emit_outcomes(serial: &mut serial_port, context: &vessel_context) -> Result<(), &'static str> {
+    if context.mode == vessel_mode::console {
+        let _ = writeln!(
+            serial,
+            r#"{{"schema":1,"event":"kernel.console_vessel.exited","level":"info","sequence":{},"code":{},"bytes":{},"body_copies":{},"reply_copies":{},"terminal_reply_copied":false}}"#,
+            context.observation_count,
+            context.exit_code.ok_or("ny_vessel_exit_code_missing")?,
+            context.console_bytes_committed,
+            context.body_copy_count,
+            context.reply_copy_count
+        );
+        return Ok(());
+    }
     // The vessel reports the length and source of text already on the console.
     // The serial peer also records each input and output pair for host replay.
     // Use the saved bytes because the next write can replace the console copy.
@@ -1737,7 +1954,9 @@ fn emit_outcomes(serial: &mut serial_port, context: &vessel_context) -> Result<(
                     !matches!(context.mode, vessel_mode::peering(_) | vessel_mode::failing)
                 );
             }
-            gate_phase::idle => return Err("ny_vessel_idle_observation"),
+            gate_phase::application_write | gate_phase::idle => {
+                return Err("ny_vessel_idle_observation");
+            }
         }
     }
     Ok(())
@@ -1763,7 +1982,7 @@ fn validate_observations(
     mode: vessel_mode,
     observations: &[vessel_observation],
 ) -> Result<(), &'static str> {
-    if observations.len() != mode.call_count() {
+    if mode != vessel_mode::console && observations.len() != mode.call_count() {
         return Err("ny_vessel_observation_count_invalid");
     }
     validate_observed_prefix(mode, observations)
@@ -1775,7 +1994,15 @@ fn validate_observed_prefix(
 ) -> Result<(), &'static str> {
     let mut expected = mode.grant();
     for (index, observation) in observations.iter().enumerate() {
-        let phase = phase_from_index(mode, index).ok_or("ny_vessel_observation_index_invalid")?;
+        let phase = if mode == vessel_mode::console {
+            if index + 1 == observations.len() {
+                gate_phase::task_exit
+            } else {
+                gate_phase::application_write
+            }
+        } else {
+            phase_from_index(mode, index).ok_or("ny_vessel_observation_index_invalid")?
+        };
         if observation.grant != expected {
             return Err("ny_vessel_wrong_live_grant");
         }
@@ -1797,7 +2024,7 @@ fn validate_observed_prefix(
             return Err("ny_vessel_unexpected_peer_output");
         }
         if observation.remaining != expected
-            || observation.sequence != phase.sequence(mode).ok_or("ny_vessel_sequence_missing")?
+            || observation.sequence != mode.sequence_at(index)?
             || observation.status != phase.expected_status(&mode)
         {
             return Err("ny_vessel_observation_mismatch");
@@ -1808,8 +2035,8 @@ fn validate_observed_prefix(
 
 /// Reads the payload header the build stage wrote, and refuses anything whose
 /// stated addresses do not lie inside the one code page this fixture maps.
-fn read_header(profile: layout) -> Result<vessel_header, &'static str> {
-    let carrier = profile.carrier();
+fn read_header(launch_profile: profile) -> Result<vessel_header, &'static str> {
+    let carrier = launch_profile.carrier();
     let start = carrier.header_start;
     let end = carrier.header_end;
     let length = (end as usize)
@@ -1826,11 +2053,25 @@ fn read_header(profile: layout) -> Result<vessel_header, &'static str> {
         // lives in this kernel's read-only data for the whole proof.
         *word = unsafe { ptr::read_volatile((start as *const u64).add(index)) };
     }
-    if words[0] != header_magic {
-        return Err("ny_vessel_header_magic_invalid");
-    }
+    let payload_start = carrier.payload_start;
+    let payload_end = carrier.payload_end;
+    let carried = (payload_end as usize)
+        .checked_sub(payload_start as usize)
+        .ok_or("ny_vessel_payload_extent_invalid")?;
+    checked_header(words, carried, launch_profile)
+}
+
+/// Both the embedded wrapper and the read-only approval catalog supply
+/// this layout. A received file never supplies its own continuation addresses.
+fn checked_header(
+    words: [u64; header_words],
+    carried: usize,
+    launch_profile: profile,
+) -> Result<vessel_header, &'static str> {
+    let layout = vessel_layout::from_magic(words[0])?;
     let header = vessel_header {
-        profile,
+        profile: launch_profile,
+        layout,
         image_length: words[1],
         entry: words[2],
         peer_entry: words[3],
@@ -1845,16 +2086,11 @@ fn read_header(profile: layout) -> Result<vessel_header, &'static str> {
         send_return: words[12],
         receive_return: words[13],
     };
-    let payload_start = carrier.payload_start;
-    let payload_end = carrier.payload_end;
-    let carried = (payload_end as usize)
-        .checked_sub(payload_start as usize)
-        .ok_or("ny_vessel_payload_extent_invalid")?;
     let code_end = code_address
         .checked_add(header.image_length)
         .ok_or("ny_vessel_image_extent_invalid")?;
     #[cfg(feature = "ny_filter_peer_test")]
-    let state_limit = if profile == layout::filter {
+    let state_limit = if launch_profile == profile::filter {
         filter::state_limit as u64
     } else {
         page_size
@@ -1862,7 +2098,7 @@ fn read_header(profile: layout) -> Result<vessel_header, &'static str> {
     #[cfg(not(feature = "ny_filter_peer_test"))]
     let state_limit = page_size;
     if header.image_length == 0
-        || header.image_length > code_pages * page_size
+        || header.image_length > layout.code_pages * page_size
         || carried as u64 != header.image_length
         || header.entry != code_address
         || ![
@@ -1879,10 +2115,8 @@ fn read_header(profile: layout) -> Result<vessel_header, &'static str> {
         ]
         .iter()
         .all(|address| (code_address..code_end).contains(address))
-        || !(writable_address..writable_address + state_limit).contains(&header.mode_cell)
-        || !header
-            .mode_cell
-            .is_multiple_of(mem::size_of::<u64>() as u64)
+        || !layout.valid_mode_cell(header.mode_cell)
+        || header.mode_cell >= layout.writable_address() + state_limit
     {
         return Err("ny_vessel_header_addresses_invalid");
     }
@@ -1896,12 +2130,12 @@ fn create_task(
     space: &task_space,
 ) -> Result<task_identity, &'static str> {
     let stack_address = space.stack_address;
-    let stack_top = stack_address + page_size;
+    let stack_top = space.layout.stack_top(stack_address);
     let code_length =
         u64::try_from(space.payload_length).map_err(|_| "ny_vessel_code_length_invalid")?;
     let code_end = code_address
         .checked_add(code_length)
-        .filter(|end| *end <= code_address + code_pages * page_size)
+        .filter(|end| *end <= space.layout.writable_address())
         .ok_or("ny_vessel_code_length_invalid")?;
     let bounds = task_bounds::new(
         code_address,
@@ -1930,16 +2164,25 @@ fn prepare_task_space(
     allocator: &mut frame_allocator<'_>,
     kernel_cr3: u64,
     image: &task_image<'_>,
+    delivery: Option<task_delivery<'_>>,
 ) -> Result<task_space, &'static str> {
     let header = image.header;
-    // The planner appends NX input pages after the mailbox. Every root
-    // retains a full guard below the stack and the original three mappings.
+    // Optional input extends the private NX extent after the mailbox, as do
+    // the planner's NX input pages. Every root retains a full guard below
+    // the stack and the original three mappings.
+    let layout = header.layout;
+    let image_code_pages = layout.code_pages;
+    let image_writable_address = layout.writable_address();
     let writable_pages = image.writable_pages();
-    let stack_address = writable_address + (writable_pages + 1) * page_size;
-    let stack_top = stack_address + page_size;
+    #[cfg(feature = "ny_console_loader_test")]
+    let input = delivery.as_ref().and_then(|file| file.input);
+    #[cfg(feature = "ny_console_loader_test")]
+    let writable_pages = writable_pages + loader::extra_pages(input);
+    let stack_address = image_writable_address + (writable_pages + 1) * page_size;
+    let stack_top = layout.stack_top(stack_address);
     let code = allocate_pages(
         allocator,
-        code_pages,
+        image_code_pages,
         "ny_vessel_code_frame_allocation_failed",
     )?;
     // State, region and mailbox are one extent: they are contiguous, share
@@ -1953,7 +2196,11 @@ fn prepare_task_space(
         writable_pages,
         "ny_vessel_writable_frame_allocation_failed",
     )?;
-    let stack = allocate_pages(allocator, 1, "ny_vessel_stack_frame_allocation_failed")?;
+    let stack = allocate_pages(
+        allocator,
+        layout.stack_pages,
+        "ny_vessel_stack_frame_allocation_failed",
+    )?;
     let code_range = code.range().ok_or("ny_vessel_code_frame_extent_missing")?;
     let writable_range = writable
         .range()
@@ -1964,13 +2211,20 @@ fn prepare_task_space(
     if code_range == writable_range
         || code_range == stack_range
         || writable_range == stack_range
-        || !range_is_zero(code_range, code_pages * page_size)
+        || !range_is_zero(code_range, image_code_pages * page_size)
         || !range_is_zero(writable_range, writable_pages * page_size)
-        || !range_is_zero(stack_range, page_size)
+        || !range_is_zero(stack_range, layout.stack_pages * page_size)
     {
         return Err("ny_vessel_private_frames_not_distinct_and_clear");
     }
-    let payload_start = image.payload_start();
+    let payload_start = match delivery {
+        Some(file) if file.rx.len() as u64 == header.image_length => file.rx.as_ptr(),
+        Some(_) => return Err("ny_vessel_delivery_extent_invalid"),
+        None if cfg!(feature = "ny_console_loader_test") => {
+            return Err("ny_vessel_delivery_missing");
+        }
+        None => image.payload_start(),
+    };
     // SAFETY: The allocator grants the exclusive code lease and the
     // header-checked immutable payload fits wholly in it.
     let payload_length = unsafe {
@@ -1978,8 +2232,16 @@ fn prepare_task_space(
             payload_start,
             usize::try_from(header.image_length).map_err(|_| "ny_vessel_image_extent_invalid")?,
             code_range,
+            layout,
         )?
     };
+
+    #[cfg(feature = "ny_console_loader_test")]
+    if let Some(bytes) = input {
+        // SAFETY: The exclusive, clear writable lease is still unmapped
+        // and the source remains in a disjoint supervisor receive lease.
+        unsafe { loader::populate(bytes, writable_range, layout)? };
+    }
 
     #[cfg(feature = "ny_planned_peer_test")]
     // SAFETY: Both exclusive leases are clear apart from the template
@@ -2007,7 +2269,7 @@ fn prepare_task_space(
         .map_err(|_| "ny_vessel_code_mapping_failed")?;
     root.map_owned_extent(
         allocator,
-        writable_address,
+        image_writable_address,
         writable,
         paging::page_permissions {
             user: true,
@@ -2016,7 +2278,7 @@ fn prepare_task_space(
         },
     )
     .map_err(|_| "ny_vessel_writable_mapping_failed")?;
-    root.map_owned(
+    root.map_owned_extent(
         allocator,
         stack_address,
         stack,
@@ -2029,7 +2291,7 @@ fn prepare_task_space(
     .map_err(|_| "ny_vessel_stack_mapping_failed")?;
     root.validate_all_mappings()
         .map_err(|_| "ny_vessel_address_space_validation_failed")?;
-    for page in 0..code_pages {
+    for page in 0..image_code_pages {
         validate_mapping(
             root.validate_mapping(code_address + page * page_size)
                 .map_err(|_| "ny_vessel_code_mapping_walk_failed")?,
@@ -2040,26 +2302,28 @@ fn prepare_task_space(
     }
     for page in 0..writable_pages {
         validate_mapping(
-            root.validate_mapping(writable_address + page * page_size)
+            root.validate_mapping(image_writable_address + page * page_size)
                 .map_err(|_| "ny_vessel_writable_mapping_walk_failed")?,
             writable_range.base + page * page_size,
             true,
             false,
         )?;
     }
-    validate_mapping(
-        root.validate_mapping(stack_address)
-            .map_err(|_| "ny_vessel_stack_mapping_walk_failed")?,
-        stack_range.base,
-        true,
-        false,
-    )?;
+    for page in 0..layout.stack_pages {
+        validate_mapping(
+            root.validate_mapping(stack_address + page * page_size)
+                .map_err(|_| "ny_vessel_stack_mapping_walk_failed")?,
+            stack_range.base + page * page_size,
+            true,
+            false,
+        )?;
+    }
     // The gaps, not the neighbours: the code extent is followed immediately by
     // the writable extent, and the extent is followed by the stack's guard.
     // The window base below the code and the page above the stack complete it.
     for guard in [
         user_window_address,
-        writable_address + writable_pages * page_size,
+        image_writable_address + writable_pages * page_size,
         stack_top,
     ] {
         if root.validate_absent(guard).is_err() {
@@ -2080,6 +2344,9 @@ fn prepare_task_space(
     }
     Ok(task_space {
         profile: header.profile,
+        layout,
+        #[cfg(feature = "ny_console_loader_test")]
+        input_length: input.map(<[u8]>::len),
         root,
         code_page: code_range.base,
         writable_base: writable_range.base,
@@ -2125,16 +2392,18 @@ unsafe fn copy_payload(
     start: *const u8,
     length: usize,
     destination: physical_range,
+    layout: vessel_layout,
 ) -> Result<usize, &'static str> {
+    let image_code_pages = layout.code_pages;
     if length == 0
-        || length > (code_pages * page_size) as usize
-        || destination.length != code_pages * page_size
+        || length > (image_code_pages * page_size) as usize
+        || destination.length != image_code_pages * page_size
     {
         return Err("ny_vessel_payload_extent_invalid");
     }
     let destination = usize::try_from(destination.base)
         .map_err(|_| "ny_vessel_payload_destination_invalid")? as *mut u8;
-    // SAFETY: The caller supplies an exclusive page and the header-checked
+    // SAFETY: The caller supplies an exclusive extent and the header-checked
     // immutable payload range fits without overlap.
     unsafe { ptr::copy_nonoverlapping(start, destination, length) };
     compiler_fence(Ordering::SeqCst);
@@ -2501,8 +2770,8 @@ fn publish_filter_state(context: &vessel_context, value: u64) -> Result<(), &'st
         .checked_sub(context.header.profile.mailbox_offset())
         .ok_or("ny_vessel_mode_cell_alias_invalid")?;
     // SAFETY: The peer is stopped in its exclusive gate and owns the extent.
-    // write_mode_cell checks the state-page offset, alignment and readback.
-    unsafe { write_mode_cell(base, &context.header, value) }
+    // publish_mode_value checks the state-page offset, alignment and readback.
+    unsafe { publish_mode_value(base, &context.header, value) }
 }
 
 #[cfg(all(feature = "ny_serial_peer_test", not(feature = "ny_filter_peer_test")))]
@@ -2534,10 +2803,17 @@ fn prepare_peer(
     let circle = circles
         .create()
         .map_err(|_| "ny_vessel_peer_circle_create_failed")?;
-    let space = prepare_task_space(allocator, kernel_cr3, image)?;
+    let space = prepare_task_space(allocator, kernel_cr3, image, None)?;
     // SAFETY: The extent's lease is exclusively held and not yet active, and
     // the header's cell was bounded inside its first page.
-    unsafe { write_mode_cell(space.writable_base, header, mode.cell_value())? };
+    unsafe {
+        write_mode_cell(
+            space.writable_base,
+            header,
+            mode,
+            space.delivered_input_length(),
+        )?
+    };
     attach_task_space(&mut circles, circle)?;
     let task = create_task(&mut circles, &mut tasks, circle, &space)?;
     // Only the serial profile adds the read right. Neither peer can yield.
@@ -2683,6 +2959,23 @@ fn check_run_evidence(
         match mode {
             #[cfg(feature = "ny_planned_peer_test")]
             vessel_mode::planning => (8, 0, 0, 0),
+            vessel_mode::console => {
+                let count = context.observation_count;
+                if !(1..=max_call_count).contains(&count) {
+                    return Err("console_vessel_call_count_invalid");
+                }
+                let bytes =
+                    context.observations[..count - 1]
+                        .iter()
+                        .try_fold(0usize, |sum, call| {
+                            let length = call.bytes as usize;
+                            if !(1..=console_capacity).contains(&length) {
+                                return Err("console_vessel_write_length_invalid");
+                            }
+                            Ok(sum + length)
+                        })?;
+                (bytes + mem::size_of::<u64>(), bytes, 0, 0)
+            }
             vessel_mode::speaking => (
                 expected_first_text.len()
                     + expected_second_text.len()
@@ -2749,7 +3042,11 @@ fn check_run_evidence(
             // Both denial paths must leave the send body unread.
             vessel_mode::unattended | vessel_mode::revoked => (2 * declaration_size + 8, 0, 0, 0),
         };
-    let retained = mode.call_count();
+    let retained = if mode == vessel_mode::console {
+        context.observation_count
+    } else {
+        mode.call_count()
+    };
     let call_count = 2 * prior_deliveries + retained;
     if exited.state() != task_state::exited
         || context.phase != gate_phase::idle
@@ -2775,7 +3072,8 @@ fn check_run_evidence(
         // answered.
         #[cfg(feature = "ny_planned_peer_test")]
         vessel_mode::planning => {}
-        vessel_mode::drawing
+        vessel_mode::console
+        | vessel_mode::drawing
         | vessel_mode::linking
         | vessel_mode::unattended
         | vessel_mode::revoked => {}
@@ -2881,7 +3179,8 @@ fn check_run_evidence(
         // answered.
         #[cfg(feature = "ny_planned_peer_test")]
         vessel_mode::planning => {}
-        vessel_mode::drawing
+        vessel_mode::console
+        | vessel_mode::drawing
         | vessel_mode::linking
         | vessel_mode::unattended
         | vessel_mode::revoked => {}
@@ -3014,7 +3313,7 @@ fn execute_task(
     let status = unsafe {
         x86_64_enter_ny_vessel_task(
             entry,
-            space.stack_address + page_size,
+            space.layout.stack_top(space.stack_address),
             u64::from(descriptors::user_data_selector),
             u64::from(descriptors::user_code_selector),
             ptr::addr_of_mut!(saved_kernel_stack),
@@ -3061,7 +3360,7 @@ fn release_task_space(
         .map_err(|_| "ny_vessel_code_mapping_withdrawal_failed")?;
     let mut writable = space
         .root
-        .unmap_owned(allocator, writable_address)
+        .unmap_owned(allocator, space.layout.writable_address())
         .map_err(|_| "ny_vessel_writable_mapping_withdrawal_failed")?;
     let mut stack = space
         .root
@@ -3118,6 +3417,15 @@ unsafe extern "C" fn x86_64_ny_vessel_gate_dispatch(frame: *mut rite_gate_frame)
     // SAFETY: Assembly supplies exactly 22 naturally aligned qwords whose
     // lifetime covers this dispatch.
     let frame = unsafe { &mut *frame };
+    if context.mode == vessel_mode::console {
+        // This is a choice between two inspected return sites. The full frame,
+        // trace, operation and payload checks below still apply to each call.
+        context.phase = if frame.instruction_pointer == context.header.exit_return {
+            gate_phase::task_exit
+        } else {
+            gate_phase::application_write
+        };
+    }
     if !valid_gate_frame(context, frame) {
         fail("ny_vessel_gate_frame_validation_failed");
     }
@@ -3228,7 +3536,7 @@ fn valid_gate_frame(context: &vessel_context, frame: &rite_gate_frame) -> bool {
         && frame.register_12 == 0
         && frame.register_13 == 0
         && frame.register_14 == 0
-        && frame.register_15 == context.header.profile.mailbox_address()
+        && frame.register_15 == context.header.mailbox_address()
         && context.mailbox_alias != 0
         && context.mailbox_alias & (page_size - 1) == 0
         && context
@@ -3266,7 +3574,8 @@ fn expected_gate_instruction_pointer(context: &vessel_context) -> Option<u64> {
         | gate_phase::second_console_write
         | gate_phase::third_console_write
         | gate_phase::failure_console_write
-        | gate_phase::peer_console_write(_) => Some(context.header.console_return),
+        | gate_phase::peer_console_write(_)
+        | gate_phase::application_write => Some(context.header.console_return),
         gate_phase::input_read(_) => Some(context.header.input_return),
         gate_phase::processor_yield => Some(context.header.yield_return),
         gate_phase::task_exit => Some(context.header.exit_return),
@@ -3278,7 +3587,17 @@ fn expected_gate_instruction_pointer(context: &vessel_context) -> Option<u64> {
 fn dispatch_gate(context: &mut vessel_context) -> Result<gate_action, &'static str> {
     let phase = context.phase;
     let mode = context.mode;
-    let index = phase.index(mode).ok_or("ny_vessel_gate_idle_phase")?;
+    let index = if mode == vessel_mode::console {
+        // Reserve a slot for exit. Refuse an excess write before copying it.
+        if context.observation_count >= max_call_count
+            || (phase != gate_phase::task_exit && context.observation_count == max_call_count - 1)
+        {
+            return Err("console_vessel_write_limit");
+        }
+        context.observation_count
+    } else {
+        phase.index(mode).ok_or("ny_vessel_gate_idle_phase")?
+    };
     if context.observation_count != index {
         return Err("ny_vessel_observation_order_invalid");
     }
@@ -3318,7 +3637,7 @@ fn dispatch_gate(context: &mut vessel_context) -> Result<gate_action, &'static s
                             return Err("ny_vessel_unexpected_link_rejection");
                         }
                         observation.depth = links.depth()?;
-                        validate_reply(mode, phase, reply)?;
+                        validate_reply(mode, index, phase, reply)?;
                         // SAFETY: Preflight covers this exclusive stopped mailbox.
                         unsafe { publish_link_reply(context.mailbox_alias, reply, &[]) };
                         reply
@@ -3331,7 +3650,7 @@ fn dispatch_gate(context: &mut vessel_context) -> Result<gate_action, &'static s
                         unsafe {
                             copy_admitted_body(
                                 context.mailbox_alias,
-                                context.header.profile.mailbox_address(),
+                                context.header.mailbox_address(),
                                 admission.payload_size(),
                                 &mut context.scratch,
                                 &mut context.body_copy_count,
@@ -3376,7 +3695,7 @@ fn dispatch_gate(context: &mut vessel_context) -> Result<gate_action, &'static s
                             _ => return Err("ny_vessel_link_completion_invalid"),
                         }
                         .map_err(|_| "ny_vessel_link_completion_failed")?;
-                        validate_reply(mode, phase, reply)?;
+                        validate_reply(mode, index, phase, reply)?;
                         if reply.payload_size as usize != result.length {
                             return Err("ny_vessel_link_wrong_reply_size");
                         }
@@ -3404,7 +3723,7 @@ fn dispatch_gate(context: &mut vessel_context) -> Result<gate_action, &'static s
                 // live reference while the commit runs.
                 unsafe { &mut *context.screen },
                 context.mailbox_alias,
-                context.header.profile.mailbox_address(),
+                context.header.mailbox_address(),
                 &mut context.scratch,
                 &mut observation.peer_output,
                 &mut context.console_copy,
@@ -3427,7 +3746,7 @@ fn dispatch_gate(context: &mut vessel_context) -> Result<gate_action, &'static s
     {
         return Err("ny_vessel_body_copy_order_invalid");
     }
-    validate_reply(mode, phase, reply)?;
+    validate_reply(mode, index, phase, reply)?;
 
     // The guest cannot change its own grant. At this supervisor boundary
     // the declaration has settled and no new guest call can race us.
@@ -3448,7 +3767,25 @@ fn dispatch_gate(context: &mut vessel_context) -> Result<gate_action, &'static s
     };
     observation.sequence = reply.sequence;
     observation.status = reply.status;
-    observation.bytes = reply.payload_size;
+    observation.bytes = if phase == gate_phase::application_write {
+        // Serial is a record stream. Keep all guest bytes inside a hex field,
+        // including newlines, so they cannot introduce a supervisor event.
+        let mut serial = serial_port::com1();
+        let bytes = &context.console_copy[..context.console_copy_length];
+        let _ = write!(
+            serial,
+            r#"{{"schema":1,"event":"kernel.console_vessel.write","level":"info","sequence":{},"bytes":{},"hex":""#,
+            reply.sequence,
+            bytes.len()
+        );
+        for byte in bytes {
+            let _ = write!(serial, "{byte:02x}");
+        }
+        let _ = writeln!(serial, r#""}}"#);
+        call.payload_size
+    } else {
+        reply.payload_size
+    };
     context.observations[index] = observation;
     context.observation_count += 1;
 
@@ -3519,9 +3856,12 @@ fn dispatch_gate(context: &mut vessel_context) -> Result<gate_action, &'static s
         return Ok(gate_action::complete);
     }
     // A live response can extend the phase list after either prompt.
-    context.phase = phase
-        .next(context.mode)
-        .ok_or("ny_vessel_phase_advanced_past_terminal")?;
+    // A console run has no next phase: it ends at its own exit.
+    if mode != vessel_mode::console {
+        context.phase = phase
+            .next(context.mode)
+            .ok_or("ny_vessel_phase_advanced_past_terminal")?;
+    }
     match outcome {
         rite_outcome::reply => Ok(gate_action::return_to_user(reply)),
         rite_outcome::published_reply => {
@@ -3635,6 +3975,7 @@ fn complete_admitted(
         | gate_phase::second_console_write
         | gate_phase::third_console_write
         | gate_phase::failure_console_write
+        | gate_phase::application_write
         | gate_phase::peer_console_write(_) => {
             // SAFETY: `mailbox` is the active task space's exclusively owned,
             // identity-mapped alias for the vessel's mailbox page.
@@ -3652,13 +3993,16 @@ fn complete_admitted(
                 .map_err(|_| "ny_vessel_console_length_invalid")?;
             let text = core::str::from_utf8(&scratch[..length])
                 .map_err(|_| "ny_vessel_console_utf8_invalid")?;
-            // Every write must be printable and fit the fixture's copy.
-            // The vessel and echo peer must match the expected bytes.
-            // The filter must preserve the length. The runtime's failure
-            // message is upstream's prose and must name its cause.
-            if !text.bytes().all(|byte| (b' '..=b'~').contains(&byte))
-                || length > console_copy.len()
-            {
+            // Only applications may supply their own NUL-free UTF-8, including
+            // line breaks. The fixed fixtures still require printable ASCII,
+            // must match the expected bytes, and the filter must preserve the
+            // length. The runtime's failure message is upstream's prose.
+            let valid_text = if phase == gate_phase::application_write {
+                !text.as_bytes().contains(&0)
+            } else {
+                text.bytes().all(|byte| (b' '..=b'~').contains(&byte))
+            };
+            if !valid_text || length > console_copy.len() {
                 return Err("ny_vessel_console_body_invalid");
             }
             match phase.text(&mode) {
@@ -3667,6 +4011,7 @@ fn complete_admitted(
                         return Err("ny_vessel_console_body_invalid");
                     }
                 }
+                None if phase == gate_phase::application_write => {}
                 None => {
                     if phase != gate_phase::failure_console_write
                         || length > failure_message_capacity
@@ -3892,6 +4237,7 @@ fn validate_vessel_call(
         | gate_phase::second_console_write
         | gate_phase::third_console_write
         | gate_phase::failure_console_write
+        | gate_phase::application_write
         | gate_phase::peer_console_write(_) => rite_payload_kind::utf8_text,
         gate_phase::input_read(_) => rite_payload_kind::session_input_request,
         gate_phase::processor_yield => rite_payload_kind::none,
@@ -3906,10 +4252,7 @@ fn validate_vessel_call(
         }
         gate_phase::idle => return Err("ny_vessel_idle_call"),
     };
-    // Every phase but the failure write states its exact payload size, because
-    // every other payload is one this fixture decided. The failure message's
-    // length is the runtime's, so it is bounded rather than pinned, and its
-    // content is checked where the body is copied.
+    // Application writes and runtime failures have bounded variable lengths.
     let expected_size = match phase {
         gate_phase::port_declare_refused | gate_phase::port_declare => {
             Some(declaration_size as u32)
@@ -3925,7 +4268,7 @@ fn validate_vessel_call(
                 .ok_or("ny_vessel_phase_has_no_text")?
                 .len() as u32,
         ),
-        gate_phase::failure_console_write => None,
+        gate_phase::application_write | gate_phase::failure_console_write => None,
         gate_phase::display_fill => {
             Some((mem::size_of::<rite_display_patch_v1>() + fill_body_bytes) as u32)
         }
@@ -3939,7 +4282,12 @@ fn validate_vessel_call(
         None => {
             call.payload_size == call.payload_limit
                 && call.payload_size > 0
-                && call.payload_size as usize <= failure_message_capacity
+                && call.payload_size as usize
+                    <= if phase == gate_phase::application_write {
+                        console_capacity
+                    } else {
+                        failure_message_capacity
+                    }
         }
     };
     if call.header_size as usize != call_size
@@ -3956,6 +4304,7 @@ fn validate_vessel_call(
 
 fn validate_reply(
     mode: vessel_mode,
+    index: usize,
     phase: gate_phase,
     reply: rite_reply,
 ) -> Result<(), &'static str> {
@@ -3975,7 +4324,8 @@ fn validate_reply(
         | gate_phase::second_console_write
         | gate_phase::third_console_write
         | gate_phase::failure_console_write
-        | gate_phase::peer_console_write(_)
+            | gate_phase::application_write
+            | gate_phase::peer_console_write(_)
         | gate_phase::processor_yield
         // A patch is acknowledged with a bare header: the kernel has nothing
         // to say back about pixels it accepted.
@@ -3990,7 +4340,7 @@ fn validate_reply(
         || reply.payload_size != expected_payload_size
         || reply.reserved != 0
         || reply.reserved_2 != 0
-        || reply.sequence != phase.sequence(mode).ok_or("ny_vessel_sequence_missing")?
+        || reply.sequence != mode.sequence_at(index)?
         || reply.trace_id != id_128::from_bytes(expected)
     {
         return Err("ny_vessel_reply_invalid");

@@ -265,27 +265,125 @@ Anomalous. [ADR 0000](0000-adr-process.md) defines the process and statuses.
 - [0257 — Deliver a Windows image after boot](0257-deliver-a-windows-image-after-boot.md) — Accepted a separate GetKey file over COM1 with a bounded transfer and a guest identity check.
 - [0258 — Exercise Windows x64 console imports](0258-exercise-windows-x64-console-imports.md) — Accepted a two-import, user-mode console experiment with a Wine reference and two memory sizes.
 - [0259 — Run Darwin as a sibling personality](0259-run-darwin-as-a-sibling-personality.md) — Proposed feature-exclusive Darwin personality beside the Linux one, sharing the personality-neutral SYSCALL entry and owner model while splitting the decode, so the Linux proofs need no widening.
+- [0260 — Build hosted tools from the split NIL framework](0260-build-hosted-tools-from-the-split-nil-framework.md) — Accepted separate SDK selection for hosted tools and verification of each guest target’s source units.
 - [0261 — Name the Android linker's random state](0261-name-the-android-linker-random-state.md) — Bind the complete label to the live allocation, verify the new stack guard and hold the scheduler query.
 - [0262 — Return the Android linker's scheduling policy](0262-return-the-android-linker-scheduling-policy.md) — Return the ordinary policy for the pinned thread, recheck its named allocation and hold the 48 KiB stack request.
 - [0263 — Map the Android linker's additional stacks](0263-map-the-android-linker-additional-stacks.md) — Supply twelve zeroed pages alongside both existing allocations and hold the request to protect the first four.
-- [0264 — Separate Windows code and imports](0264-separate-windows-code-and-imports.md) — Accepted a split read-only image extent, checked console buffers and a shared NIL vessel SDK check.
+- [0264 — Preview Covenant generations](0264-preview-covenant-generations.md) — Accepted for the hosted Linux preview. Verify component sets before switching and roll back through a retained selection.
 - [0265 — Assemble the public workspace during setup](0265-assemble-the-public-workspace-during-setup.md) — Pin each vessel, library, tool suite and frame package and preserve the original source history.
-- [0266 — Run a Windows text filter](0266-run-a-windows-text-filter.md) — Accepted an independent ROT13 image with writable zero-fill, counted console I/O and end-of-file.
-- [0267 — Repeat Windows console input](0267-repeat-windows-console-input.md) — Deliver up to two 16-byte chunks to ROT13 and check each write and the final EOF.
-- [0268 — Accept Windows input after a write](0268-accept-windows-input-after-a-write.md) — Display the first ROT13 result before reading one follow-up, preserve committed output and release both tasks on a late refusal.
-- [0269 — Close Windows console handles independently](0269-close-windows-console-handles-independently.md) — Exercise both close orders, stale writes, repeated close and last-error reporting in a Ny vessel.
-- [0270 — Share Windows image placement](0270-share-windows-image-placement.md) — Compile one Ny implementation with the selected release's layout, unwind checks and binding name.
-- [0271 — Select a Windows program after boot](0271-select-a-windows-program-after-boot.md) — Choose GetKey or ROT13 on one disk before accepting an executable.
-- [0272 — Relaunch Windows programs in one boot](0272-relaunch-windows-programs-in-one-boot.md) — Retire the first program before accepting a second selection on the same disk and kernel.
-- [0273 — Replace a refused Windows image](0273-replace-a-refused-windows-image.md) — Permit one new selection after the planner and file buffer have been released.
-- [0274 — Relaunch after a Windows read failure](0274-relaunch-after-a-windows-read-failure.md) — Observe ROT13's error exit and full retirement before allowing another selection.
-- [0275 — Interrupt a Windows write before commit](0275-interrupt-a-windows-write-before-commit.md) — Keep attempted output separate from committed bytes and verify a fresh launch.
-- [0276 — Return a short Windows write](0276-return-a-short-windows-write.md) — Commit only the accepted prefix and check the next read capacity.
-- [0277 — Read after a short Windows write](0277-read-after-a-short-windows-write.md) — Deliver fresh input within the committed count and check the final read before EOF.
-- [0278 — Stream Windows console input](0278-stream-windows-console-input.md) — Check each committed write before accepting another input until EOF.
+- [0266 — Resize Uniscreen splits](0266-resize-uniscreen-splits.md) — Keep one adjustable divider per staged desk and preserve the free cards across Home.
+- [0267 — Protect the Android linker's stack prefix](0267-protect-the-android-linker-stack-prefix.md) — Make four pages inaccessible, retain eight writable pages and hold Bionic's alternate signal stack request.
+- [0268 — Fit guest card motion in the workspace](0268-fit-guest-card-motion-in-the-workspace.md) — Settle layouts through the row compositor and optimize the pinned assembler’s IR within the existing executable allocation.
+- [0269 — Render the Uniscreen guest on a hosted Radeon](0269-render-the-uniscreen-guest-on-a-hosted-radeon.md) — Compare the checked desktop object on a Linux GPU with the native CPU renderer.
+- [0270 — Register the Android linker's alternate signal stack](0270-register-the-android-linker-signal-stack.md) — Bind the guarded suffix to the initial thread and verify the next naming request.
+- [0271 — Queue booted Uniscreen scenes for a host GPU](0271-queue-booted-uniscreen-scenes.md) — Render the guest scene on Linux and recover through the guest CPU after renderer loss.
+- [0272 — Name the Android linker's signal stack](0272-name-the-android-linker-signal-stack.md) — Name only the registered suffix and verify Bionic's pending RELRO request.
+- [0273 — Use Radeon SDMA for queued readback](0273-use-radeon-sdma-for-queued-readback.md) — Verify Vesper copy commands on the 8060S with Linux-managed GPU resources.
+- [0274 — Direct Radeon readback from the guest](0274-direct-radeon-readback-from-the-guest.md) — Check each logical copy request and receipt across the workspace, supervisor and renderer.
+- [0275 — Scope SDMA mappings to one copy](0275-scope-sdma-mappings-to-one-copy.md) — Require confirmed removal of the active mappings before reading or publishing pixels.
+- [0276 — Verify guest GPU addresses before presentation](0276-verify-guest-gpu-addresses.md) — Bind each checked readback to the submitted Radeon command page.
+- [0277 — Protect the Android linker's RELRO pages](0277-protect-the-android-linker-relro-pages.md) — Remove write access from the relocated segment and verify the next BSS naming request.
+- [0278 — Require CPU release before Radeon presentation](0278-require-cpu-release-before-presentation.md) — Publish a staged frame only after releasing its temporary CPU mapping.
+- [0279 — Name the Android linker's BSS](0279-name-the-android-linker-bss.md) — Bind a label to the zero-fill suffix and verify the request to protect libc globals.
+- [0280 — Use GPU-packed RGB for Uniscreen](0280-use-gpu-packed-rgb-for-uniscreen.md) — Pack the queue payload during the final paint pass and retain independent alpha checks.
+- [0281 — Present queued RGB8 frames in aligned words](0281-present-queued-rgb8-in-aligned-words.md) — Group Q35 VGA transfers and verify the complete frame before acknowledging it.
+- [0282 — Name the inference vessel Augur](0282-name-the-inference-vessel-augur.md) — Name the vessel kind that serves model inference and keep it distinct from an oracle, a familiar and an agent.
+- [0283 — Require Djinn management for every part repository](0283-require-djinn-management-for-every-part-repository.md) — Require the manifest and declared version Covenant reads, and choose the packaging route by toolchain.
+- [0284 — Mount HAG and Beholdd in the gigarepo](0284-mount-hag-and-beholdd-in-the-gigarepo.md) — Pin both as guest units at their area paths without creating a source dependency.
+- [0285 — Read device base addresses and capabilities](0285-read-device-base-addresses-and-capabilities.md)
+- [0286 — Decode virtio configuration structures](0286-decode-virtio-configuration-structures.md)
+- [0287 — Drive the virtio initialization handshake](0287-drive-the-virtio-initialization-handshake.md)
+- [0288 — Measure a device region by writing to it](0288-measure-a-device-region-by-writing-to-it.md)
+- [0289 — Prepare a virtio network function](0289-prepare-a-virtio-network-function.md)
+- [0290 — Probe a virtio network function in a booted kernel](0290-probe-a-virtio-network-function-in-a-booted-kernel.md)
+- [0291 — Agree a feature set with a real device](0291-agree-a-feature-set-with-a-real-device.md)
+- [0292 — Lay out a split virtqueue](0292-lay-out-a-split-virtqueue.md)
+- [0293 — Stage queued RGB8 directly in private memory](0293-stage-queued-rgb8-directly.md) — Copy the atomic payload once and recheck the receipt before presentation.
+- [0294 — Run reviewed console vessels](0294-run-reviewed-console-vessels.md) — Boot one Dimension ELF with console write and task exit rights in a dedicated test image.
+- [0295 — Deliver reviewed console programs after boot](0295-deliver-reviewed-console-programs-after-boot.md) — Receive one to eight files in sequence using an approved catalog.
+- [0296 — Bind a snapshot to one console launch](0296-bind-a-snapshot-to-one-console-launch.md) — Deliver bounded input to an approved task without host file or device authority.
+- [0297 — Select a console memory layout per program](0297-select-a-console-memory-layout-per-program.md) — Admit compact and large tasks in one reviewed catalog.
+- [0298 — Separate Windows code and imports](0298-separate-windows-code-and-imports.md) — Accepted a split read-only image extent, checked console buffers and a shared NIL vessel SDK check.
+- [0299 — Run a Windows text filter](0299-run-a-windows-text-filter.md) — Accepted an independent ROT13 image with writable zero-fill, counted console I/O and end-of-file.
+- [0300 — Repeat Windows console input](0300-repeat-windows-console-input.md) — Deliver up to two 16-byte chunks to ROT13 and check each write and the final EOF.
+- [0301 — Accept Windows input after a write](0301-accept-windows-input-after-a-write.md) — Display the first ROT13 result before reading one follow-up, preserve committed output and release both tasks on a late refusal.
+- [0302 — Close Windows console handles independently](0302-close-windows-console-handles-independently.md) — Exercise both close orders, stale writes, repeated close and last-error reporting in a Ny vessel.
+- [0303 — Share Windows image placement](0303-share-windows-image-placement.md) — Compile one Ny implementation with the selected release's layout, unwind checks and binding name.
+- [0304 — Select a Windows program after boot](0304-select-a-windows-program-after-boot.md) — Choose GetKey or ROT13 on one disk before accepting an executable.
+- [0305 — Relaunch Windows programs in one boot](0305-relaunch-windows-programs-in-one-boot.md) — Retire the first program before accepting a second selection on the same disk and kernel.
+- [0306 — Replace a refused Windows image](0306-replace-a-refused-windows-image.md) — Permit one new selection after the planner and file buffer have been released.
+- [0307 — Relaunch after a Windows read failure](0307-relaunch-after-a-windows-read-failure.md) — Observe ROT13's error exit and full retirement before allowing another selection.
+- [0308 — Run a static Darwin program through a Ny veil](0308-run-a-static-darwin-program-through-a-ny-veil.md) — Proposed a fixed x86-64 Mach-O guest with a checked BSD write reply, terminal exit and full resource cleanup.
+- [0309 — Check Darwin BSD replies in the caller](0309-check-darwin-bsd-replies-in-the-caller.md) — Proposed testing carry and both return registers in a static Mach-O that recovers from EBADF and retries on stdout.
+- [0310 — Link an independent Darwin runtime](0310-link-an-independent-darwin-runtime.md) — Proposed a separate Ny dimension and static Mach-O caller that translate a BSD failure into -1 and errno, then retry through the same library entry.
+- [0311 — Run the Darwin dimension C consumer](0311-run-the-darwin-dimension-c-consumer.md) — Proposed running the public C11 client with a native Mach-O archive built from Ny and x86-64 bindings.
+- [0312 — Bind the Darwin C client to a dylib](0312-bind-the-darwin-c-client-to-a-dylib.md) — Proposed eager resolution of three imports from one independently built Mach-O library.
+- [0313 — Initialize Darwin library dependencies](0313-initialize-darwin-library-dependencies.md) — Proposed dependency ordering, a chained rebase and user-mode initialization for two Mach-O libraries.
+- [0314 — Discover Darwin images at boot](0314-discover-darwin-images-at-boot.md) — Proposed external Mach-O clients, install-name discovery and deterministic placement on one disk.
+- [0315 — Grant a device the means to reach memory](0315-grant-a-device-the-means-to-reach-memory.md) — Accepted one installed queue, each address read back before the queue is enabled and bus mastering granted only after.
+- [0316 — Offer a device somewhere to put a packet](0316-offer-a-device-somewhere-to-put-a-packet.md) — Accepted four device-writable receive buffers, published by moving the available index after a fence, with the driver still not ready.
+- [0317 — Declare the driver ready](0317-declare-the-driver-ready.md) — Accepted setting DRIVER_OK and announcing the queue at the doorbell the device published, with the device's own status read back.
+- [0318 — Send a frame and read the answer](0318-send-a-frame-and-read-the-answer.md) — Accepted one ARP request on the transmit queue, described read-only, and the reply read back out of the receive buffer it landed in.
+- [0319 — Give the buffer back](0319-give-the-buffer-back.md) — Accepted advancing the available index to reclaim a returned buffer, proven by eight exchanges over four buffers and a control that stalls at five.
+- [0320 — Ask a host to echo](0320-ask-a-host-to-echo.md) — Accepted an ICMP echo request over IPv4 to the gateway learned by ARP, with both checksums confirmed by controls that produce silence.
+- [0321 — Ask the segment for an address](0321-ask-the-segment-for-an-address.md) — Accepted obtaining an address over UDP, whose pseudo-header checksum only a real server can confirm, and two surviving mutations that proved it.
+- [0322 — Claim the address, and use it](0322-claim-the-address-and-use-it.md) — Accepted completing the exchange so the address is granted rather than reserved, and sending from it, with the echo refusing to fall back to a constant.
+- [0323 — Read a file from a server](0323-read-a-file-from-a-server.md) — Accepted reading a file in blocks, the first inbound data whose checksums a server computed, with three measured surprises recorded.
+- [0324 — A device a stack can speak to](0324-a-device-a-stack-can-speak-to.md) — Accepted a send/receive interface for the device, proven by every live exchange still passing through it and the probe shrinking by 189 lines.
+- [0325 — Open the device](0325-open-the-device.md) — Accepted moving bring-up into the device so it can be opened at all, with the record copied by a destructure that will not compile if a field is missed.
+- [0326 — Hand the device its memory](0326-hand-the-device-its-memory.md) — Accepted asking a caller for frames instead of taking them, which un-gated eleven modules so a plain kernel build holds the whole device, and took the hardcoded ARP request out of bring-up.
+- [0327 — The kernel opens the device](0327-the-kernel-opens-the-device.md) — Accepted removing the proof-only gate on the frame allocator so the kernel brings its network device up at boot, measured live at 52:54:00:12:34:56 with a no-device control.
+- [0328 — Keep the device that was opened](0328-keep-the-device-that-was-opened.md) — Accepted publishing the opened device behind a single borrow, proven by a later call borrowing it and being answered by the segment, with controls on both the keeping and the answer.
+- [0329 — The device is not done when the doorbell returns](0329-the-device-is-not-done-when-the-doorbell-returns.md) — Accepted waiting for the one frame buffer before reusing it, after measuring nine back-to-back sends overwriting frames the device was still reading, and fixing a poll budget that was a third of a flake.
+- [0330 — Four frames in flight](0330-four-frames-in-flight.md) — Accepted a transmit ring of four, measured at 15x less waiting over a 64-frame burst and 97x in the best case, with the receive-exhaustion test recorded as unreachable against a back-pressuring backend.
+- [0331 — The frame says what it is](0331-the-frame-says-what-it-is.md) — Accepted two frame readers above the device, the first part of this work wholly host-tested, which let the kernel check that the host which answered is the one it asked about and report the address it learned.
+- [0332 — Only what was asked for](0332-only-what-was-asked-for.md) — Accepted a neighbour table that remembers an answer only if it answers an outstanding question, with no expiry because the network work runs 330 lines before interrupts are armed, and fixed a send budget its own measurements contradicted.
+- [0333 — Send to an address, not a wire](0333-send-to-an-address-not-a-wire.md) — Accepted sending by protocol address with the hardware address found by lookup, refusing rather than queueing, after a control showed this backend answers a frame addressed to a host that does not exist.
+- [0334 — An address of its own](0334-an-address-of-its-own.md) — Accepted asking the segment for an address in the plain kernel instead of assuming the constant 10.0.2.15, keeping the grant but not a lease there is no clock to measure, after a panic from reading a header length as a packet length.
+- [0335 — Whatever arrives goes somewhere](0335-whatever-arrives-goes-somewhere.md) — Accepted a registration table that hands an arriving frame to whoever asked for its protocol, dispatching outside the device borrow after a control showed a handler inside one still runs and still counts while silently losing the device.
+- [0336 — A device with no manners](0336-a-device-with-no-manners.md) — Accepted an in-process device double, reached by handing the driver its buffer extent as one window instead of building one per frame, which closed four of the five properties the polite live segment made unmeasurable.
+- [0337 — The device was telling us](0337-the-device-was-telling-us.md) — Accepted mapping and reading the interrupt-status byte, whose capability had been decoded and discarded since the driver was written, and measured that the device has signalled every queue advance since bring-up with nothing listening.
+- [0338 — Which way it would arrive](0338-which-way-it-would-arrive.md) — Accepted reading how the function can be made to interrupt before building anything that depends on it, finding INTA# on line 11 asserted with nothing servicing it, MSI-X also available, and that reading the status byte is what lowers the pin.
+- [0339 — The first thing we did not ask for](0339-the-first-thing-we-did-not-ask-for.md) — Accepted arming the network device's interrupt, with the handler reading its status byte outside the device's borrow lease so it cannot deadlock against the main path, and delivered and serviced one.
+- [0340 — Answering when asked](0340-answering-when-asked.md) — Accepted answering address-resolution questions about this kernel's own address, so that other hosts can find it and not only it them, after establishing that MSI-X is unreachable without a local APIC this kernel does not have.
+- [0341 — Being pinged](0341-being-pinged.md) — Accepted answering an echo request addressed to this kernel, refusing one whose own checksum is wrong under a sound header, and named the gap that a packet is never queued behind an address this kernel has yet to ask about.
+- [0342 — A first word to a stranger](0342-a-first-word-to-a-stranger.md) — Accepted holding a packet's payload until the answer naming its destination arrives, closing the gap that every first word to a host this kernel had not already heard from was built and then dropped.
+- [0343 — A moment in which to read a clock](0343-a-moment-in-which-to-read-a-clock.md) — Accepted masking interrupts around a clock read so a caller outside an interrupt gate can take one soundly, correcting the claim that this kernel has no clock, and measured that forgetting to restore stops the clock dead.
+- [0344 — Giving up on what waited too long](0344-giving-up-on-what-waited-too-long.md) — Accepted giving up on a held packet once it has waited past answering, the first use of that clock, with the sweep declining to act and then acting with nothing changed but the time.
+- [0345 — A reading that can say no](0345-a-reading-that-can-say-no.md) — Accepted correcting 0343 and 0344: the kernel already had the bridge this rolled by hand, and a reading that could not refuse handed back a zero that made a packet held before the clock existed look old enough to drop.
+- [0346 — The loop that was already there](0346-the-loop-that-was-already-there.md) — Accepted doing periodic work in the shell's idle loop, the kernel's real steady state, which no smoke image had ever reached because every one of them exits before it.
+- [0347 — Asking who holds an address](0347-asking-who-holds-an-address.md) — Accepted sending a resolution question to every station on the segment, after finding that `ask` only recorded a question and a packet had been held all along for an answer to one that was never sent.
+- [0348 — Asking again](0348-asking-again.md) — Accepted re-asking an unanswered question from the idle loop, four times across exactly the span its packet waits, which needed the attention interval to be finer than the retry it claimed.
+- [0349 — Keeping an address](0349-keeping-an-address.md) — Accepted reading the DHCP lease, timing the renewal at half of it and sending one from the idle loop, after finding the lease option had never been read and an address was held as though it were this host's for ever.
+- [0350 — Listening while idle](0350-listening-while-idle.md) — Accepted a bounded read-and-dispatch in the idle loop, after finding the arrival handlers were registered only into the boot probe's own table so the host answered nothing and was unreachable once it reached the shell; reverses the single outstanding question, which the reading broke.
+- [0351 — The gate an arrival passes](0351-the-gate-an-arrival-passes.md) — Accepted one place where an arrival is accepted or refused, with UDP delivery as its first consumer, and found by measurement that a destination check ignorant of broadcast throws away the reply that makes an address real; the seat a firewall will take, and not yet a firewall.
+- [0352 — Making an arrival happen](0352-making-an-arrival-happen.md) — Accepted a battery of made-up arrivals, one per verdict the gate can reach, after 0351 measured a gate that always said yes and got an identical run; the control that measured nothing there now names four failures.
+- [0353 — Rules, an order and a default](0353-rules-an-order-and-a-default.md) — Accepted the firewall's policy: eight ordered rules, first match wins, a settable default of refuse, and a pin on each side of the rule that a policy may say what this host wants but never what it can do.
+- [0354 — A surface for the policy](0354-a-surface-for-the-policy.md) — Accepted a `firewall` command in the shell, a grammar that refuses rather than guesses, and a probe that types at it through `dispatch`, because the grammar's tests and the policy's tests both pass while the word reaches neither.
+- [0355 — The rules as data](0355-the-rules-as-data.md) — Accepted one flat record per rule, `null` meaning any, and a pin on the opening policy's content; the control widened a rule to every sender on earth and every other field in the run stayed identical.
+- [0356 — Half a channel](0356-half-a-channel.md) — Accepted `xtask firewall-rules`, carrying the rules out and nothing back in, saying `writable: false` so a reader shows a policy without offering controls that do nothing; a serial port that accepted commands would be an unauthenticated way to set a firewall.
+- [0357 — Wake the queued desktop on renderer completion](0357-wake-the-queued-desktop.md) — Allow one optional Q35 receive interrupt per frame while preserving the timer and receipt checks.
+- [0358 — Verify boot reports by profile](0358-verify-boot-reports-by-profile.md) — Check live device reports, preserve archived replay and keep combined Ny and network test builds consistent.
+- [0359 — Widen queued framebuffer transfers](0359-widen-queued-framebuffer-transfers.md) — Transfer eight pixels in three aligned 64-bit words on Q35 and verify every visible byte.
+- [0366 — Protect Bionic's libc globals](0366-protect-bionic-libc-globals.md) — Follow one thread through three protection changes inside its named BSS.
+- [0368 — Run a returning Darwin C main](0368-run-a-returning-darwin-c-main.md) — Let the runtime call C, capture one bounded write and check the return to the exit shim.
+- [0369 — Select hosted Radeon readback before launch](0369-select-hosted-radeon-readback-before-launch.md) — Keep strict copy modes and allow explicit OpenGL selection after a clean profile refusal.
+- [0370 — Who is asking](0370-who-is-asking.md) — Accepted the identity model: every way in has a party, owner/agent/guest as grant-sets, root dissolved into three answers, signed grants on a presented token rather than bearer ones, and no silent fallback in either recovery posture.
+- [0371 — A grant that refuses itself](0371-a-grant-that-refuses-itself.md) — Accepted the grant document and every check that can be made; the signature and the expiry both refuse because this kernel has neither primitive nor wall clock, so no grant is honoured and the control names the remaining hole.
+- [0372 — Expand the reviewed console map](0372-expand-the-reviewed-console-map.md) — Accepted a third fixed post-boot memory layout with a larger stack and a separate whole-file limit.
+- [0373 — Show the live Uniscreen display path](0373-show-the-live-uniscreen-display-path.md) — Trace renderer, transfer and scanout, and refresh Display as soon as its queue retires.
+- [0374 — Render Ember tide on Uniscreen](0374-render-ember-tide-on-uniscreen.md) — Keep a built-in shader in phase across Radeon rendering and CPU replay.
+- [0375 — Resume a Darwin caller after each write](0375-resume-a-darwin-caller-after-each-write.md) — Check each call, the combined output and the final return across up to eight writes.
+- [0380 — Interrupt a Windows write before commit](0380-interrupt-a-windows-write-before-commit.md) — Keep attempted output separate from committed bytes and verify a fresh launch.
+- [0381 — Return a short Windows write](0381-return-a-short-windows-write.md) — Commit only the accepted prefix and check the next read capacity.
+- [0382 — Read after a short Windows write](0382-read-after-a-short-windows-write.md) — Deliver fresh input within the committed count and check the final read before EOF.
+- [0383 — Stream Windows console input](0383-stream-windows-console-input.md) — Check each committed write before accepting another input until EOF.
 
 
 ### Decision numbers in earlier branches
+
+The console vessel record moved from 0269 to 0272 when the Radeon record
+landed on main as 0269.
 
 The native NIL and Antimatter records originally numbered 0171 through
 0186 on the ELF branch are now 0214 through 0229, in the same order.
@@ -306,3 +404,32 @@ accepted decision has ever carried them.
 The Android mapping name and scheduler records were 0255 and 0256
 on their original review branches. They are now 0261 and 0262. The
 Windows utility and image planner keep 0255 and 0256.
+
+The Darwin guest, BSD return and static runtime records were numbered
+0266 through 0268 on the original Darwin branches, then 0272 through 0274.
+They are now 0308 through 0310, in the same order throughout.
+
+The Uniscreen queued-frame record was written as 0282 on its review branch
+while 0282 through 0284 were being taken on the mainline. It is now 0293.
+The number was never carried by an accepted decision under the old value.
+
+The four console-vessel records were written as 0272 through 0275 on their
+review branch while 0272 through 0275 were being taken on the mainline by the
+Android linker and Radeon readback decisions. They are now 0294 through 0297,
+in the same order. No accepted decision ever carried them under the old
+numbers. This is their second renumbering; the move from 0269 to 0272 is
+recorded above.
+
+The ten Windows x64 records were written as 0264 and 0266 through 0274 on
+their review branch while those numbers were being taken on the mainline by the
+Covenant, Uniscreen, Android linker and Radeon readback decisions. They are now
+0298 through 0307, in the same order. No accepted decision ever carried them
+under the old numbers.
+
+The seven Darwin records were written as 0272 through 0278 on their review
+branch while those numbers were being taken on the mainline by the Android
+linker and Radeon readback decisions. They are now 0308 through 0314, in the
+same order. No accepted decision ever carried them under the old numbers.
+
+The next four Windows records on the review branch used 0275 through 0278.
+They are 0380 through 0383 here, in the same order.

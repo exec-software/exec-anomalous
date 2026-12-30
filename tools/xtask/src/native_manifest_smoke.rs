@@ -408,6 +408,12 @@ pub(super) fn selected(features: &[&str]) -> bool {
                     | "semantic_surface_presentation_test"
                     | "desktop_dev"
                     | "elf_application_test"
+                    | darwin_application_smoke::feature
+                    | darwin_application_smoke::runtime_feature
+                    | darwin_application_smoke::c_feature
+                    | darwin_application_smoke::dynamic_feature
+                    | darwin_application_smoke::startup_feature
+                    | darwin_application_smoke::discovery_feature
                     | "linux_application_test"
                     | "veil_application_test"
                     | "shared_veil_test"

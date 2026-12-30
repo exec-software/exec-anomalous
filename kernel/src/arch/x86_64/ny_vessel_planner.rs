@@ -60,14 +60,14 @@ fn artifact(start: *const u8, end: *const u8, limit: u64) -> Result<&'static [u8
     Ok(unsafe { core::slice::from_raw_parts(start, length) })
 }
 
-fn input_base(profile: layout, writable: u64) -> u64 {
-    writable + profile.writable_pages() * page_size
+fn input_base(launch_profile: profile, writable: u64) -> u64 {
+    writable + launch_profile.writable_pages() * page_size
 }
 
 /// The caller owns both inactive, exclusive extents. They are not yet mapped
 /// in any user root. The original file stays in a separate supervisor lease.
 pub(super) unsafe fn populate(
-    profile: layout,
+    launch_profile: profile,
     image: &source<'_>,
     code: physical_range,
     writable: physical_range,
@@ -76,12 +76,12 @@ pub(super) unsafe fn populate(
     match image {
         source::native => Ok(()),
         source::planner { input, .. } => {
-            if writable.length != (profile.writable_pages() + input_pages) * page_size
+            if writable.length != (launch_profile.writable_pages() + input_pages) * page_size
                 || input.len() as u64 > input_pages * page_size
             {
                 return Err("ny_plan_input_extent");
             }
-            let destination = input_base(profile, writable.base) as *mut u8;
+            let destination = input_base(launch_profile, writable.base) as *mut u8;
             // SAFETY: The checked extension of the private RW/NX lease fits
             // the complete input and is disjoint from the supervisor lease.
             unsafe { ptr::copy_nonoverlapping(input.as_ptr(), destination, input.len()) };
@@ -95,8 +95,8 @@ pub(super) unsafe fn populate(
                 return Err("ny_plan_code_extent");
             }
             #[cfg(feature = "ny_filter_peer_test")]
-            if profile == layout::filter {
-                if writable.length != profile.writable_pages() * page_size {
+            if launch_profile == profile::filter {
+                if writable.length != launch_profile.writable_pages() * page_size {
                     return Err("ny_plan_filter_writable_extent");
                 }
                 // SAFETY: The inactive, cleared writable lease covers the
@@ -105,7 +105,7 @@ pub(super) unsafe fn populate(
                 let private = unsafe {
                     core::slice::from_raw_parts(
                         writable.base as *const u8,
-                        profile.mailbox_offset() as usize,
+                        launch_profile.mailbox_offset() as usize,
                     )
                 };
                 plan.filter_data(private)?;
@@ -241,12 +241,12 @@ pub(super) fn receive_peer(
         writeln!(serial, "\"}}").map_err(|_| "ny_plan_report_failed")?;
         #[cfg(feature = "ny_selectable_peer_test")]
         let text = match header.profile {
-            layout::standard => receive_key_text(serial)?,
-            layout::filter if launch == session::stream => receive_peer_text(serial)?.stream()?,
-            layout::filter if launch == session::failover => {
+            profile::standard => receive_key_text(serial)?,
+            profile::filter if launch == session::stream => receive_peer_text(serial)?.stream()?,
+            profile::filter if launch == session::failover => {
                 receive_peer_text(serial)?.supervise()?
             }
-            layout::filter => receive_peer_text(serial)?,
+            profile::filter => receive_peer_text(serial)?,
         };
         #[cfg(not(feature = "ny_selectable_peer_test"))]
         let text = receive_peer_text(serial)?;
@@ -276,7 +276,7 @@ pub(super) fn receive_peer(
         input_bytes, copied_bytes, bindings
     ).map_err(|_| "ny_plan_report_failed")?;
     #[cfg(feature = "ny_filter_peer_test")]
-    if header.profile == layout::filter {
+    if header.profile == profile::filter {
         write!(serial, r#","zeroed_bytes":{}"#, filter::zeroed_bytes)
             .map_err(|_| "ny_plan_report_failed")?;
     }
