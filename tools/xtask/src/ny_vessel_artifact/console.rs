@@ -8,6 +8,12 @@ pub(crate) const features: [&str; 2] = [ny_vessel_smoke::feature, feature];
 const loader_feature: &str = "ny_console_loader_test";
 pub(crate) const loader_features: [&str; 3] = [ny_vessel_smoke::feature, feature, loader_feature];
 const input_budget: usize = 1024 * 1024;
+const legacy_elf_bytes: usize = 64 * 1024;
+const expanded_elf_bytes: usize = 256 * 1024;
+const layout_markers: [(&str, vessel_layout); 2] = [
+    ("anomalous_ny_vessel_large", large_layout),
+    ("anomalous_ny_vessel_expanded", expanded_layout),
+];
 
 mod loader;
 pub(crate) use loader::{catalog, package_catalog};
@@ -174,16 +180,22 @@ fn inspect(bytes: &[u8], destination: delivery) -> Result<artifact, String> {
     let rw = elf.program_headers[1];
     // A small program can still require the larger state and arena. Select
     // by the linked RW address and check every other boundary against it.
-    let layout = if rw.virtual_address == native_layout.state {
-        native_layout
-    } else if rw.virtual_address == expanded_layout.state {
-        if !matches!(destination, delivery::post_boot) {
-            return Err("expanded console vessels require the post-boot loader".into());
+    let layout = [native_layout, large_layout, expanded_layout]
+        .into_iter()
+        .find(|layout| rw.virtual_address == layout.state)
+        .ok_or("unknown console vessel writable base")?;
+    if matches!(destination, delivery::post_boot) {
+        let limit = if layout.magic == expanded_layout.magic {
+            expanded_elf_bytes
+        } else {
+            legacy_elf_bytes
+        };
+        if bytes.len() > limit {
+            return Err("console vessel exceeds its layout's ELF byte limit".into());
         }
-        expanded_layout
-    } else {
-        return Err("unknown console vessel writable base".into());
-    };
+    } else if layout.magic != native_layout.magic {
+        return Err("non-compact console vessels require the post-boot loader".into());
+    }
     if rx.kind != 1
         || rx.flags != 5
         || rx.offset != page_size
@@ -254,9 +266,11 @@ fn inspect(bytes: &[u8], destination: delivery) -> Result<artifact, String> {
     let symbols = defined_symbols(bytes, sections)?;
     // The binding is assembled with absolute mailbox and heap addresses.
     // Require the matching global ABS marker even for a tiny RX segment.
-    let marker = (layout.magic == expanded_layout.magic).then_some((0xfff1, 1));
-    if symbols.get("anomalous_ny_vessel_large").copied() != marker {
-        return Err("console vessel binding disagrees with the load map".into());
+    for (name, binding) in layout_markers {
+        let expected = (layout.magic == binding.magic).then_some((0xfff1, 1));
+        if symbols.get(name).copied() != expected {
+            return Err("console vessel binding disagrees with the load map".into());
+        }
     }
     let lookup = |name: &str| {
         let &(section, address) = symbols
@@ -335,7 +349,11 @@ fn defined_symbols<'a>(
             .get(elf_u32(entry, 0)? as usize..)
             .ok_or("invalid console vessel symbol name")?;
         if entry[4] >> 4 != 1 {
-            if suffix.starts_with(b"anomalous_ny_vessel_large\0") {
+            if layout_markers.iter().any(|(name, _)| {
+                suffix
+                    .strip_prefix(name.as_bytes())
+                    .is_some_and(|tail| tail.starts_with(&[0]))
+            }) {
                 return Err("console vessel layout marker must be global".into());
             }
             continue;

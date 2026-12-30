@@ -288,7 +288,10 @@ can run more than once. Each launch has a new user address space.
 Programs linked with Dimension's `--large` can share a catalog with
 compact programs. The [large map](docs/adr/0297-select-a-console-memory-layout-per-program.md)
 provides 32 KiB for code and constants, 8 KiB of zeroed state and a
-16 KiB arena. Only the post-boot loader accepts this option.
+16 KiB arena. The [expanded map](docs/adr/0356-expand-the-reviewed-console-map.md)
+adds `--expanded` with 128 KiB of code and constants, 640 KiB of state,
+a 256 KiB arena and a 64 KiB stack. Only the post-boot loader accepts
+these two options. All three layouts can share one catalog.
 
 Put `--input FILE` immediately before an ELF in Dimension to supply that
 launch with a [private snapshot](docs/adr/0296-bind-a-snapshot-to-one-console-launch.md)

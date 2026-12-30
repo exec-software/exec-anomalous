@@ -39,7 +39,8 @@ has the length in header word 1 (zero based) and must fit in the file.
 After `kernel.console_loader.ready`, accept the four bytes `NYC1` and
 a 32-bit launch count from 1 to 8. For each one-based
 `kernel.console_loader.request`, accept `ELF1`, a 32-bit byte count
-from 4097 to 65536, exactly that many bytes, then `END1`. Each part has
+from 4097 through the advertised file limit, exactly that many bytes,
+then `END1`. Each part has
 a finite polling budget. The host may repeat a selection. Only an exact
 whole-file match to a catalog record can provide a header and code.
 
@@ -53,29 +54,37 @@ A refused transfer ends the session before entry of that program.
 ### Console memory layouts
 
 [ADR 0297](../../docs/adr/0297-select-a-console-memory-layout-per-program.md)
-allows either of two maps per reviewed post-boot program. Header word 0
-selects the map. The sender supplies no layout fields. All addresses in
-this table are hexadecimal offsets from `0x600000000000`.
+and [ADR 0356](../../docs/adr/0356-expand-the-reviewed-console-map.md)
+define the following maps. Catalog header word 0 selects the map.
+The sender supplies no layout fields. Addresses are hexadecimal offsets
+from `0x600000000000`.
 
-| Field | Compact | Large |
-| --- | ---: | ---: |
-| Header word 0 | `0x4e595f5645535331` | `0x4e595f5645535332` |
-| RX start and entry | `1000` | `1000` |
-| RX capacity | 8 KiB | 32 KiB |
-| Zero-filled state | `3000`, 4 KiB | `9000`, 8 KiB |
-| Shared arena | `4000`, 4 KiB | `b000`, 16 KiB |
-| Mailbox | `5000` | `f000` |
-| Optional snapshot | `6000` | `10000` |
+| Field | Compact | Large | Expanded |
+| --- | ---: | ---: | ---: |
+| Header word 0 | `0x4e595f5645535331` | `0x4e595f5645535332` | `0x4e595f5645535333` |
+| RX start and entry | `1000` | `1000` | `1000` |
+| RX capacity | 8 KiB | 32 KiB | 128 KiB |
+| Zero-filled state | `3000`, 4 KiB | `9000`, 8 KiB | `21000`, 640 KiB |
+| Shared arena | `4000`, 4 KiB | `b000`, 16 KiB | `c1000`, 256 KiB |
+| Mailbox | `5000` | `f000` | `101000` |
+| Optional snapshot | `6000` | `10000` | `102000` |
+| Stack size | 4 KiB | 4 KiB | 64 KiB |
+| Maximum post-boot ELF | 64 KiB | 64 KiB | 256 KiB |
 
-Require a global absolute `anomalous_ny_vessel_large` equal to one for
-large programs and absent for compact programs. The RW load describes
-exactly state and arena with no file data. Require the aligned eight-byte
-mode cell in the first state page. All code continuations must lie within
-the carried RX bytes. The kernel maps the code extent RX, the contiguous
-state through snapshot RW/NX, and a separate RW/NX stack page after an
-unmapped guard. Check each mapping and wipe every page on retirement.
-Only a large task adds `"layout":"large"` to its console ready record.
-The original compact receipt and the serial framing remain unchanged.
+For large and expanded programs require respectively the global absolute
+marker `anomalous_ny_vessel_large` or `anomalous_ny_vessel_expanded`
+equal to one. Reject both together or either on a compact program.
+The RW load describes exactly state and arena with no file data. Require
+the aligned eight-byte mode cell in the first state page. Require all
+code continuations within the carried RX bytes. Map all code pages RX,
+the contiguous state through snapshot RW/NX and a separate RW/NX stack
+after an unmapped guard. Check each page and wipe every page on retirement.
+
+Advertise `max_file_bytes` equal to 262144 for a catalog containing an
+expanded entry and 65536 otherwise. Enforce each entry's own file limit
+even in a mixed catalog. The input limit stays 65536 in all cases.
+Include `"layout":"large"` or `"layout":"expanded"` on the corresponding
+console ready record. Omit the field for a compact program.
 
 ### Per-launch input
 
