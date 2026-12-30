@@ -376,6 +376,7 @@ Anomalous. [ADR 0000](0000-adr-process.md) defines the process and statuses.
 - [0374 — Render Ember tide on Uniscreen](0374-render-ember-tide-on-uniscreen.md) — Keep a built-in shader in phase across Radeon rendering and CPU replay.
 - [0375 — Resume a Darwin caller after each write](0375-resume-a-darwin-caller-after-each-write.md) — Check each call, the combined output and the final return across up to eight writes.
 - [0376 — Preview Ember tide within the workspace budget](0376-preview-ember-tide-within-the-workspace-budget.md) — Preview three palettes, scrub the active phase and keep the static guest within 256 KiB.
+- [0386 — A version is only a number](0386-a-version-is-only-a-number.md) — Dropped the `vN-rc.M` candidate form: Anomalous's rolling number is made of its unit pins, so updating a unit is increment the unit and increment Anomalous, and a scheme whose value is having one kind of state should not have two.
 
 ### Decision numbers in earlier branches
 
