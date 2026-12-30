@@ -20,6 +20,10 @@ fn profile_requires_an_explicit_payload_and_excludes_peers() {
     assert!(check_profile(&[loader_feature], None).is_err());
     assert!(check_profile(&loader_features, Some(&features)).is_err());
     assert!(check_profile(&features, Some(&loader_features)).is_err());
+    assert!(check_profile(&fp_loader_features, Some(&fp_loader_features)).is_ok());
+    assert!(check_profile(&fp_loader_features, Some(&loader_features)).is_err());
+    assert!(check_profile(&loader_features, Some(&fp_loader_features)).is_err());
+    assert!(check_profile(&[fp_loader_feature], None).is_err());
     for peer in [
         "ny_serial_peer_test",
         "ny_planned_peer_test",
@@ -270,6 +274,45 @@ mod linked {
     }
 
     #[test]
+    fn catalog_derives_one_cpu_profile_from_the_reviewed_binding_versions() {
+        let large = link_with("fp-large", large_layout, "");
+        let expanded = link_with("fp-expanded", expanded_layout, "");
+        let root = &large.0;
+        let mut pairs = Vec::new();
+        for (directory, name, marker) in [
+            (&large, "large", "anomalous_ny_vessel_large"),
+            (&expanded, "expanded", "anomalous_ny_vessel_expanded"),
+        ] {
+            let mut bytes = fs::read(directory.0.join("vessel.elf")).unwrap();
+            let original = approved_pair(root, &format!("{name}-integer"), &bytes);
+            assert_eq!(
+                package_catalog(root, original.clone().into_iter())
+                    .unwrap()
+                    .profile(),
+                &loader_features
+            );
+            let value = symbol(&bytes, format!("{marker}\0").as_bytes()) + 8;
+            bytes[value..value + 8].copy_from_slice(&3u64.to_le_bytes());
+            assert!(inspect(&bytes, delivery::post_boot).is_err());
+            bytes[value..value + 8].copy_from_slice(&2u64.to_le_bytes());
+            assert!(inspect(&bytes, delivery::embedded(PathBuf::new())).is_err());
+            let fp = approved_pair(root, &format!("{name}-fp"), &bytes);
+            for args in [
+                original.clone().into_iter().chain(fp.clone()),
+                fp.clone().into_iter().chain(original),
+            ] {
+                assert!(
+                    matches!(package_catalog(root, args), Err(why) if why.contains("one CPU profile"))
+                );
+            }
+            pairs.extend(fp);
+        }
+        let roster = package_catalog(root, pairs.into_iter()).unwrap();
+        assert_eq!(roster.profile(), &fp_loader_features);
+        assert_eq!(attachment::loader(roster).profile(), &fp_loader_features);
+    }
+
+    #[test]
     fn reserved_markers_cannot_be_combined_or_added_to_a_compact_binding() {
         for (label, layout, forbidden) in [
             ("compact-large", native_layout, "anomalous_ny_vessel_large"),
@@ -324,7 +367,7 @@ mod linked {
         );
         let full = link_with("full", layout, &extra);
         let bytes = fs::read(full.0.join("vessel.elf")).unwrap();
-        let payload = inspect(&bytes, delivery::post_boot).unwrap();
+        let (payload, _) = inspect(&bytes, delivery::post_boot).unwrap();
         assert_eq!(payload.image.len() as u64, rx_bytes);
         assert_eq!(
             parse_elf64(&bytes).unwrap().section_headers[3].size,
@@ -398,7 +441,7 @@ mod linked {
         let output = root.join("build/console-loader");
         assert!(!output.join("vessel_rx.bin").exists());
         assert!(!root.join("build/console-vessel").exists());
-        let payload = inspect(&bytes, delivery::post_boot).unwrap();
+        let (payload, _) = inspect(&bytes, delivery::post_boot).unwrap();
         let mut record = anomalous_program_manifest::sha256(&bytes).to_vec();
         record.extend_from_slice(&(bytes.len() as u64).to_le_bytes());
         record.extend(
@@ -458,7 +501,7 @@ mod linked {
     fn disk_ranges_must_match_the_approved_header_and_payload() {
         let directory = link("disk");
         let bytes = fs::read(directory.0.join("vessel.elf")).unwrap();
-        let payload = inspect(&bytes, delivery::embedded(PathBuf::new())).unwrap();
+        let (payload, _) = inspect(&bytes, delivery::embedded(PathBuf::new())).unwrap();
         let mut kernel = vec![0u8; 16];
         kernel.extend(
             header_words(&payload)

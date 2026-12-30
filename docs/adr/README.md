@@ -376,8 +376,12 @@ Anomalous. [ADR 0000](0000-adr-process.md) defines the process and statuses.
 - [0374 — Render Ember tide on Uniscreen](0374-render-ember-tide-on-uniscreen.md) — Keep a built-in shader in phase across Radeon rendering and CPU replay.
 - [0375 — Resume a Darwin caller after each write](0375-resume-a-darwin-caller-after-each-write.md) — Check each call, the combined output and the final return across up to eight writes.
 - [0376 — Preview Ember tide within the workspace budget](0376-preview-ember-tide-within-the-workspace-budget.md) — Preview three palettes, scrub the active phase and keep the static guest within 256 KiB.
+- [0377 — Own floating-point state for reviewed console programs](0377-own-console-floating-point-state.md) — Select a dedicated eager x87/SSE2 loader from the reviewed ELF binding.
 
 ### Decision numbers in earlier branches
+
+The console floating-point record moved from 0376 to 0377 when the Ember tide
+preview landed on main as 0376.
 
 The console vessel record moved from 0269 to 0272 when the Radeon record
 landed on main as 0269.

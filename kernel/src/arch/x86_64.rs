@@ -70,7 +70,8 @@ mod android_stack;
 #[cfg(any(
     test,
     feature = "application_profile_test",
-    feature = "owned_workspace_cpu_test"
+    feature = "owned_workspace_cpu_test",
+    feature = "ny_console_fp_loader_test"
 ))]
 mod application_cpu;
 #[cfg(any(test, feature = "application_profile_test"))]
@@ -3899,6 +3900,7 @@ global_asm!(
 #[cfg(all(feature = "ny_vessel_test", not(test)))]
 global_asm!(
     include_str!("x86_64/ny_vessel_entry.S"),
+    eager_console_cpu = const cfg!(feature = "ny_console_fp_loader_test") as usize,
     options(att_syntax)
 );
 #[cfg(all(
