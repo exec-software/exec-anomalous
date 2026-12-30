@@ -436,14 +436,21 @@ const next_prompt: &str =
 
 const retired_read_failure: &str = r#"{"schema":1,"event":"kernel.ny_vessel.peer.failed","level":"info","launch":1,"profile":"rot13","operation":"ReadFile","code":1,"deliveries":1,"retired":true}"#;
 
+const retired_write_failure: &str = r#"{"schema":1,"event":"kernel.ny_vessel.peer.failed","level":"info","launch":1,"profile":"rot13","operation":"WriteFile","code":1,"deliveries":2,"retired":true}"#;
+
+#[derive(Clone, Copy)]
+enum failed_io {
+    read,
+    write,
+}
+
 const retry_prompt: &str =
     r#"{"schema":1,"event":"kernel.ny_vessel.retry","level":"info","protocol":"NYN1","attempt":2}"#;
 
 enum session_start<'a> {
     direct,
     selected,
-    paired(expected_peer<'a>),
-    failover(expected_peer<'a>),
+    paired(expected_peer<'a>, Option<failed_io>),
     refused {
         confirmation: &'static str,
         reason: &'a str,
@@ -457,15 +464,28 @@ pub(super) fn verify_failover_transcript(
     first_text: &str,
     replacement: [&str; 3],
 ) -> Result<(), String> {
-    let first = ["live", first_text, ""];
-    let [first_output, next_output] = [first, replacement].map(filter_output);
-    let first = paired_peer(first, &first_output)?;
-    let next = paired_peer(replacement, &next_output)?;
-    verify_session(
+    verify_launches(
         transcript,
-        next,
-        next.image_records(),
-        session_start::failover(first),
+        ["live", first_text, ""],
+        replacement,
+        Some(failed_io::read),
+    )
+}
+
+// An interrupted WriteFile requires a second delivery. Empty input would
+// select EOF before the program could attempt another write.
+pub(super) fn verify_write_failure_transcript(
+    transcript: &str,
+    first_text: &str,
+    reply: &str,
+    replacement: [&str; 3],
+) -> Result<(), String> {
+    check_filter_text("REPLY", reply, 1, first_text.len())?;
+    verify_launches(
+        transcript,
+        ["live", first_text, reply],
+        replacement,
+        Some(failed_io::write),
     )
 }
 
@@ -521,6 +541,15 @@ pub(super) fn verify_pair_transcript(
     first: [&str; 3],
     second: [&str; 3],
 ) -> Result<(), String> {
+    verify_launches(transcript, first, second, None)
+}
+
+fn verify_launches(
+    transcript: &str,
+    first: [&str; 3],
+    second: [&str; 3],
+    failure: Option<failed_io>,
+) -> Result<(), String> {
     let [first_output, second_output] = [first, second].map(filter_output);
     let first = paired_peer(first, &first_output)?;
     let second = paired_peer(second, &second_output)?;
@@ -528,7 +557,7 @@ pub(super) fn verify_pair_transcript(
         transcript,
         second,
         second.image_records(),
-        session_start::paired(first),
+        session_start::paired(first, failure),
     )
 }
 
@@ -630,11 +659,10 @@ fn verify_session(
 
     // Both speaking runs in a pair or failover must restore the same
     // boot baseline. A refused image has no speaking run of its own.
-    let failover = matches!(start, session_start::failover(_));
-    let (prompt, first) = match start {
-        session_start::direct => (None, None),
-        session_start::selected => (Some(selection_prompt), None),
-        session_start::paired(peer) | session_start::failover(peer) => {
+    let (prompt, first, failure) = match start {
+        session_start::direct => (None, None, None),
+        session_start::selected => (Some(selection_prompt), None, None),
+        session_start::paired(peer, failure) => {
             verify_speaking(
                 &mut lines,
                 &mut records,
@@ -642,19 +670,21 @@ fn verify_session(
                 peer.image_records(),
                 Some(selection_prompt),
                 initial_frames,
-                if failover {
-                    speaking_run::failed_read
-                } else {
-                    speaking_run::ordinary
-                },
+                failure.map_or(speaking_run::ordinary, speaking_run::failed),
             )?;
-            if failover && lines.next().map(|(_, line)| line) != Some(retired_read_failure) {
-                return Err(
-                    "expected the retired ROT13 read failure before the next selection".into(),
-                );
+            if let Some(operation) = failure {
+                let marker = match operation {
+                    failed_io::read => retired_read_failure,
+                    failed_io::write => retired_write_failure,
+                };
+                if lines.next().map(|(_, line)| line) != Some(marker) {
+                    return Err(
+                        "expected the retired ROT13 failure before the next selection".into(),
+                    );
+                }
             }
             records.truncate(7);
-            (Some(next_prompt), Some(peer))
+            (Some(next_prompt), Some(peer), failure)
         }
         session_start::refused {
             confirmation,
@@ -669,7 +699,7 @@ fn verify_session(
             if lines.next().map(|(_, line)| line) != Some(refusal.as_str()) {
                 return Err("expected exact image refusal with all resources returned".into());
             }
-            (Some(retry_prompt), None)
+            (Some(retry_prompt), None, None)
         }
     };
     verify_speaking(
@@ -679,7 +709,7 @@ fn verify_session(
         image_records,
         prompt,
         initial_frames,
-        if failover || prompt == Some(retry_prompt) {
+        if failure.is_some() || prompt == Some(retry_prompt) {
             speaking_run::replacement
         } else {
             speaking_run::ordinary
@@ -691,7 +721,7 @@ fn verify_session(
     if lines.any(|(_, line)| !line.trim().is_empty()) {
         return Err("extra Ny vessel lifecycle record".into());
     }
-    verify_remaining_runs(&records, initial_frames, expected, first)
+    verify_remaining_runs(&records, initial_frames, expected, first, failure)
 }
 
 fn verify_selection(
@@ -744,8 +774,34 @@ fn verify_ready(ready: &structured_record, recovery: bool) -> Result<(), String>
 
 enum speaking_run {
     ordinary,
-    failed_read,
+    failed(failed_io),
     replacement,
+}
+
+// Account for the second delivery without treating its attempted bytes as
+// console output. Both byte strings come from the caller's original inputs.
+fn verify_interrupted_write(
+    lines: &mut serial_lines<'_>,
+    expected: expected_peer<'_>,
+) -> Result<(), String> {
+    let expected_peer::filter {
+        first,
+        second,
+        output,
+        live: true,
+    } = expected
+    else {
+        return Err("expected a live filter for an interrupted write".into());
+    };
+    let input = filter_hex(second);
+    let attempted = filter_hex(&output[first.len()..]);
+    let interrupted = format!(
+        r#"{{"schema":1,"event":"kernel.ny_vessel.peer.write_failed","level":"info","sequence":4,"status":"interrupted","bytes":0,"input_hex":"{input}","attempted_hex":"{attempted}","grant":37,"delivery_sequence":2}}"#
+    );
+    if lines.next().map(|(_, line)| line) != Some(interrupted.as_str()) {
+        return Err("expected the exact interrupted second write with zero committed bytes".into());
+    }
+    Ok(())
 }
 
 fn verify_speaking(
@@ -766,7 +822,7 @@ fn verify_speaking(
         verify_selection(lines, prompt, confirmation)?;
     }
     let deliveries = expected.deliveries();
-    let writes = deliveries.max(1);
+    let attempts = deliveries.max(1);
     let mut writes_seen = 0;
     while records.len() < 18 {
         let event = expected_events[records.len()];
@@ -774,8 +830,9 @@ fn verify_speaking(
         if event == "kernel.ny_vessel.peer.committed" {
             verify_peer_write(&record, expected, writes_seen)?;
             writes_seen += 1;
-            // Each delivery has its own rite and output, even for short input.
-            if writes_seen < writes as usize {
+            if matches!(run, speaking_run::failed(failed_io::write)) {
+                verify_interrupted_write(lines, expected)?;
+            } else if writes_seen < attempts as usize {
                 continue;
             }
         }
@@ -904,14 +961,14 @@ fn verify_speaking(
     let peer_exit = match expected {
         expected_peer::native => expected_peer_exit_code,
         expected_peer::echo(_, code) => u64::from(code),
-        expected_peer::filter { .. } => u64::from(matches!(run, speaking_run::failed_read)),
+        expected_peer::filter { .. } => u64::from(matches!(run, speaking_run::failed(_))),
     };
     verify_exit(records, 14, "speaking", 6, expected_exit_code, true)?;
     verify_exit(
         records,
         16,
         "peering",
-        1 + deliveries + writes,
+        1 + deliveries + attempts,
         peer_exit,
         false,
     )?;
@@ -1020,6 +1077,7 @@ fn verify_remaining_runs(
     initial_frames: u64,
     expected: expected_peer<'_>,
     first: Option<expected_peer<'_>>,
+    failure: Option<failed_io>,
 ) -> Result<(), String> {
     // Each run receives a separate grant for its own mapped image.
     for (index, run, grant) in [
@@ -1169,8 +1227,10 @@ fn verify_remaining_runs(
     // run has six Ny rites, a peer exit and two rites per delivered chunk.
     let extra_runs = u64::from(first.is_some());
     let deliveries = expected.deliveries() + first.map_or(0, expected_peer::deliveries);
-    let writes = deliveries.max(1);
-    let extra_calls = 7 * extra_runs + deliveries + writes - 1;
+    let attempts = deliveries.max(1);
+    let extra_calls = 7 * extra_runs + deliveries + attempts - 1;
+    // An interrupted rite still consumes its sequence number and call.
+    let interrupted = u64::from(matches!(failure, Some(failed_io::write)));
     let passed = &records[47];
     let event = expected_events[47];
     require_control_header(
@@ -1197,10 +1257,13 @@ fn verify_remaining_runs(
         ("runs", 6 + extra_runs),
         ("peer_tasks", 1 + extra_runs),
         ("calls", 26 + extra_calls),
-        ("commits", 20 + extra_calls),
+        ("commits", 20 + extra_calls - interrupted),
         ("denials", 6),
         ("revocations", 1),
-        ("console_writes", 4 + 3 * extra_runs + writes),
+        (
+            "console_writes",
+            4 + 3 * extra_runs + attempts - interrupted,
+        ),
         ("deliveries", 1 + extra_runs + deliveries),
         ("link_deliveries", 1),
         ("yields", 1 + extra_runs),
@@ -1868,6 +1931,101 @@ mod tests {
             let mut reboot = rows.clone();
             reboot.splice(boundary + 1..boundary + 1, rows[..7].iter().copied());
             assert!(verify(&reboot.join("\n")).is_err());
+        }
+    }
+
+    #[test]
+    fn interrupted_write_counts_the_attempt_but_only_commits_first_output() {
+        let first = filter_write(2, 1, 0, 2);
+        let second = filter_write(4, 2, 2, 4);
+        let wait = r#"{"schema":1,"event":"kernel.ny_vessel.peer.waiting","level":"info","sequence":2,"delivery_sequence":1,"capacity":2,"output_hex":"4e4f"}"#;
+        let interrupted = r#"{"schema":1,"event":"kernel.ny_vessel.peer.write_failed","level":"info","sequence":4,"status":"interrupted","bytes":0,"input_hex":"4344","attempted_hex":"5051","grant":37,"delivery_sequence":2}"#;
+        let marker = r#"{"schema":1,"event":"kernel.ny_vessel.peer.failed","level":"info","launch":1,"profile":"rot13","operation":"WriteFile","code":1,"deliveries":2,"retired":true}"#;
+        let mut live = filter_fixture(&first, Some(&second));
+        live.insert(12, wait);
+        let ready = live[7].replace("6726", "8168");
+        live[7] = &ready;
+        let mut rows = live[..live.len() - 30].to_vec();
+        rows.splice(7..7, [selection_prompt, selected_filter]);
+        let boundary = rows.len();
+        let attempt = boundary - 3;
+        let exit = boundary - 2;
+        let success = rows[exit];
+        let failure = success.replace(r#""code":0"#, r#""code":1"#);
+        rows[attempt] = interrupted;
+        rows[exit] = &failure;
+        // The replacement gets exactly the same inputs and commits both.
+        rows.extend([marker, next_prompt, selected_filter]);
+        rows.extend_from_slice(&live[7..live.len() - 1]);
+        rows.push(r#"{"schema":1,"event":"kernel.ny_vessel.passed","level":"info","runs":7,"peer_tasks":2,"calls":40,"commits":33,"console_writes":10,"deliveries":6,"yields":2,"ny_failures":1,"patches":1,"issued_by":"ny","terminal":true,"denials":6,"revocations":1,"link_deliveries":1}"#);
+        let args = ["live", "AB", "CD"];
+        let verify = |text: &str| verify_write_failure_transcript(text, "AB", "CD", args);
+        let text = rows.join("\r\n");
+        verify(&text).unwrap();
+        assert!(verify_pair_transcript(&text, args, args).is_err());
+        assert!(verify_failover_transcript(&text, "AB", args).is_err());
+        assert!(verify_write_failure_transcript(&text, "AB", "CE", args).is_err());
+        assert!(verify_write_failure_transcript(&text, "AB", "CD", ["live", "AB", "CE"]).is_err());
+
+        let mut committed = rows.clone();
+        committed[attempt] = &second;
+        assert!(verify(&committed.join("\n")).is_err());
+        committed[exit] = success;
+        committed.remove(boundary);
+        let control = committed
+            .join("\n")
+            .replace(r#""commits":33"#, r#""commits":34"#)
+            .replace(r#""console_writes":10"#, r#""console_writes":11"#);
+        verify_pair_transcript(&control, args, args).unwrap();
+        assert!(verify(&control).is_err());
+
+        for (from, to) in [
+            ("interrupted", "ok"),
+            (r#""bytes":0,"input_hex""#, r#""bytes":2,"input_hex""#),
+            (r#""input_hex":"4344""#, r#""input_hex":"4345""#),
+            (r#""attempted_hex":"5051""#, r#""attempted_hex":"4e4f""#),
+            (r#""code":1,"returned"#, r#""code":0,"returned"#),
+            ("WriteFile", "ReadFile"),
+            (r#""retired":true"#, r#""retired":false"#),
+            (r#""calls":40"#, r#""calls":39"#),
+            (r#""commits":33"#, r#""commits":34"#),
+            (r#""console_writes":10"#, r#""console_writes":11"#),
+            (r#""deliveries":6"#, r#""deliveries":5"#),
+            (r#""denials":6"#, r#""denials":7"#),
+        ] {
+            let changed = text.replacen(from, to, 1);
+            assert_ne!(changed, text);
+            assert!(verify(&changed).is_err(), "accepted {to}");
+        }
+        for index in attempt - 1..=boundary + 1 {
+            let mut changed = rows.clone();
+            changed.remove(index);
+            assert!(verify(&changed.join("\n")).is_err(), "missing {index}");
+            let mut changed = rows.clone();
+            changed.insert(index, rows[index]);
+            assert!(verify(&changed.join("\n")).is_err(), "duplicate {index}");
+            let mut changed = rows.clone();
+            changed.swap(index, index + 1);
+            assert!(verify(&changed.join("\n")).is_err(), "displaced {index}");
+        }
+    }
+
+    #[test]
+    fn write_failure_requires_one_printable_reply_within_live_capacity() {
+        for (first, reply) in [
+            ("", "A"),
+            ("AB", ""),
+            ("AB", "CDE"),
+            ("AB", "é"),
+            ("AB", "\n"),
+            ("0123456789ABCDEFG", "A"),
+        ] {
+            let error =
+                verify_write_failure_transcript("", first, reply, ["getkey", "Z", ""]).unwrap_err();
+            assert!(
+                error.contains("printable ASCII"),
+                "{first:?} {reply:?}: {error}"
+            );
         }
     }
 

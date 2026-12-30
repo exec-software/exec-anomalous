@@ -630,6 +630,9 @@ not a fallback.
   allows a supervisor to signal an input device error after the first
   ROT13 write. A fresh selection follows the application's error exit
   and full retirement. Malformed input remains terminal.
+  [ADR 0275](../../docs/adr/0275-interrupt-a-windows-write-before-commit.md)
+  permits one interrupted second write after a complete second input.
+  Its attempted bytes remain separate from committed console output.
   General image admission and dynamic library loading remain open.
 
 Credit Apple and the Darwin contributors, the Android Open Source Project, and

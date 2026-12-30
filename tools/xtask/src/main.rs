@@ -2393,6 +2393,27 @@ fn run() -> Result<(), String> {
                 ],
             );
         }
+        Some("verify-ny-write-failure-transcript") => {
+            let mut arguments = env::args_os().skip(2);
+            let usage =
+                "verify-ny-write-failure-transcript requires PATH FIRST_TEXT REPLY MODE TEXT EXTRA";
+            let path = arguments.next().map(PathBuf::from).ok_or(usage)?;
+            let fields = arguments.collect::<Vec<_>>();
+            let [first_text, reply, mode, text, extra] = fields.as_slice() else {
+                return Err(usage.into());
+            };
+            let transcript = proof_input::transcript(path).map_err(|error| error.to_string())?;
+            return ny_vessel_smoke::verify_write_failure_transcript(
+                &transcript,
+                first_text.to_str().ok_or(usage)?,
+                reply.to_str().ok_or(usage)?,
+                [
+                    mode.to_str().ok_or(usage)?,
+                    text.to_str().ok_or(usage)?,
+                    extra.to_str().ok_or(usage)?,
+                ],
+            );
+        }
         Some("verify-ny-recovery-transcript") => {
             let mut arguments = env::args_os().skip(2);
             let usage =

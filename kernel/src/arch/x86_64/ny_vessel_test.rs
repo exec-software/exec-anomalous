@@ -257,6 +257,14 @@ impl vessel_mode {
         false
     }
 
+    const fn write_failed(&self) -> bool {
+        #[cfg(feature = "ny_filter_peer_test")]
+        if let Self::peering(Some(frame)) = self {
+            return frame.write_failed();
+        }
+        false
+    }
+
     const fn cell_value(self) -> u64 {
         match self {
             #[cfg(feature = "ny_planned_peer_test")]
@@ -359,8 +367,8 @@ impl vessel_mode {
         self.phases().len()
     }
 
-    /// The key reader chooses a byte-sized status. A supervised failed
-    /// read must reach the filter's own ExitProcess(1) path.
+    /// The key reader chooses a byte-sized status. A supervised I/O
+    /// failure must reach the filter's own ExitProcess(1) path.
     fn accepts_exit(self, code: i32) -> bool {
         code == match self {
             #[cfg(feature = "ny_planned_peer_test")]
@@ -369,7 +377,9 @@ impl vessel_mode {
             Self::failing => expected_failure_exit_code,
             Self::peering(None) => expected_peer_exit_code,
             #[cfg(feature = "ny_filter_peer_test")]
-            Self::peering(Some(frame)) if frame.is_filter() => i32::from(frame.read_failed()),
+            Self::peering(Some(frame)) if frame.is_filter() => {
+                i32::from(frame.read_failed() || frame.write_failed())
+            }
             Self::peering(Some(_)) => return u8::try_from(code).is_ok(),
             Self::linking => expected_linking_exit_code,
             Self::unattended | Self::revoked => 22,
@@ -496,8 +506,9 @@ enum gate_phase {
 }
 
 impl gate_phase {
-    const fn expected_status(self) -> rite_status {
+    const fn expected_status(self, mode: &vessel_mode) -> rite_status {
         match self {
+            Self::peer_console_write(2) if mode.write_failed() => rite_status::interrupted,
             Self::port_declare_refused | Self::send_refused | Self::purpose_refused => {
                 rite_status::denied
             }
@@ -668,7 +679,7 @@ struct vessel_observation {
     depth: usize,
     purpose: u32,
     bytes: u32,
-    /// Captured from the committed body before private storage is wiped.
+    /// The validated write body. Only an ok reply commits these bytes.
     peer_output: Option<peer_text>,
 }
 
@@ -964,7 +975,11 @@ pub(super) fn run(mut screen: screen_console) -> ! {
     if paging::read_cr3() != kernel_cr3 {
         fail("kernel_root_restore_failed");
     }
-    let run_counts { peers, deliveries } = match result {
+    let run_counts {
+        peers,
+        deliveries,
+        interrupted_writes,
+    } = match result {
         Ok(Ok(count)) => count,
         Ok(Err(reason)) => fail(reason),
         Err(error) => fail(error.reason()),
@@ -975,6 +990,7 @@ pub(super) fn run(mut screen: screen_console) -> ! {
     // The five non-speaking runs contribute 18 calls, 12 commits and
     // one write. Each speaking run adds six calls plus its peer's reads,
     // writes and exit. The native peer only writes and exits.
+    // An interrupted write was a settled call but never reached the screen.
     let writes = deliveries.max(peers);
     let calls = (speaking_phases.len() + 1) * peers + deliveries + writes;
     let _ = writeln!(
@@ -983,8 +999,8 @@ pub(super) fn run(mut screen: screen_console) -> ! {
         5 + peers,
         peers,
         18 + calls,
-        12 + calls,
-        1 + 3 * peers + writes,
+        12 + calls - interrupted_writes,
+        1 + 3 * peers + writes - interrupted_writes,
         peers + deliveries,
         peers
     );
@@ -992,9 +1008,19 @@ pub(super) fn run(mut screen: screen_console) -> ! {
     super::halt_forever()
 }
 
+#[derive(Default)]
 struct run_counts {
     peers: usize,
     deliveries: usize,
+    interrupted_writes: usize,
+}
+
+impl run_counts {
+    fn include(&mut self, run: Self) {
+        self.peers += run.peers;
+        self.deliveries += run.deliveries;
+        self.interrupted_writes += run.interrupted_writes;
+    }
 }
 
 fn ready_for_launch(kernel_cr3: u64) -> bool {
@@ -1052,16 +1078,13 @@ fn run_with_allocator(
         layout::standard
     };
     let mut screen = screen;
-    let mut counts = run_counts {
-        peers: 0,
-        deliveries: 0,
-    };
+    let mut counts = run_counts::default();
     let mut header = announce_launch(&mut serial, profile)?;
     // A pair adds exactly one speaking run. Nothing from its request
     // determines which carrier, file or input the next peer will use.
     #[cfg(feature = "ny_selectable_peer_test")]
     if matches!(opening.mode, session::pair | session::failover) {
-        let (next_screen, deliveries) = run_once(
+        let (next_screen, run) = run_once(
             allocator,
             kernel_cr3,
             &mut header,
@@ -1072,8 +1095,7 @@ fn run_with_allocator(
             initial,
         )?;
         screen = next_screen;
-        counts.peers += 1;
-        counts.deliveries += deliveries;
+        counts.include(run);
         // run_once already withdrew both grants, wiped the task spaces
         // and checked the final input outcome, including late refusals.
         if allocator.accounting() != initial || !ready_for_launch(kernel_cr3) {
@@ -1098,7 +1120,7 @@ fn run_with_allocator(
         vessel_mode::unattended,
         vessel_mode::revoked,
     ] {
-        let (next_screen, deliveries) = run_once(
+        let (next_screen, run) = run_once(
             allocator,
             kernel_cr3,
             &mut header,
@@ -1110,14 +1132,12 @@ fn run_with_allocator(
             initial,
         )?;
         screen = next_screen;
-        counts.peers += usize::from(mode == vessel_mode::speaking);
-        counts.deliveries += deliveries;
+        counts.include(run);
     }
     Ok(counts)
 }
 
-/// Return the console to the next run, along with the number of input
-/// deliveries observed in this run's independent peer, if any.
+/// Return the console and the checked counts for this run's peer, if any.
 #[allow(clippy::too_many_arguments)]
 fn run_once(
     allocator: &mut frame_allocator<'_>,
@@ -1128,7 +1148,7 @@ fn run_once(
     screen: screen_console,
     serial: &mut serial_port,
     initial: frame_accounting,
-) -> Result<(screen_console, usize), &'static str> {
+) -> Result<(screen_console, run_counts), &'static str> {
     let mut screen = screen;
     // Both contexts point at this one console. Naming the slot separately
     // keeps the console itself nameable, so it goes back to the caller by
@@ -1198,7 +1218,7 @@ fn run_once(
     } else {
         None
     };
-    let deliveries = run_prepared(
+    let counts = run_prepared(
         allocator,
         kernel_cr3,
         header,
@@ -1209,7 +1229,7 @@ fn run_once(
         initial,
     )?;
     // Neither context is used past this point, so the console can move.
-    Ok((screen, deliveries))
+    Ok((screen, counts))
 }
 
 // Threshold provides a 64 KiB bootstrap stack. Construct the vessel's
@@ -1226,7 +1246,7 @@ fn run_prepared(
     peer: &mut Option<peer_handoff>,
     serial: &mut serial_port,
     initial: frame_accounting,
-) -> Result<usize, &'static str> {
+) -> Result<run_counts, &'static str> {
     let mut circles = circle_table::new();
     let mut tasks = task_table::new();
     let circle = circles
@@ -1403,19 +1423,29 @@ fn run_prepared(
     {
         frame.finish()?;
         #[cfg(feature = "ny_selectable_peer_test")]
-        if frame.read_failed() {
+        if frame.read_failed() || frame.write_failed() {
             // The exit gate and the independent run evidence both checked
             // the application's actual status. Only report it after both
             // address spaces, grants and stacks have been retired.
             writeln!(
                 serial,
-                r#"{{"schema":1,"event":"kernel.ny_vessel.peer.failed","level":"info","launch":1,"profile":"rot13","operation":"ReadFile","code":1,"deliveries":1,"retired":true}}"#,
+                r#"{{"schema":1,"event":"kernel.ny_vessel.peer.failed","level":"info","launch":1,"profile":"rot13","operation":"{}","code":1,"deliveries":{},"retired":true}}"#,
+                if frame.write_failed() { "WriteFile" } else { "ReadFile" },
+                handoff.context.deliveries_published,
             ).map_err(|_| "ny_vessel_peer_report_failed")?;
         }
     }
-    Ok(peer
-        .as_ref()
-        .map_or(0, |peer| peer.context.deliveries_published))
+    Ok(peer.as_ref().map_or_else(run_counts::default, |peer| {
+        let context = &peer.context;
+        run_counts {
+            peers: 1,
+            deliveries: context.deliveries_published,
+            interrupted_writes: context.observations[..context.observation_count]
+                .iter()
+                .filter(|observation| observation.status == rite_status::interrupted)
+                .count(),
+        }
+    }))
 }
 
 /// Write the run selector or peer delivery count through the kernel alias.
@@ -1510,6 +1540,15 @@ fn emit_outcomes(serial: &mut serial_port, context: &vessel_context) -> Result<(
                     let output = observation
                         .peer_output
                         .ok_or("ny_vessel_missing_peer_output")?;
+                    #[cfg(feature = "ny_selectable_peer_test")]
+                    if observation.status == rite_status::interrupted {
+                        writeln!(
+                            serial,
+                            r#"{{"schema":1,"event":"kernel.ny_vessel.peer.write_failed","level":"info","sequence":{},"status":"{}","bytes":0,"input_hex":"{input:x}","attempted_hex":"{output:x}","grant":{},"delivery_sequence":{sequence}}}"#,
+                            observation.sequence, status, observation.grant,
+                        ).map_err(|_| "ny_vessel_peer_report_failed")?;
+                        continue;
+                    }
                     write!(
                         serial,
                         r#"{{"schema":1,"event":"kernel.ny_vessel.peer.committed","level":"info","sequence":{},"status":"{}","bytes":{},"composed_by":"image","issued_by":"binding","from_region":false,"entered_ny":false,"#,
@@ -1687,7 +1726,7 @@ fn validate_observations(
         }
         if observation.remaining != expected
             || observation.sequence != phase.sequence(mode).ok_or("ny_vessel_sequence_missing")?
-            || observation.status != phase.expected_status()
+            || observation.status != phase.expected_status(&mode)
         {
             return Err("ny_vessel_observation_mismatch");
         }
@@ -2526,7 +2565,14 @@ fn check_run_evidence(
                 let (length, count) = (peer_bytes(&input).len(), 1);
                 (
                     count * session_input_request_size + length + mem::size_of::<u64>(),
-                    length,
+                    if mode.write_failed() {
+                        peer_delivery(&input, 1)
+                            .ok_or("ny_vessel_missing_peer_text")
+                            .map(peer_bytes)?
+                            .len()
+                    } else {
+                        length
+                    },
                     count,
                     0,
                 )
@@ -2591,7 +2637,18 @@ fn check_run_evidence(
             }
         }
         vessel_mode::peering(_) => {
-            let last_write = gate_phase::peer_console_write(context.deliveries_published as u8);
+            if mode.write_failed() {
+                let first = context.observations[1]
+                    .peer_output
+                    .as_ref()
+                    .ok_or("ny_vessel_missing_peer_output")?;
+                if &context.console_copy[..context.console_copy_length] != peer_bytes(first) {
+                    return Err("ny_vessel_console_commit_changed");
+                }
+            }
+            // A rejected write may not overwrite the previous console copy.
+            let committed = context.deliveries_published - usize::from(mode.write_failed());
+            let last_write = gate_phase::peer_console_write(committed as u8);
             let expected = last_write
                 .text(&mode)
                 .ok_or("ny_vessel_missing_peer_text")?;
@@ -3135,7 +3192,7 @@ fn dispatch_gate(context: &mut vessel_context) -> Result<gate_action, &'static s
                             .bytes
                             .get(..result.length)
                             .ok_or("ny_vessel_link_result_too_large")?;
-                        if result.status != phase.expected_status()
+                        if result.status != phase.expected_status(&mode)
                             || (phase == gate_phase::endpoint_receive && body != link_message)
                         {
                             return Err("ny_vessel_link_result_invalid");
@@ -3189,6 +3246,7 @@ fn dispatch_gate(context: &mut vessel_context) -> Result<gate_action, &'static s
                 context.mailbox_alias,
                 context.header.profile.mailbox_address(),
                 &mut context.scratch,
+                &mut observation.peer_output,
                 &mut context.console_copy,
                 &mut context.console_copy_length,
                 &mut context.body_copy_count,
@@ -3231,15 +3289,6 @@ fn dispatch_gate(context: &mut vessel_context) -> Result<gate_action, &'static s
     observation.sequence = reply.sequence;
     observation.status = reply.status;
     observation.bytes = reply.payload_size;
-    if matches!(phase, gate_phase::peer_console_write(_))
-        && matches!(mode, vessel_mode::peering(Some(_)))
-    {
-        #[cfg(feature = "ny_filter_peer_test")]
-        let output = peer_text::from_bytes(&context.console_copy[..context.console_copy_length])?;
-        #[cfg(not(feature = "ny_filter_peer_test"))]
-        let output = context.console_copy[0];
-        observation.peer_output = Some(output);
-    }
     context.observations[index] = observation;
     context.observation_count += 1;
 
@@ -3293,6 +3342,7 @@ fn complete_admitted(
     mailbox: u64,
     mailbox_address: u64,
     scratch: &mut rite_scratch,
+    peer_output: &mut Option<peer_text>,
     console_copy: &mut [u8; console_capacity],
     console_copy_length: &mut usize,
     body_copy_count: &mut usize,
@@ -3427,6 +3477,29 @@ fn complete_admitted(
                     *failure_message_length = length;
                     *failure_message_recognised = true;
                 }
+            }
+            if matches!(phase, gate_phase::peer_console_write(_))
+                && matches!(mode, vessel_mode::peering(Some(_)))
+            {
+                // Capture the attempted bytes before clearing scratch, including
+                // a rejected write that must leave the console copy untouched.
+                #[cfg(feature = "ny_filter_peer_test")]
+                let output = peer_text::from_bytes(text.as_bytes())?;
+                #[cfg(not(feature = "ny_filter_peer_test"))]
+                let output = text.as_bytes()[0];
+                *peer_output = Some(output);
+            }
+            #[cfg(feature = "ny_selectable_peer_test")]
+            if phase == gate_phase::peer_console_write(2) && mode.write_failed() {
+                // Settle the admitted call without ever entering the commit
+                // closure. The binding must see an empty interrupted reply.
+                let reply = admission
+                    .reject_after_revalidation(tasks, rite_status::interrupted)
+                    .map_err(|_| "ny_vessel_console_rejection_failed")?;
+                if !clear_and_verify_bytes(scratch) {
+                    return Err("ny_vessel_console_scratch_clear_failed");
+                }
+                return Ok((reply, rite_outcome::reply));
             }
             let reply = admission
                 .finish_ok(tasks, |_, exact_vessel| {
@@ -3698,7 +3771,7 @@ fn validate_reply(
     };
     if !reply.has_supported_header()
         || reply.header_size as usize != reply_size
-        || reply.status != phase.expected_status()
+        || reply.status != phase.expected_status(&mode)
         || reply.payload_kind != expected_kind
         || reply.payload_size != expected_payload_size
         || reply.reserved != 0

@@ -199,6 +199,8 @@ def targets() -> dict[str, str]:
         "windows-x64-getkey-wine": "Compare GetKey on the host with Wine",
         "windows-x64-failover": "Fail a live ROT13 read after one write, retire the program and launch a fresh selection",
         "windows-x64-failover-smoke": "Check Windows application exit and relaunch after a failed read",
+        "windows-x64-write-failure": "Interrupt a second ROT13 write, retire the program and launch a fresh selection",
+        "windows-x64-write-failure-smoke": "Check failed Windows writes, committed byte counts and relaunch",
         "windows-x64-recover": "Reject a mismatched Windows image and run a fresh selection in the same boot",
         "windows-x64-recover-smoke": "Check Windows image rollback, successful replacement and terminal refusals",
         "windows-x64-pair": "Run two Windows applications in sequence on a single boot of the selectable disk",
@@ -941,6 +943,7 @@ def run(root: Path, name: str, args: list[str]) -> int:
             "windows-x64-pair",
             "windows-x64-recover",
             "windows-x64-failover",
+            "windows-x64-write-failure",
         ):
             limits = {"getkey": 1, "rot13": 32, "live": 16}
 
@@ -964,6 +967,17 @@ def run(root: Path, name: str, args: list[str]) -> int:
                         else args[3] in ("getkey", "rot13")
                     )
                     and valid_input(args[4], args[5])
+                )
+            elif name == "windows-x64-write-failure":
+                mode = "write-failure"
+                usage = "IMAGE_DIR GETKEY_EXE ROT13_EXE FIRST_TEXT REPLY getkey|rot13|live TEXT"
+                valid = (
+                    len(args) == 7
+                    and all(args[:3])
+                    and valid_input("live", args[3])
+                    and valid_input("live", args[4])
+                    and len(args[4]) <= len(args[3])
+                    and valid_input(args[5], args[6])
                 )
             elif name == "windows-x64-pair":
                 mode = "pair"
@@ -1062,6 +1076,7 @@ def run(root: Path, name: str, args: list[str]) -> int:
             "windows-x64-pair-smoke",
             "windows-x64-recover-smoke",
             "windows-x64-failover-smoke",
+            "windows-x64-write-failure-smoke",
         ):
             work.command("tools/windows-x64/selectable.sh", name.removeprefix("windows-x64-"))
         elif name.startswith(

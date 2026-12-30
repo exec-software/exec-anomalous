@@ -901,8 +901,10 @@ important state depends only on color, depth, animation, or pixels.
   permits one fresh selection after a rejected image and verified cleanup.
   A [supervised pair](adr/0274-relaunch-after-a-windows-read-failure.md)
   can now launch another program after ROT13 handles a failed read
-  and exits 1. Next, exercise an output device error and distinguish
-  a failed write from a committed one before relaunch.
+  and exits 1. The [failed write test](adr/0275-interrupt-a-windows-write-before-commit.md)
+  records attempted output separately and checks that only the first
+  write appears on the console. Next, test a short successful write
+  and track the exact prefix accepted by the output device.
 - Terminate IA-32 execution plus 32-bit Win32 ABI pointer widths, handles,
   and calling conventions in a user-space compatibility veil that translates
   into x86-64 native rites.

@@ -654,6 +654,8 @@ pub(super) fn verify_absent(symbols: &str, bytes: &[u8]) -> Result<(), String> {
         b"ny_plan_selection_",
         b"ny_vessel_handoff_state_invalid",
         b"ny_vessel_rollback_state_invalid",
+        b"ny_vessel_console_commit_changed",
+        b"ny_vessel_console_rejection_failed",
         b"ny_vessel_peer_live_required",
     ] {
         if count_subslice(bytes, marker) != 0 {
@@ -708,6 +710,9 @@ mod tests {
             b"kernel.ny_vessel.retry",
             b"kernel.ny_vessel.image.refused",
             b"kernel.ny_vessel.peer.failed",
+            b"kernel.ny_vessel.peer.write_failed",
+            b"ny_vessel_console_rejection_failed",
+            b"ny_vessel_console_commit_changed",
             b"ny_vessel_peer_live_required",
             b"xxSetConsoleMode\0yyGetStdHandle\0zzKERNEL32.dll\0",
         ] {
