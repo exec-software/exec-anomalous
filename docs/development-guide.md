@@ -733,8 +733,16 @@ suppression while the pointer is held, while Canvas is open and on Plain.
 Search for `shader` to select Ember tide or press **C**, **Down** three
 times, **Enter**, then **Escape**. The shader test checks the paused
 background across desks, the light palette, visible drift under a steady
-UNIBAR and idle suppression behind Canvas. The queue test resizes a card
-before selecting the shader, then forces a renderer timeout in Display.
+UNIBAR and idle suppression behind Canvas.
+
+Choose **Canvas → Tune Ember tide** or search for `tune` to preview
+Copper, Lagoon or Iris. **Up** and **Down** change colours. **Space**
+toggles playback. **Left** and **Right** step one frame, or 16 with
+**Shift**. **Home** and **End** move to the endpoints. The test drags
+outside the timeline, checks Cancel from Settings search and applies a
+paused frame to both desks. The queue test forces a renderer timeout
+on the last Iris frame and checks that the resized layout survives.
+
 The resize test compares Geometry's pixels after undo and redo, exercises
 both grips on both desks, and checks the minimum, the far edge, stage
 isolation, Home, Escape and release after a desk switch. Use

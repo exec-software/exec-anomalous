@@ -36,9 +36,9 @@ display_paths = {
     "reference": "b255610478c300cda6a26de15072b4799be41ed7f5083306b4fa96c2a0ebbcb9",
     "sdm1": "061aa46e1d2488e74ca42d8e406217b9756fe34c29c56ed7b5b6ab1cb5deb441",
     "sdm2": "c5a66842767b100b769cf77a8d7cd2b4f35ec0563827147f30d59aa8eeea89bf",
-    # Loss occurs over the shader. The later reopened page uses the field.
-    "tide-cpu": "9bedbb626bdb5b32ee58e5be9da5a7faa6e8a64dbc7fef76b7c6ff473dfef2f3",
-    "tide-retired": "40ba702d76eeb2568db536a4db1f1bf23c9dc7868a6281db25aba994e19c62fe",
+    # Loss occurs over Iris at phase 511. The later reopened page uses the field.
+    "tide-cpu": "6e04d57fa36eb8e3dbfeae5e80934c210d805d18e7a936a522cf6743930bd7a2",
+    "tide-retired": "442e94cfc82f9dff039ce72e0ef240b00d042045b32df7068308f1319ce770f0",
     "retired": "d19a65db21c8d30f1d858010426c56a0ab70ae4710c68e092c71ac51b00c8fac",
 }
 
@@ -164,8 +164,12 @@ def exec_anomalous_uniscreen_queue_late_reply(fd, completed):
 def exec_anomalous_uniscreen_queue_desktop(vm, source, cpu, queue):
     def capture(name, *marks):
         pixels = vm.screen(f"queue-{source}-{name}", *marks)
-        if name in ("tide-dark", "tide-light", "tide-replayed"):
+        if name in ("tide-dark", "tide-light"):
             uniscreen.exec_anomalous_uniscreen_tide_pixels(pixels, light=name == "tide-light")
+        if name.startswith("tune-"):
+            uniscreen.exec_anomalous_uniscreen_tune_pixels(pixels, name[5:])
+        if name == "tide-replayed":
+            uniscreen.exec_anomalous_uniscreen_tune_pixels(pixels, "iris-last")
         display_open = name in ("display", "at-loss", "retired-display")
         if display_open:
             path = source
@@ -233,6 +237,20 @@ def exec_anomalous_uniscreen_queue_desktop(vm, source, cpu, queue):
     vm.key("t")
     capture("tide-light")
     vm.key("t")
+    # Keep the resized layout and change to a nonzero phase. These samples
+    # span the preview and both applied colours before forcing retirement.
+    for key in ("c", "up", "ret", "down"):
+        vm.key(key)
+    capture("tune-lagoon")
+    vm.key("ret")
+    vm.key("t")
+    capture("tune-lagoon-light")
+    for key in ("c", "up", "ret", "down", "ret"):
+        vm.key(key)
+    capture("tune-iris-light")
+    for key in ("t", "c", "up", "ret", "left", "ret"):
+        vm.key(key)
+    capture("tune-iris-last")
     # Lose the renderer on the frame that opens Display. The rejected
     # scene replays on CPU, then the inlay must update without more input.
     for key in ("s", "down", "down"):
@@ -256,7 +274,7 @@ def exec_anomalous_uniscreen_queue_desktop(vm, source, cpu, queue):
     vm.key("tab")
     capture("recovered", (518, 31, 0xAA4635))
     vm.key("tab")
-    capture("retained", (381, 501, 0xB74B39))
+    capture("retained", (381, 501, 0xB74C39))
     display("retired-display")
     vm.key("q", frames=0)
     vm.wait('"reason":"task_exit"')

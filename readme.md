@@ -130,6 +130,12 @@ or pause motion and **T** to switch themes. Click the canvas for a ripple.
 **C** opens the source picker. Both desks share the choice until you
 leave the session. A fresh desktop starts with Particle field paused.
 
+To [preview a colour and frame](docs/adr/0375-preview-ember-tide-within-the-workspace-budget.md),
+search for `tune` in the palette. **Up** and **Down** cycle through
+Copper, Lagoon and Iris. Press **Space** to play or pause, or drag the
+timeline to stop on a frame. **Enter** applies the preview. **Escape**
+keeps your existing backdrop.
+
 [Oculus](https://github.com/exec-software/exec-anomalous-grimoire-oculus/blob/main/readme.md#boot-the-uniscreen-in-anomalous) composites
 the desktop on the CPU by default. **Settings → Display** shows the
 active desk in miniature, the PCI adapter

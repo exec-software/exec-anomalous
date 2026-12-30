@@ -373,6 +373,7 @@ Anomalous. [ADR 0000](0000-adr-process.md) defines the process and statuses.
 - [0372 — Expand the reviewed console map](0372-expand-the-reviewed-console-map.md) — Accepted a third fixed post-boot memory layout with a larger stack and a separate whole-file limit.
 - [0373 — Show the live Uniscreen display path](0373-show-the-live-uniscreen-display-path.md) — Trace renderer, transfer and scanout, and refresh Display as soon as its queue retires.
 - [0374 — Render Ember tide on Uniscreen](0374-render-ember-tide-on-uniscreen.md) — Keep a built-in shader in phase across Radeon rendering and CPU replay.
+- [0375 — Preview Ember tide within the workspace budget](0375-preview-ember-tide-within-the-workspace-budget.md) — Preview three palettes, scrub the active phase and keep the static guest within 256 KiB.
 
 ### Decision numbers in earlier branches
 
