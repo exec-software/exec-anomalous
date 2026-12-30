@@ -77,14 +77,12 @@ pub(in crate::arch) fn with_policy<R>(
 mod tests {
     use super::*;
 
+    // Both checks touch the same process-wide flag. Follow one borrow
+    // through refusal and release without a competing host test.
     #[test]
-    fn a_borrow_inside_a_borrow_is_refused_rather_than_handed_a_second_reference() {
+    fn nested_borrow_is_refused_until_the_outer_borrow_returns() {
         let inner = with_policy(|_| with_policy(|_| ())).expect("the outer borrow");
         assert_eq!(inner, Err(borrow_error::busy));
-    }
-
-    #[test]
-    fn the_policy_is_borrowable_again_once_an_operation_returns() {
         assert!(with_policy(|rules| rules.held()).is_ok());
         assert!(with_policy(|rules| rules.held()).is_ok());
     }
