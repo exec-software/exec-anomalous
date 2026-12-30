@@ -126,7 +126,8 @@ enable particle motion and click the canvas for a ripple. **Q** from the
 desk returns to the shell.
 
 [Oculus](https://github.com/exec-software/exec-anomalous-grimoire-oculus/blob/main/readme.md#boot-the-uniscreen-in-anomalous) composites
-the desktop on the CPU by default. **Settings → Display** shows the PCI adapter
+the desktop on the CPU by default. **Settings → Display** shows the
+active desk in miniature, the PCI adapter
 identified by [Vesper Radeon](https://github.com/exec-software/exec-anomalous-vesper-radeon)
 and the preferred timing reported by [Vesper EDID](https://github.com/exec-software/exec-anomalous-vesper-edid)
 when available. The guest keeps the boot framebuffer. Search the palette
@@ -147,9 +148,11 @@ Vesper [wakes the waiting guest](docs/adr/0357-wake-the-queued-desktop.md)
 when it publishes a result. Anomalous [copies it once into private memory](docs/adr/0293-stage-queued-rgb8-directly.md)
 and rechecks the receipt. On compatible Q35 displays, it
 [writes eight pixels at a time](docs/adr/0359-widen-queued-framebuffer-transfers.md)
-and verifies the full frame. **Settings → Display** shows the renderer
-alongside the guest adapter and Threshold scanout.
-If the renderer stops responding, the guest replays the frame on CPU.
+and verifies the full frame. In **Settings → Display**, follow the
+[display path](docs/adr/0373-show-the-live-uniscreen-display-path.md)
+from Radeon through OpenGL or SDMA to Threshold. If the renderer stops
+responding, the guest replays the frame on CPU. An open Display inlay
+immediately shows **CPU fallback**.
 
 On the reference 8060S, run `./djinn run -- vesper-sdma-probe` to check
 the active device before boot. `./djinn run -- uniscreen-sdma-prefer-run`

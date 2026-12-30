@@ -371,6 +371,7 @@ Anomalous. [ADR 0000](0000-adr-process.md) defines the process and statuses.
 - [0370 — Who is asking](0370-who-is-asking.md) — Accepted the identity model: every way in has a party, owner/agent/guest as grant-sets, root dissolved into three answers, signed grants on a presented token rather than bearer ones, and no silent fallback in either recovery posture.
 - [0371 — A grant that refuses itself](0371-a-grant-that-refuses-itself.md) — Accepted the grant document and every check that can be made; the signature and the expiry both refuse because this kernel has neither primitive nor wall clock, so no grant is honoured and the control names the remaining hole.
 - [0372 — Expand the reviewed console map](0372-expand-the-reviewed-console-map.md) — Accepted a third fixed post-boot memory layout with a larger stack and a separate whole-file limit.
+- [0373 — Show the live Uniscreen display path](0373-show-the-live-uniscreen-display-path.md) — Trace renderer, transfer and scanout, and refresh Display as soon as its queue retires.
 
 ### Decision numbers in earlier branches
 

@@ -66,6 +66,7 @@ Settings inlay on the Uniscreen.” It leaves the current desk in place.
 | **Command palette** | The UNIBAR search for actions available now, including those that do not fit on the bar. |
 | **Shortcut** | A key and optional modifiers assigned to a command. Clearing a shortcut leaves the command available by other means. |
 | **Settings** | The system inlay for Appearance, Drawer, Shortcuts, Display and Access. |
+| **Display path** | The [three stages shown in Settings → Display](adr/0373-show-the-live-uniscreen-display-path.md). The **renderer** draws a scene, **transfer** gets the resulting pixels to the presenter and **scanout** puts them on the display. |
 | **Drawer** | A configurable slide-out collection. A placement in the upper half folds it into the UNIBAR menu. |
 | **Inlay** | A system application presented within the Uniscreen. Activity, Settings and Terminal open this way. |
 | **Desk** | A live workspace selected by a tab. The tab is its selector. |
