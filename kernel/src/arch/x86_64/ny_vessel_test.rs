@@ -227,6 +227,16 @@ const two_delivery_phases: [gate_phase; 5] = [
     gate_phase::peer_console_write(2),
     gate_phase::task_exit,
 ];
+#[cfg(feature = "ny_selectable_peer_test")]
+const three_delivery_phases: [gate_phase; 7] = [
+    gate_phase::input_read(1),
+    gate_phase::peer_console_write(1),
+    gate_phase::input_read(2),
+    gate_phase::peer_console_write(2),
+    gate_phase::input_read(3),
+    gate_phase::peer_console_write(3),
+    gate_phase::task_exit,
+];
 const linking_phases: [gate_phase; 6] = [
     gate_phase::port_declare_refused,
     gate_phase::port_declare,
@@ -246,6 +256,9 @@ const denied_send_phases: [gate_phase; 4] = [
 /// and a phase for it would assert that a rite happened when none did.
 const drawing_phases: [gate_phase; 2] = [gate_phase::display_fill, gate_phase::task_exit];
 /// The longest run, which is what the observation array has to hold.
+#[cfg(feature = "ny_selectable_peer_test")]
+const max_call_count: usize = three_delivery_phases.len();
+#[cfg(not(feature = "ny_selectable_peer_test"))]
 const max_call_count: usize = speaking_phases.len();
 
 impl vessel_mode {
@@ -279,10 +292,10 @@ impl vessel_mode {
             Self::planning => 0,
             Self::speaking => 0,
             Self::failing => 1,
-            // The filter binding distinguishes one or two deliveries
-            // followed by EOF from a failed read after the first write.
+            // Modes 1..=3 count deliveries before EOF. A failed second
+            // read has its own private mode outside that range.
             #[cfg(feature = "ny_filter_peer_test")]
-            Self::peering(Some(frame)) if frame.read_failed() => 3,
+            Self::peering(Some(frame)) if frame.read_failed() => 4,
             #[cfg(feature = "ny_filter_peer_test")]
             Self::peering(Some(frame)) if frame.is_filter() => frame.delivery_count() as u64,
             Self::peering(_) => 0,
@@ -312,6 +325,8 @@ impl vessel_mode {
             Self::speaking => &speaking_phases,
             Self::failing => &failing_phases,
             Self::peering(None) => &peering_phases,
+            #[cfg(feature = "ny_selectable_peer_test")]
+            Self::peering(Some(frame)) if frame.delivery_count() == 3 => &three_delivery_phases,
             #[cfg(feature = "ny_filter_peer_test")]
             Self::peering(Some(frame)) if frame.delivery_count() == 2 => &two_delivery_phases,
             Self::peering(Some(_)) => &serial_peer_phases,
@@ -1558,19 +1573,20 @@ fn emit_outcomes(serial: &mut serial_port, context: &vessel_context) -> Result<(
                         continue;
                     }
                     #[cfg(feature = "ny_selectable_peer_test")]
-                    if sequence == 2 && frame.short_write().is_some() {
-                        // Retirement has wiped the console copy. Before that
-                        // wipe, check_run_evidence compared it byte for byte
-                        // with this prefix of the saved attempt.
+                    if sequence == 2
+                        && let Some(accepted) = frame.short_write()
+                    {
+                        // The gate verified this prefix before the third
+                        // write or retirement could replace the console copy.
                         let committed = peer_text::from_bytes(
                             peer_bytes(&output)
-                                .get(..context.console_copy_length)
+                                .get(..accepted)
                                 .ok_or("ny_vessel_short_write_prefix_invalid")?,
                         )?;
                         writeln!(
                             serial,
                             r#"{{"schema":1,"event":"kernel.ny_vessel.peer.write_short","level":"info","sequence":{},"status":"{}","bytes":{},"input_hex":"{input:x}","attempted_hex":"{output:x}","output_hex":"{committed:x}","grant":{},"delivery_sequence":{sequence}}}"#,
-                            observation.sequence, status, context.console_copy_length, observation.grant,
+                            observation.sequence, status, accepted, observation.grant,
                         ).map_err(|_| "ny_vessel_peer_report_failed")?;
                         continue;
                     }
@@ -2337,7 +2353,7 @@ fn receive_key_text(serial: &mut serial_port) -> Result<peer_input, &'static str
     })
 }
 
-/// Only the opt-in filter can stop here. The first console rite is settled
+/// Only the opt-in filter can stop here. The current console rite is settled
 /// and its bytes have been captured. No other task may enter this BSP's gate.
 /// Keep the line wait finite even if the host disappears.
 #[cfg(feature = "ny_filter_peer_test")]
@@ -2348,22 +2364,31 @@ fn resume_filter(context: &mut vessel_context) -> Result<(), &'static str> {
     let Some(capacity) = frame.waiting_capacity() else {
         return Ok(());
     };
-    let [_, write, ..] = &context.observations;
-    let output = write.peer_output.ok_or("ny_vessel_missing_peer_output")?;
-    if context.observation_count != 2
-        || write.sequence != 2
+    let delivery = frame.delivery_count();
+    let sequence = 2 * delivery;
+    let write = &context.observations[sequence - 1];
+    let attempted = write.peer_output.ok_or("ny_vessel_missing_peer_output")?;
+    let output = peer_text::from_bytes(&context.console_copy[..context.console_copy_length])?;
+    if context.observation_count != sequence
+        || write.sequence != sequence as u64
         || write.status != rite_status::ok
-        || context.deliveries_published != 1
+        || context.deliveries_published != delivery
         || output.as_bytes().len() != capacity
+        || attempted.as_bytes().get(..capacity) != Some(output.as_bytes())
     {
         return Err("ny_vessel_peer_prompt_order");
     }
 
     // COM1 is already configured. Reinitializing it here would clear its FIFO.
     let mut serial = serial_port::com1();
+    #[cfg(feature = "ny_selectable_peer_test")]
+    if delivery == 2 && !serial.receive_idle() {
+        // Preserve the short count and EOF. Report the refusal after retirement.
+        return frame.resume(|_| Err("ny_vessel_peer_input_early"));
+    }
     writeln!(
         serial,
-        r#"{{"schema":1,"event":"kernel.ny_vessel.peer.waiting","level":"info","sequence":2,"delivery_sequence":1,"capacity":{capacity},"output_hex":"{output:x}"}}"#
+        r#"{{"schema":1,"event":"kernel.ny_vessel.peer.waiting","level":"info","sequence":{sequence},"delivery_sequence":{delivery},"capacity":{capacity},"output_hex":"{output:x}"}}"#
     ).map_err(|_| "ny_vessel_peer_report_failed")?;
     let mut polls = 100_000_000;
     frame.resume(|bytes| {
@@ -2373,7 +2398,7 @@ fn resume_filter(context: &mut vessel_context) -> Result<(), &'static str> {
             .map_err(|_| "ny_vessel_peer_input_failed")
     })?;
 
-    if frame.delivery_count() == 2 || frame.read_failed() {
+    if delivery == 1 && (frame.delivery_count() == 2 || frame.read_failed()) {
         publish_filter_state(context, context.mode.cell_value())?;
     }
     Ok(())
@@ -2594,10 +2619,12 @@ fn check_run_evidence(
                 (
                     count * session_input_request_size + length + mem::size_of::<u64>(),
                     if mode.write_failed() || mode.short_write().is_some() {
-                        peer_delivery(&input, 1)
-                            .ok_or("ny_vessel_missing_peer_text")
-                            .map(peer_bytes)?
-                            .len()
+                        // Only the second attempt can be interrupted or short.
+                        length
+                            - peer_delivery(&input, 2)
+                                .ok_or("ny_vessel_missing_peer_text")
+                                .map(peer_bytes)?
+                                .len()
                             + mode.short_write().unwrap_or(0)
                     } else {
                         length
@@ -2682,7 +2709,9 @@ fn check_run_evidence(
                 .text(&mode)
                 .ok_or("ny_vessel_missing_peer_text")?;
             let actual = &context.console_copy[..context.console_copy_length];
-            if let Some(accepted) = mode.short_write() {
+            if committed == 2
+                && let Some(accepted) = mode.short_write()
+            {
                 let attempted = context.observations[3]
                     .peer_output
                     .as_ref()
@@ -3340,10 +3369,25 @@ fn dispatch_gate(context: &mut vessel_context) -> Result<gate_action, &'static s
         // Keep the ordinary empty OK envelope. Only after the console has
         // committed and the reply is checked may the private binding see
         // the actual length. The next read verifies the returned DWORD.
-        if context.console_copy_length != accepted {
-            return Err("ny_vessel_short_write_length_invalid");
+        let attempt = context.observations[3]
+            .peer_output
+            .ok_or("ny_vessel_missing_peer_output")?;
+        if context.console_copy_length != accepted
+            || attempt.as_bytes().get(..accepted) != Some(&context.console_copy[..accepted])
+        {
+            return Err("ny_vessel_short_write_prefix_invalid");
         }
-        publish_filter_state(context, 0x100 | context.console_copy_length as u64)?;
+        resume_filter(context)?;
+        let tag = match context.mode {
+            vessel_mode::peering(Some(frame)) if frame.delivery_count() == 3 => 0x200,
+            _ => 0x100,
+        };
+        publish_filter_state(context, tag | accepted as u64)?;
+    }
+    #[cfg(feature = "ny_selectable_peer_test")]
+    if phase == gate_phase::peer_console_write(3) {
+        // Remove the short tag before the ordinary final acknowledgment.
+        publish_filter_state(context, context.mode.cell_value())?;
     }
 
     // The yield is where a second task gets the processor. It happens here
@@ -3367,7 +3411,7 @@ fn dispatch_gate(context: &mut vessel_context) -> Result<gate_action, &'static s
         context.phase = gate_phase::idle;
         return Ok(gate_action::complete);
     }
-    // A live response can extend the phase list after the first write.
+    // A live response can extend the phase list after either prompt.
     context.phase = phase
         .next(context.mode)
         .ok_or("ny_vessel_phase_advanced_past_terminal")?;
@@ -3574,7 +3618,7 @@ fn complete_admitted(
                     if screen.write_str(text).is_err() {
                         fail("ny_vessel_console_commit_failed");
                     }
-                    // Accumulated across both writes, so the total states what
+                    // Accumulated across all writes, so the total states what
                     // the vessel actually committed rather than its last call.
                     *console_bytes_committed += length;
                 })

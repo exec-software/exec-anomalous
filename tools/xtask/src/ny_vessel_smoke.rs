@@ -209,8 +209,8 @@ enum expected_peer<'a> {
     native,
     echo(u8, u8),
     filter {
-        first: &'a str,
-        second: &'a str,
+        chunks: [&'a str; 3],
+        // Complete attempts, including the uncommitted suffix of a short write.
         output: &'a str,
         live: bool,
     },
@@ -220,8 +220,7 @@ impl<'a> expected_peer<'a> {
     fn buffered_filter(input: &'a str, output: &'a str) -> Self {
         let (first, second) = input.split_at(input.len().min(filter_chunk_bytes));
         Self::filter {
-            first,
-            second,
+            chunks: [first, second, ""],
             output,
             live: false,
         }
@@ -338,8 +337,7 @@ pub(super) fn verify_live_filter_peer_transcript(
     verify_records(
         transcript,
         expected_peer::filter {
-            first,
-            second,
+            chunks: [first, second, ""],
             output,
             live: true,
         },
@@ -396,18 +394,14 @@ fn verify_peer_write(
             require_number(peer, event, "output_byte", u64::from(input))?;
             1
         }
-        expected_peer::filter {
-            first,
-            second,
-            output,
-            ..
-        } => {
-            // Both strings are checked for equal total length and ASCII before parsing.
-            let (input, start) = if index == 0 {
-                (first, 0)
-            } else {
-                (second, first.len())
-            };
+        expected_peer::filter { chunks, output, .. } => {
+            // Every attempted byte has an output, even when the console
+            // commits only a prefix. A subsequent write starts after the attempt.
+            let input = chunks[index];
+            let start = chunks[..index]
+                .iter()
+                .map(|chunk| chunk.len())
+                .sum::<usize>();
             let output = &output[start..start + input.len()];
             fields.extend(["input_hex", "output_hex"]);
             require_string(peer, event, "input_hex", &filter_hex(input))?;
@@ -490,12 +484,13 @@ pub(super) fn verify_write_failure_transcript(
 }
 
 // The filter passes WriteFile's result straight to its next ReadFile.
-// A positive prefix and a normal EOF make this a successful launch.
+// The device may return EOF then, or provide one more bounded chunk.
 pub(super) fn verify_short_write_transcript(
     transcript: &str,
     first_text: &str,
     reply: &str,
     count: &str,
+    next: Option<&str>,
     replacement: [&str; 3],
 ) -> Result<(), String> {
     check_filter_text("FIRST", first_text, 2, filter_chunk_bytes)?;
@@ -505,9 +500,18 @@ pub(super) fn verify_short_write_transcript(
         .ok()
         .filter(|n| (1..reply.len()).contains(n) && n.to_string() == count)
         .ok_or("COUNT must be a canonical decimal integer from 1 to REPLY length minus one")?;
-    verify_launches(
+    if let Some(next) = next {
+        check_filter_text("NEXT", next, 1, count)?;
+    }
+    let chunks = [first_text, reply, next.unwrap_or_default()];
+    let output = filter_output(&chunks);
+    verify_replacement(
         transcript,
-        ["live", first_text, reply],
+        expected_peer::filter {
+            chunks,
+            output: &output,
+            live: true,
+        },
         replacement,
         speaking_run::short_write(count),
     )
@@ -532,7 +536,7 @@ pub(super) fn verify_recovery_transcript(
     ) {
         return Err("expected a recoverable Ny image refusal".into());
     }
-    let output = filter_output(replacement);
+    let output = filter_output(&replacement[1..]);
     let peer = paired_peer(replacement, &output)?;
     verify_session(
         transcript,
@@ -545,9 +549,10 @@ pub(super) fn verify_recovery_transcript(
     )
 }
 
-fn filter_output([_, text, extra]: [&str; 3]) -> String {
-    text.bytes()
-        .chain(extra.bytes())
+fn filter_output(chunks: &[&str]) -> String {
+    chunks
+        .iter()
+        .flat_map(|chunk| chunk.bytes())
         .map(|byte| {
             char::from(match byte {
                 b'A'..=b'M' | b'a'..=b'm' => byte + 13,
@@ -574,8 +579,17 @@ fn verify_launches(
     second: [&str; 3],
     first_run: speaking_run,
 ) -> Result<(), String> {
-    let [first_output, second_output] = [first, second].map(filter_output);
-    let first = paired_peer(first, &first_output)?;
+    let output = filter_output(&first[1..]);
+    verify_replacement(transcript, paired_peer(first, &output)?, second, first_run)
+}
+
+fn verify_replacement(
+    transcript: &str,
+    first: expected_peer<'_>,
+    second: [&str; 3],
+    first_run: speaking_run,
+) -> Result<(), String> {
+    let second_output = filter_output(&second[1..]);
     let second = paired_peer(second, &second_output)?;
     verify_session(
         transcript,
@@ -603,8 +617,7 @@ fn paired_peer<'a>(
             check_filter_text("FIRST", text, 1, filter_chunk_bytes)?;
             check_filter_text("SECOND", extra, 0, text.len())?;
             Ok(expected_peer::filter {
-                first: text,
-                second: extra,
+                chunks: [text, extra, ""],
                 output,
                 live: true,
             })
@@ -626,7 +639,9 @@ impl expected_peer<'_> {
         match self {
             Self::native => 0,
             Self::echo(..) => 1,
-            Self::filter { second, .. } => 1 + u64::from(!second.is_empty()),
+            Self::filter { chunks, .. } => {
+                chunks.iter().filter(|chunk| !chunk.is_empty()).count() as u64
+            }
         }
     }
 }
@@ -812,8 +827,7 @@ fn verify_limited_write(
     prefix: Option<usize>,
 ) -> Result<(), String> {
     let expected_peer::filter {
-        first,
-        second,
+        chunks: [first, second, _],
         output,
         live: true,
     } = expected
@@ -821,7 +835,7 @@ fn verify_limited_write(
         return Err("expected a live filter for a limited write".into());
     };
     let input = filter_hex(second);
-    let transformed = &output[first.len()..];
+    let transformed = &output[first.len()..first.len() + second.len()];
     let attempted = filter_hex(transformed);
     let record = if let Some(count) = prefix {
         // The caller has checked 0 < count < second.len() and ASCII.
@@ -836,6 +850,25 @@ fn verify_limited_write(
     };
     if lines.next().map(|(_, line)| line) != Some(record.as_str()) {
         return Err("expected the exact second write attempt and committed byte count".into());
+    }
+    Ok(())
+}
+
+fn verify_wait(
+    lines: &mut serial_lines<'_>,
+    delivery: usize,
+    committed: &str,
+) -> Result<(), String> {
+    let sequence = 2 * delivery;
+    let capacity = committed.len();
+    let output = filter_hex(committed);
+    let waiting = format!(
+        r#"{{"schema":1,"event":"kernel.ny_vessel.peer.waiting","level":"info","sequence":{sequence},"delivery_sequence":{delivery},"capacity":{capacity},"output_hex":"{output}"}}"#
+    );
+    if lines.next().map(|(_, line)| line) != Some(waiting.as_str()) {
+        return Err(format!(
+            "expected exact live filter wait after delivery {delivery}"
+        ));
     }
     Ok(())
 }
@@ -859,22 +892,23 @@ fn verify_speaking(
     }
     let deliveries = expected.deliveries();
     let attempts = deliveries.max(1);
-    let mut writes_seen = 0;
     while records.len() < 18 {
         let event = expected_events[records.len()];
         let record = read_record(lines, event)?;
         if event == "kernel.ny_vessel.peer.committed" {
-            verify_peer_write(&record, expected, writes_seen)?;
-            writes_seen += 1;
-            match run {
-                speaking_run::failed(failed_io::write) => {
-                    verify_limited_write(lines, expected, None)?
+            verify_peer_write(&record, expected, 0)?;
+            // Only the second attempt can be limited. Verify any later
+            // commit as an ordinary write with its own delivery number.
+            for index in 1..attempts as usize {
+                match (index, run) {
+                    (1, speaking_run::failed(failed_io::write)) => {
+                        verify_limited_write(lines, expected, None)?
+                    }
+                    (1, speaking_run::short_write(count)) => {
+                        verify_limited_write(lines, expected, Some(count))?
+                    }
+                    _ => verify_peer_write(&read_record(lines, event)?, expected, index)?,
                 }
-                speaking_run::short_write(count) => {
-                    verify_limited_write(lines, expected, Some(count))?
-                }
-                _ if writes_seen < attempts as usize => continue,
-                _ => {}
             }
         }
         records.push(record);
@@ -887,23 +921,20 @@ fn verify_speaking(
                 }
             }
         }
-        // The first task.entered is the speaking run. The live peer reports its
-        // first output here, before the kernel emits the deferred rite records.
+        // Live prompts follow task entry, before deferred rite records.
+        // Only the committed prefix can set the capacity of the next read.
         if records.len() == 9
             && let expected_peer::filter {
-                first,
+                chunks: [first, _, next],
                 output,
                 live: true,
-                ..
             } = expected
         {
-            let capacity = first.len();
-            let first_output = filter_hex(&output[..capacity]);
-            let waiting = format!(
-                r#"{{"schema":1,"event":"kernel.ny_vessel.peer.waiting","level":"info","sequence":2,"delivery_sequence":1,"capacity":{capacity},"output_hex":"{first_output}"}}"#
-            );
-            if lines.next().map(|(_, line)| line) != Some(waiting.as_str()) {
-                return Err("expected exact live filter wait after speaking task entry".into());
+            verify_wait(lines, 1, &output[..first.len()])?;
+            if !next.is_empty()
+                && let speaking_run::short_write(count) = run
+            {
+                verify_wait(lines, 2, &output[first.len()..first.len() + count])?;
             }
         }
     }
@@ -2069,7 +2100,7 @@ mod tests {
         rows.extend_from_slice(&live[7..live.len() - 1]);
         rows.push(r#"{"schema":1,"event":"kernel.ny_vessel.passed","level":"info","runs":7,"peer_tasks":2,"calls":40,"commits":34,"console_writes":11,"deliveries":6,"yields":2,"ny_failures":1,"patches":1,"issued_by":"ny","terminal":true,"denials":6,"revocations":1,"link_deliveries":1}"#);
         let args = ["live", "AB", "CD"];
-        let verify = |text: &str| verify_short_write_transcript(text, "AB", "CD", "1", args);
+        let verify = |text: &str| verify_short_write_transcript(text, "AB", "CD", "1", None, args);
         let control = rows.join("\n");
         verify_pair_transcript(&control, args, args).unwrap();
         assert!(verify(&control).is_err());
@@ -2080,9 +2111,10 @@ mod tests {
         assert!(verify_pair_transcript(&text, args, args).is_err());
         assert!(verify_failover_transcript(&text, "AB", args).is_err());
         assert!(verify_write_failure_transcript(&text, "AB", "CD", args).is_err());
-        assert!(verify_short_write_transcript(&text, "AB", "CE", "1", args).is_err());
+        assert!(verify_short_write_transcript(&text, "AB", "CE", "1", None, args).is_err());
         assert!(
-            verify_short_write_transcript(&text, "AB", "CD", "1", ["live", "AB", "CE"]).is_err()
+            verify_short_write_transcript(&text, "AB", "CD", "1", None, ["live", "AB", "CE"])
+                .is_err()
         );
 
         for (from, to) in [
@@ -2148,6 +2180,7 @@ mod tests {
                     "ABCDEFGHIJKLMNOP",
                     "QRSTUVWXYZ123456",
                     &n.to_string(),
+                    None,
                     args,
                 )
             };
@@ -2157,9 +2190,92 @@ mod tests {
     }
 
     #[test]
+    fn short_continue_checks_the_wait_the_new_input_and_a_fresh_replacement() {
+        let first = filter_write(2, 1, 0, 3);
+        let second = filter_write(4, 2, 3, 6);
+        let third = filter_write(6, 3, 6, 7);
+        let wait = r#"{"schema":1,"event":"kernel.ny_vessel.peer.waiting","level":"info","sequence":2,"delivery_sequence":1,"capacity":3,"output_hex":"4e4f50"}"#;
+        let again = r#"{"schema":1,"event":"kernel.ny_vessel.peer.waiting","level":"info","sequence":4,"delivery_sequence":2,"capacity":2,"output_hex":"5152"}"#;
+        let short = r#"{"schema":1,"event":"kernel.ny_vessel.peer.write_short","level":"info","sequence":4,"status":"ok","bytes":2,"input_hex":"444546","attempted_hex":"515253","output_hex":"5152","grant":37,"delivery_sequence":2}"#;
+        let mut live = filter_fixture(&first, Some(&second));
+        let ready = live[7].replace("6726", "8168");
+        live[7] = &ready;
+        live.insert(12, wait);
+        let mut rows = live[..live.len() - 30].to_vec();
+        rows.splice(7..7, [selection_prompt, selected_filter]);
+        let prompt = rows.iter().position(|row| *row == wait).unwrap() + 1;
+        rows.insert(prompt, again);
+        let attempt = rows.len() - 3;
+        rows[attempt] = short;
+        rows.insert(attempt + 1, &third);
+        rows[attempt + 2] = r#"{"schema":1,"event":"kernel.ny_vessel.exited","level":"info","sequence":7,"status":"ok","run":"peering","code":0,"returned_from_ny":false}"#;
+
+        // A second copy of the program must still accept all three bytes.
+        rows.extend([next_prompt, selected_filter]);
+        rows.extend_from_slice(&live[7..live.len() - 1]);
+        rows.push(r#"{"schema":1,"event":"kernel.ny_vessel.passed","level":"info","runs":7,"peer_tasks":2,"calls":42,"commits":36,"console_writes":12,"deliveries":7,"yields":2,"ny_failures":1,"patches":1,"issued_by":"ny","terminal":true,"denials":6,"revocations":1,"link_deliveries":1}"#);
+        let args = ["live", "ABC", "DEF"];
+        let check = |text: &str, next: Option<&str>| {
+            verify_short_write_transcript(text, "ABC", "DEF", "2", next, args)
+        };
+        let verify = |text: &str| check(text, Some("G"));
+        let text = rows.join("\r\n");
+        verify(&text).unwrap();
+        check(&text.replace(&third, &filter_write(6, 3, 6, 8)), Some("GH")).unwrap();
+        assert!(check(&text, None).is_err());
+        assert!(check(&text, Some("F")).is_err());
+        assert!(verify_pair_transcript(&text, args, args).is_err());
+        for next in ["", "GHI", "\n", "\u{7f}", "é"] {
+            assert!(check(&text, Some(next)).unwrap_err().contains("NEXT"));
+        }
+
+        for (from, to) in [
+            (r#""capacity":2"#, r#""capacity":3"#),
+            (r#""capacity":2"#, r#""capacity":1"#),
+            (r#""output_hex":"5152""#, r#""output_hex":"515253""#),
+            (r#""attempted_hex":"515253""#, r#""attempted_hex":"515254""#),
+            (r#""input_hex":"47""#, r#""input_hex":"46""#),
+            (r#""output_hex":"54""#, r#""output_hex":"53""#),
+            (r#""delivery_sequence":3"#, r#""delivery_sequence":2"#),
+            (
+                r#""sequence":7,"status":"ok","run":"peering""#,
+                r#""sequence":5,"status":"ok","run":"peering""#,
+            ),
+            (r#""calls":42"#, r#""calls":40"#),
+            (r#""commits":36"#, r#""commits":34"#),
+            (r#""console_writes":12"#, r#""console_writes":11"#),
+            (r#""deliveries":7"#, r#""deliveries":6"#),
+            (second.as_str(), short),
+        ] {
+            let changed = text.replacen(from, to, 1);
+            assert_ne!(changed, text);
+            assert!(verify(&changed).is_err(), "accepted {to}");
+        }
+        for index in [
+            prompt - 1,
+            prompt,
+            attempt,
+            attempt + 1,
+            attempt + 2,
+            attempt + 3,
+        ] {
+            let mut changed = rows.clone();
+            changed.remove(index);
+            assert!(verify(&changed.join("\n")).is_err(), "missing {index}");
+            let mut changed = rows.clone();
+            changed.insert(index, rows[index]);
+            assert!(verify(&changed.join("\n")).is_err(), "duplicate {index}");
+            let mut changed = rows.clone();
+            changed.swap(index, index + 1);
+            assert!(verify(&changed.join("\n")).is_err(), "displaced {index}");
+        }
+    }
+
+    #[test]
     fn short_write_requires_a_canonical_count_inside_the_reply() {
         let check = |first, reply, count| {
-            verify_short_write_transcript("", first, reply, count, ["getkey", "Z", ""]).unwrap_err()
+            verify_short_write_transcript("", first, reply, count, None, ["getkey", "Z", ""])
+                .unwrap_err()
         };
         for count in [
             "",
@@ -2408,8 +2524,7 @@ mod tests {
                 reject_field_mutations(
                     records,
                     expected_peer::filter {
-                        first,
-                        second,
+                        chunks: [first, second, ""],
                         output,
                         live: true,
                     },

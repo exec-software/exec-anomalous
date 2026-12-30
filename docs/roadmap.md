@@ -904,9 +904,11 @@ important state depends only on color, depth, animation, or pixels.
   and exits 1. The [failed write test](adr/0275-interrupt-a-windows-write-before-commit.md)
   records attempted output separately and checks that only the first
   write appears on the console. The [short write test](adr/0276-return-a-short-windows-write.md)
-  checks the accepted prefix and the next read capacity. Next, let the
-  next read return more input and check that ROT13 continues within
-  the smaller capacity before EOF.
+  checks the accepted prefix and the next read capacity.
+  [Continued input](adr/0277-read-after-a-short-windows-write.md)
+  now reaches the same program within that capacity. Next, exercise
+  repeated live reads and writes without fixing the number of deliveries
+  in the launch profile.
 - Terminate IA-32 execution plus 32-bit Win32 ABI pointer widths, handles,
   and calling conventions in a user-space compatibility veil that translates
   into x86-64 native rites.

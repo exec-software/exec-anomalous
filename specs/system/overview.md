@@ -635,7 +635,10 @@ not a fallback.
   Its attempted bytes remain separate from committed console output.
   [ADR 0276](../../docs/adr/0276-return-a-short-windows-write.md)
   also permits a successful second write of a strict prefix. The next
-  read must request exactly the committed byte count before EOF.
+  read must request exactly the committed byte count.
+  [ADR 0277](../../docs/adr/0277-read-after-a-short-windows-write.md)
+  permits one more delivery within that capacity. Check the final
+  read against the last write before EOF.
   General image admission and dynamic library loading remain open.
 
 Credit Apple and the Darwin contributors, the Android Open Source Project, and

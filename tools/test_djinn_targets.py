@@ -53,11 +53,13 @@ class target_tests(unittest.TestCase):
             "windows-x64-failover",
             "windows-x64-write-failure",
             "windows-x64-short-write",
+            "windows-x64-short-continue",
             "windows-x64-pair-smoke",
             "windows-x64-recover-smoke",
             "windows-x64-failover-smoke",
             "windows-x64-write-failure-smoke",
             "windows-x64-short-write-smoke",
+            "windows-x64-short-continue-smoke",
             "windows-x64-selectable-image",
             "windows-x64-selectable-launch",
             "windows-x64-selectable-smoke",
@@ -483,6 +485,35 @@ class target_tests(unittest.TestCase):
             invalid.append((*paths, first, reply, "1", "getkey", "Z"))
         for mode, text in (("other", "A"), ("getkey", "AB"), ("live", "x" * 17)):
             invalid.append((*paths, "AB", "CD", "1", mode, text))
+        for args in invalid:
+            self.process.reset_mock()
+            self.assertEqual(self.invoke(name, *args), 2)
+            self.process.assert_not_called()
+
+    def test_windows_short_continue_bounds_the_next_input_by_the_commit(self):
+        name = "windows-x64-short-continue"
+        script = "tools/windows-x64/selectable.sh"
+        self.assertEqual(self.invoke(name + "-smoke", "extra"), 2)
+        self.process.assert_not_called()
+        self.assertEqual(self.invoke(name + "-smoke"), 0)
+        self.assertEqual(self.commands(), [(script, "short-continue-smoke")])
+        paths = ("guest image", "GetKey x64.exe", "my filter.exe")
+        good = (*paths, "AB", "CD", "1", "E", "getkey", "Z")
+        for args in (
+            good,
+            (*paths, "Hello, ", "Ny!", "2", " ", "live", "Reset"),
+            (*paths, "A" * 16, "B" * 16, "15", "C" * 15, "rot13", "X" * 32),
+        ):
+            self.process.reset_mock()
+            self.assertEqual(self.invoke(name, *args), 0)
+            self.assertEqual(self.commands(), [(script, "short-continue", *args)])
+        invalid = [(), good[:-1], (*good, "extra")]
+        for index in range(len(good)):
+            invalid.append((*good[:index], "", *good[index + 1 :]))
+        for count in ("0", "2", "3", "01", "-1", "+1", " 1", "１", "9" * 5000):
+            invalid.append((*paths, "AB", "CD", count, "E", "getkey", "Z"))
+        for text in ("EF", "ø", "\n", "\x7f", "\t", " " * 16):
+            invalid.append((*paths, "AB", "CD", "1", text, "getkey", "Z"))
         for args in invalid:
             self.process.reset_mock()
             self.assertEqual(self.invoke(name, *args), 2)

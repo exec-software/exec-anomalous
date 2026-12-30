@@ -658,6 +658,7 @@ pub(super) fn verify_absent(symbols: &str, bytes: &[u8]) -> Result<(), String> {
         b"ny_vessel_console_rejection_failed",
         b"ny_vessel_short_write_",
         b"ny_vessel_peer_live_required",
+        b"ny_vessel_peer_input_early",
     ] {
         if count_subslice(bytes, marker) != 0 {
             return Err("normal kernel contains Ny vessel test data".into());
@@ -718,6 +719,7 @@ mod tests {
             b"ny_vessel_console_rejection_failed",
             b"ny_vessel_console_commit_changed",
             b"ny_vessel_peer_live_required",
+            b"ny_vessel_peer_input_early",
             b"xxSetConsoleMode\0yyGetStdHandle\0zzKERNEL32.dll\0",
         ] {
             assert!(verify_absent("", marker).is_err());

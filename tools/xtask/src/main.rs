@@ -2414,13 +2414,25 @@ fn run() -> Result<(), String> {
                 ],
             );
         }
-        Some("verify-ny-short-write-transcript") => {
+        Some(
+            command @ ("verify-ny-short-write-transcript" | "verify-ny-short-continue-transcript"),
+        ) => {
             let mut arguments = env::args_os().skip(2);
-            let usage = "verify-ny-short-write-transcript requires PATH FIRST_TEXT REPLY COUNT MODE TEXT EXTRA";
+            let continuing = command == "verify-ny-short-continue-transcript";
+            let usage = if continuing {
+                "verify-ny-short-continue-transcript requires PATH FIRST REPLY COUNT NEXT MODE TEXT CONTINUATION"
+            } else {
+                "verify-ny-short-write-transcript requires PATH FIRST_TEXT REPLY COUNT MODE TEXT EXTRA"
+            };
             let path = arguments.next().map(PathBuf::from).ok_or(usage)?;
             let fields = arguments.collect::<Vec<_>>();
-            let [first_text, reply, count, mode, text, extra] = fields.as_slice() else {
+            let [first_text, reply, count, next @ .., mode, text, extra] = fields.as_slice() else {
                 return Err(usage.into());
+            };
+            let next = match (continuing, next) {
+                (true, [text]) => Some(text.to_str().ok_or(usage)?),
+                (false, []) => None,
+                _ => return Err(usage.into()),
             };
             let transcript = proof_input::transcript(path).map_err(|error| error.to_string())?;
             return ny_vessel_smoke::verify_short_write_transcript(
@@ -2428,6 +2440,7 @@ fn run() -> Result<(), String> {
                 first_text.to_str().ok_or(usage)?,
                 reply.to_str().ok_or(usage)?,
                 count.to_str().ok_or(usage)?,
+                next,
                 [
                     mode.to_str().ok_or(usage)?,
                     text.to_str().ok_or(usage)?,
