@@ -367,6 +367,9 @@ Anomalous. [ADR 0000](0000-adr-process.md) defines the process and statuses.
 - [0359 — Widen queued framebuffer transfers](0359-widen-queued-framebuffer-transfers.md) — Transfer eight pixels in three aligned 64-bit words on Q35 and verify every visible byte.
 - [0366 — Protect Bionic's libc globals](0366-protect-bionic-libc-globals.md) — Follow one thread through three protection changes inside its named BSS.
 - [0367 — Recheck Bionic's thread identity](0367-recheck-bionic-thread-identity.md) — Bind both post-initialization queries to the registered thread and stop at the one-page allocation.
+- [0368 — Run a returning Darwin C main](0368-run-a-returning-darwin-c-main.md) — Let the runtime call C, capture one bounded write and check the return to the exit shim.
+- [0369 — Select hosted Radeon readback before launch](0369-select-hosted-radeon-readback-before-launch.md) — Keep strict copy modes and allow explicit OpenGL selection after a clean profile refusal.
+- [0372 — Expand the reviewed console map](0372-expand-the-reviewed-console-map.md) — Accepted a third fixed post-boot memory layout with a larger stack and a separate whole-file limit.
 
 ### Decision numbers in earlier branches
 

@@ -10,6 +10,7 @@ pub(super) struct vessel_layout {
     pub(super) code_pages: u64,
     pub(super) state_pages: u64,
     arena_pages: u64,
+    pub(super) stack_pages: u64,
 }
 
 impl vessel_layout {
@@ -17,12 +18,21 @@ impl vessel_layout {
         code_pages: 2,
         state_pages: 1,
         arena_pages: 1,
+        stack_pages: 1,
     };
     #[cfg(any(test, feature = "ny_console_loader_test"))]
     pub(super) const large: Self = Self {
         code_pages: 8,
         state_pages: 2,
         arena_pages: 4,
+        stack_pages: 1,
+    };
+    #[cfg(any(test, feature = "ny_console_loader_test"))]
+    pub(super) const expanded: Self = Self {
+        code_pages: 32,
+        state_pages: 160,
+        arena_pages: 64,
+        stack_pages: 16,
     };
 
     pub(super) fn from_magic(magic: u64) -> Result<Self, &'static str> {
@@ -30,6 +40,8 @@ impl vessel_layout {
             0x4e59_5f56_4553_5331 => Ok(Self::compact),
             #[cfg(any(test, feature = "ny_console_loader_test"))]
             0x4e59_5f56_4553_5332 => Ok(Self::large),
+            #[cfg(any(test, feature = "ny_console_loader_test"))]
+            0x4e59_5f56_4553_5333 => Ok(Self::expanded),
             _ => Err("ny_vessel_header_magic_invalid"),
         }
     }
@@ -47,6 +59,10 @@ impl vessel_layout {
         self.state_pages + self.arena_pages + 1
     }
 
+    pub(super) const fn stack_top(self, stack_base: u64) -> u64 {
+        stack_base + self.stack_pages * page_size
+    }
+
     pub(super) fn valid_mode_cell(self, address: u64) -> bool {
         // Startup always puts the mode cell in the first state page.
         let base = self.writable_address();
@@ -60,13 +76,14 @@ mod tests {
 
     #[test]
     fn checks_each_map_independently_of_payload_size() {
-        for (tag, layout, state, arena, mailbox) in [
+        for (tag, layout, state, arena, mailbox, stack_bytes) in [
             (
                 0x4e59_5f56_4553_5331,
                 vessel_layout::compact,
                 0x3000,
                 0x4000,
                 0x5000,
+                0x1000,
             ),
             (
                 0x4e59_5f56_4553_5332,
@@ -74,6 +91,15 @@ mod tests {
                 0x9000,
                 0xb000,
                 0xf000,
+                0x1000,
+            ),
+            (
+                0x4e59_5f56_4553_5333,
+                vessel_layout::expanded,
+                0x21000,
+                0xc1000,
+                0x101000,
+                0x10000,
             ),
         ] {
             let start = user_window_address + state;
@@ -88,6 +114,11 @@ mod tests {
                 start + layout.writable_pages() * page_size,
                 user_window_address + mailbox + page_size
             );
+            // With all 16 snapshot pages present, the stack and both guards
+            // must still fit the single 512-leaf branch owned by the task.
+            let stack = layout.mailbox_address() + (1 + 16 + 1) * page_size;
+            assert_eq!(layout.stack_top(stack), stack + stack_bytes);
+            assert!(layout.stack_top(stack) + page_size <= user_window_address + 512 * page_size);
             assert!(layout.valid_mode_cell(start));
             assert!(layout.valid_mode_cell(start + 4088));
             for addr in [
@@ -100,6 +131,6 @@ mod tests {
                 assert!(!layout.valid_mode_cell(addr));
             }
         }
-        assert!(vessel_layout::from_magic(0x4e59_5f56_4553_5333).is_err());
+        assert!(vessel_layout::from_magic(0x4e59_5f56_4553_5334).is_err());
     }
 }

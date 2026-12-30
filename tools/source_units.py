@@ -41,7 +41,7 @@ UNITS = {
     "eidolon": unit("7d87b41978b850c72488db1fdcb424e3762e4f7b", "v1-rc.1", True),
     "oculus": unit("e342b65be6199bb135db89a8538a6086b6b059e3", "v1-rc.1", True),
     "vessels/cleanup": unit("aca96c4455038b35df35363b25922cae7e92fce1", "v1-rc.1", False),
-    "vesper/radeon": unit("895f1fbe3aa1b33f87f3ec4cec582b4d99594469", "v1-rc.10", False),
+    "vesper/radeon": unit("97f3facd238ed0bfc3003f5d815281db735944e5", "v1-rc.11", False),
     "vesper/edid": unit("0b0fcbd1b4465c3fd26ae667af8aa30c1f9d7d1e", "v1-rc.1", False),
     "vessels/atoma": unit("a4855a3a341368fe4b8c667eeb46d1573841e2d4", "v1-rc.1", False),
     "rite/covenant-plan": unit("5564a8fc3f5db22d84c20db6a4c220ff3efa2808", "v1-rc.1", False),
@@ -58,7 +58,7 @@ UNITS = {
     "crates/document-protocol": unit("1dcd0934a432a27034507932db12d0968e4d5183", "v1-rc.1", True),
     "crates/editor-contract": unit("82668bd8495b3ffb3b30397d9ad78a4cc2c6de79", "v1-rc.1", True),
     "crates/elf-adapter": unit("36a6c808fd56de542ca050040617d95107aacd5b", "v1-rc.1", True),
-    "crates/macho-adapter": unit("6adc97c6700606a3ca9848e302c12ba031b5fca9", "v1-rc.4", True),
+    "crates/macho-adapter": unit("bbdab3bcdc2cea1c1fe5839719d1a082c5200e1a", "v1-rc.5", True),
     "crates/native-runtime": unit("e87ae9e5098214640ce930055f8fccd0bef1cb9c", "v1-rc.1", True),
     "crates/program-executor": unit("f435f044c42543aacfc8cce5c7ea88701ee5e2ee", "v1-rc.1", True),
     "crates/program-flow": unit("13dc368b237f6973f5359ed127d22f481c56eacc", "v1-rc.1", True),
@@ -67,7 +67,7 @@ UNITS = {
     "crates/session": unit("60234de27f5c57df37dbb6d8743f479831da8e39", "v1-rc.1", True),
     "crates/veil-protocol": unit("c958b407341bb0b73374be5add96fc24f36c81aa", "v1-rc.1", True),
     "crates/window-surface": unit("0c33515c4a3a7d282a05805ff02265f304731393", "v1-rc.1", True),
-    "vessels/darwin-veil": unit("321999e9ec04a32c478c12a4feb7c7ff2a7a5ba8", "v1-rc.3", True),
+    "vessels/darwin-veil": unit("31c4b742bfe8675fec6a3765b21cffabd4b609a1", "v1-rc.4", True),
     "vessels/elf-loader": unit("a891fcabe9988ae05ca7ae8a7d5923c3f15b05d6", "v1-rc.1", True),
     "vessels/linux-client": unit("8e75097a45b4eeb433ef765753fa0e228c682412", "v1-rc.1", True),
     "vessels/linux-veil": unit("a1d82609b302eb46dcc8fc2ab564d923222e4738", "v1-rc.8", True),
@@ -91,7 +91,7 @@ UNITS = {
         "0f3c378689a6c57c35558df549af2d7d44f646f1", "v1-rc.1", True
     ),
     "vessels/ny-probe": unit("afb3c58decf8d1e297b2774e51fcf168cbaafa6d", "v1-rc.1", True),
-    "vessels/ny-vessel": unit("5c64ec041aa8e7bae878f9b207f40f59a0f746a3", "v1-rc.1", True),
+    "vessels/ny-vessel": unit("12a7ab669c9357ac46f907dbdef0cb810af482fe", "v1-rc.1", True),
     "vessels/semantic-surface-consumer": unit(
         "2532af3aab953b96bd264a86a95b3622eef9e762", "v1-rc.1", True
     ),
@@ -115,7 +115,7 @@ UNITS = {
     "tools/windows-x64": unit("922a25c42ecd379f3921da2ad6846f41ed09176c", "v1-rc.10", True),
     "tools/lambda-gestures": unit("d317ab4ac425f46c51895a621ac4b0097bbf21a7", "v1-rc.2", True),
     "assets/frames": unit("c82f5c85d08633f5013644f3d11c851b36763cfe", "v1-rc.1", True),
-    "grimoire/darwin": unit("93e2377574ffc3664dea39d24b6873d5b6e8182c", "v1-rc.6", True),
+    "grimoire/darwin": unit("8cd88102d9f132937c26bdab2eb15c2213c7ec14", "v1-rc.7", True),
     # Guest projects that predate the gigarepo naming scheme. Both are pinned
     # from the repositories their consumers already reference, so `repo` names
     # each one rather than deriving it from the mount path. See ADR 0284.

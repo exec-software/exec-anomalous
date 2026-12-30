@@ -1,11 +1,9 @@
 //! Receive one bounded sequence of reviewed console applications. Only the
 //! catalog is linked into the kernel. Each task gets a separate user root.
 use super::super::ny_console_load::{
-    max_file_bytes, receive, receive_count, receive_input, validate_catalog,
+    catalog_limits, max_input_bytes, receive, receive_count, receive_input, validate_catalog,
 };
 use super::*;
-
-const source_pages: u64 = (max_file_bytes as u64).div_ceil(page_size);
 
 unsafe extern "C" {
     static kernel_rodata_start: u8;
@@ -36,7 +34,10 @@ pub(super) fn run(
     initial: frame_accounting,
 ) -> Result<(), &'static str> {
     let catalog = catalog()?;
-    let approved = validate_catalog(catalog)?;
+    let catalog_limits {
+        approved,
+        max_file_bytes,
+    } = validate_catalog(catalog)?;
     writeln!(
         serial,
         r#"{{"schema":1,"event":"kernel.console_loader.ready","level":"info","transport":"com1","approved":{approved},"max_programs":8,"max_file_bytes":{max_file_bytes}}}"#
@@ -49,7 +50,14 @@ pub(super) fn run(
             serial,
             r#"{{"schema":1,"event":"kernel.console_loader.request","level":"info","index":{index}}}"#
         ).map_err(|_| "console_loader_report")?;
-        let (mut header, space) = prepare(allocator, kernel_cr3, serial, catalog, index)?;
+        let (mut header, space) = prepare(
+            allocator,
+            kernel_cr3,
+            serial,
+            catalog,
+            index,
+            max_file_bytes,
+        )?;
         console_ready(serial, &header)?;
         // run_once also reports the deliveries its peer observed; a console
         // launch has no peer, so the count is not read here.
@@ -79,6 +87,7 @@ pub(super) const input_tag: u64 = 0x3150_4e49_0000_0000;
 const _: () = {
     assert!(vessel_layout::compact.mailbox_address() + page_size == 0x6000_0000_6000);
     assert!(vessel_layout::large.mailbox_address() + page_size == 0x6000_0001_0000);
+    assert!(vessel_layout::expanded.mailbox_address() + page_size == 0x6000_0010_2000);
 };
 
 pub(super) fn extra_pages(input: Option<&[u8]>) -> u64 {
@@ -94,7 +103,8 @@ pub(super) unsafe fn populate(
     layout: vessel_layout,
 ) -> Result<(), &'static str> {
     let start = layout.writable_pages() * page_size;
-    if data.len() > max_file_bytes || writable.length != start + extra_pages(Some(data)) * page_size
+    if data.len() > max_input_bytes
+        || writable.length != start + extra_pages(Some(data)) * page_size
     {
         return Err("console_input_extent");
     }
@@ -112,9 +122,13 @@ pub(super) unsafe fn populate(
 /// supervisor buffer. A refused transfer must restore the frame ledger.
 fn with_source<T>(
     allocator: &mut frame_allocator<'_>,
+    capacity: usize,
     consume: impl FnOnce(&mut frame_allocator<'_>, &mut [u8]) -> Result<T, &'static str>,
 ) -> Result<T, &'static str> {
     let initial = allocator.accounting();
+    // The catalog determines the executable lease before any frame arrives.
+    // Snapshot delivery always gets its own smaller lease.
+    let source_pages = (capacity as u64).div_ceil(page_size);
     let mut lease = allocate_pages(allocator, source_pages, "console_loader_source_allocation")?;
     let result = (|| {
         let range = lease
@@ -122,9 +136,8 @@ fn with_source<T>(
             .filter(|r| r.length == source_pages * page_size)
             .ok_or("console_loader_source_extent")?;
         // SAFETY: No user mappings refer to this exclusive zeroed lease.
-        // Its checked pages cover the entire fixed receive capacity.
-        let buffer =
-            unsafe { core::slice::from_raw_parts_mut(range.base as *mut u8, max_file_bytes) };
+        // Its checked pages cover the entire requested receive capacity.
+        let buffer = unsafe { core::slice::from_raw_parts_mut(range.base as *mut u8, capacity) };
         consume(allocator, buffer)
     })();
     // SAFETY: The callback is finished and all its source borrows have ended.
@@ -149,9 +162,11 @@ fn prepare(
     serial: &mut serial_port,
     catalog: &[u8],
     index: usize,
+    max_file_bytes: usize,
 ) -> Result<(vessel_header, task_space), &'static str> {
     let (header, space, input_bytes, digest, snapshot) = with_source(
         allocator,
+        max_file_bytes,
         |allocator, buffer| {
             let file = receive(catalog, buffer, |part| serial.receive_raw(part))?;
             let header = checked_header(file.words, file.rx.len(), profile::standard)?;
@@ -170,10 +185,10 @@ fn prepare(
                 // Ask for data only once the complete ELF has matched a trusted
                 // catalog record. The sender checks both the index and digest.
                 write!(serial,
-                    r#"{{"schema":1,"event":"kernel.console_loader.input_requested","level":"info","index":{index},"max_bytes":{max_file_bytes},"recipient":""#
+                    r#"{{"schema":1,"event":"kernel.console_loader.input_requested","level":"info","index":{index},"max_bytes":{max_input_bytes},"recipient":""#
                 ).map_err(|_| "console_loader_report")?;
                 finish_digest(serial, &file.digest)?;
-                with_source(allocator, |allocator, buffer| {
+                with_source(allocator, max_input_bytes, |allocator, buffer| {
                     let input = receive_input(index, &file.digest, buffer, |part| {
                         serial.receive_raw(part)
                     })?;

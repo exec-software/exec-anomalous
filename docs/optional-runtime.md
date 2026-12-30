@@ -270,6 +270,50 @@ constant, a failed write to descriptor -1, a retry to stdout and
 [ADR 0314](adr/0314-discover-darwin-images-at-boot.md) explains the
 bounded loader and the distinction between file identity and trust.
 
+## Returning from Darwin C main
+
+The [Dimension example](https://github.com/exec-software/exec-anomalous-dimension/blob/a4b7c34db09958044ef1ae6564895294d3ca9e0b/code/tests/darwin_main.c)
+calls `write` once and returns from `int main(void)`. The runtime runs both
+initializers, calls C and forwards the result to `_exit`. The program
+prints `Hello, Darwin!` followed by a newline.
+
+Start with the [C11 environment](#darwin-c-consumer) and install `jq`.
+Use a clean Dimension checkout. From the Anomalous root, select the
+tested kit revision and run its guest check.
+
+```sh
+git -C "$ANOMALOUS_DARWIN_DIMENSION" fetch origin a4b7c34db09958044ef1ae6564895294d3ca9e0b
+git -C "$ANOMALOUS_DARWIN_DIMENSION" checkout --detach a4b7c34db09958044ef1ae6564895294d3ca9e0b
+ANOMALOUS_ROOT="$PWD" make -C "$ANOMALOUS_DARWIN_DIMENSION" darwin-main-guest
+```
+
+The harness compiles the C object, checks that its only import is
+`_write`, links it with the runtime and verifies both 96 and 320 MiB
+boots. In `build/qemu_darwin_discovery_external_96M.log`, look for
+a 15-byte `write`, a `returned` record with two distinct return
+addresses, then a zero exit status. The `runtime` record must report
+`c11-main` and zero errno on both observations. The harness also rejects
+a mismatched executable and an attempt to replay this as a startup log.
+
+To keep an executable of your own, compile a freestanding C object
+using the [runtime build instructions](https://github.com/exec-software/exec-anomalous-grimoire-darwin/blob/8cd88102d9f132937c26bdab2eb15c2213c7ec14/readme.md#link-a-returning-c-main).
+Set `object` to its absolute path. Run these commands from Anomalous.
+
+```sh
+make -C grimoire/darwin link-main CLIENT_OBJECT="$object" OUT="$PWD/build/darwin-main" \
+    NILCOMPILER="$PWD/runtime/nilcompiler" NILASSEMBLER="$ANOMALOUS_DARWIN_NILASSEMBLER"
+program="$PWD/build/darwin-main/consumer.macho"
+./djinn run -- darwin-discovery-run "$program"
+./djinn run -- verify-darwin-discovery-log "$program" build/qemu_darwin_discovery_external_96M.log
+```
+
+Use one static constant array containing 1 to 256 output bytes plus a
+trailing NUL. Write the entire payload to descriptor 1, excluding the
+terminator, and return zero. This test supplies no arguments, environment
+or general libc. Use only programs you intend to execute.
+[ADR 0368](adr/0368-run-a-returning-darwin-c-main.md) describes the
+two stack observations and the limits of the check.
+
 ## Uniscreen guest
 
 Run `./setup.sh --components` to initialize the workspace with the
@@ -468,6 +512,26 @@ above plus the libdrm and libdrm_amdgpu development packages. Mesa must
 expose the EGL device's render node, `GL_EXT_memory_object` and
 `GL_EXT_memory_object_fd`. Run as a normal user with access to that
 render node and the PCI identification words in sysfs.
+
+Inspect the active EGL device without building a guest or submitting a copy.
+The first command checks the cleanup path with simulated EGL. The second
+opens a temporary surfaceless context and uses a read-only render descriptor.
+
+```sh
+./djinn run -- vesper-sdma-smoke
+./djinn run -- vesper-sdma-probe
+```
+
+Exit 0 means the profile is eligible for an attempt. Exit 3 means the
+profile was refused and resources were released. For example,
+`pci_subsystem_unavailable` indicates an all-ones live PCI subsystem word.
+An earlier Linux enumeration cannot substitute for that word.
+
+Use `./djinn run -- uniscreen-sdma-prefer-run` for an opt-in launch.
+A clean refusal selects ordinary OpenGL readback. Collection and cleanup
+errors stop the launch. An eligible result selects SDM1 and the new renderer
+rechecks its own device. There is no retry after selection. Both strict
+launchers still require their requested SDMA mode.
 
 ```sh
 ./djinn run -- uniscreen-sdma-smoke
