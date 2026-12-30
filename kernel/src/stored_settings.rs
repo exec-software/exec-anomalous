@@ -49,6 +49,14 @@
 //! that there is no signature primitive in this kernel.
 //!
 //! [ADR 0371]: ../../docs/adr/0371-a-grant-that-refuses-itself.md
+//!
+//! # Detecting a torn write is not surviving one
+//!
+//! A record says whether it is intact. It cannot say what to fall back on when
+//! it is not: that needs a second copy and an order to write them in, which is
+//! [`crate::settings_slots`]. The sequence number here is what that module
+//! reads to tell two copies apart, which is why it is in the header rather
+//! than beside it.
 
 use crate::arch::internet_checksum;
 
@@ -58,8 +66,8 @@ pub(crate) const format_version: u16 = 1;
 /// How a record announces itself.
 pub(crate) const magic: [u8; 4] = *b"ANOs";
 
-/// Magic, version, body length, sum.
-pub(crate) const header_bytes: usize = 4 + 2 + 2 + 2;
+/// Magic, version, body length, sum, sequence.
+pub(crate) const header_bytes: usize = 4 + 2 + 2 + 2 + 8;
 
 /// The most body a record carries.
 ///
@@ -98,6 +106,24 @@ pub(crate) const fn unreadable_named(why: unreadable) -> &'static str {
     }
 }
 
+/// A record that read correctly.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) struct record<'a> {
+    pub(crate) body: &'a [u8],
+    /// Which write this was. Higher is later.
+    ///
+    /// **It lives in the header, under the sum.** Outside it, a torn write
+    /// could corrupt the sequence without anything noticing, and a reader
+    /// choosing between two copies would choose the wrong one while every
+    /// check it made said the record was fine.
+    ///
+    /// Sixty-four bits because a counter that cannot wrap in the lifetime of
+    /// the hardware is simpler than arithmetic that handles wrapping, and that
+    /// arithmetic is famously easy to get wrong. At one write a second this
+    /// outlasts the sun.
+    pub(crate) sequence: u64,
+}
+
 /// What was found where settings are kept.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum what_is_there<'a> {
@@ -106,7 +132,7 @@ pub(crate) enum what_is_there<'a> {
     /// Written, and wrong.
     unreadable(unreadable),
     /// The body, framed correctly, from a format this kernel knows.
-    settings(&'a [u8]),
+    settings(record<'a>),
 }
 
 /// Whether every byte is zero.
@@ -162,14 +188,19 @@ pub(crate) fn what_was_found(region: &[u8]) -> what_is_there<'_> {
         return what_is_there::unreadable(unreadable::the_sum_disagrees);
     }
 
-    what_is_there::settings(&region[header_bytes..header_bytes + claimed])
+    let mut sequence = [0u8; 8];
+    sequence.copy_from_slice(&region[10..18]);
+    what_is_there::settings(record {
+        body: &region[header_bytes..header_bytes + claimed],
+        sequence: u64::from_be_bytes(sequence),
+    })
 }
 
 /// Frame a body into `into`, and say how many bytes were written.
 ///
 /// Refuses a body that will not fit rather than writing a shortened one: half
 /// of what the owner decided is not a smaller version of it.
-pub(crate) fn frame(body: &[u8], into: &mut [u8]) -> Option<usize> {
+pub(crate) fn frame(body: &[u8], sequence: u64, into: &mut [u8]) -> Option<usize> {
     if body.len() > body_bytes_at_most {
         return None;
     }
@@ -181,6 +212,7 @@ pub(crate) fn frame(body: &[u8], into: &mut [u8]) -> Option<usize> {
     into[4..6].copy_from_slice(&format_version.to_be_bytes());
     into[6..8].copy_from_slice(&(body.len() as u16).to_be_bytes());
     into[8..10].copy_from_slice(&[0, 0]);
+    into[10..18].copy_from_slice(&sequence.to_be_bytes());
     into[header_bytes..total].copy_from_slice(body);
     let sum = internet_checksum::checksum(&into[..total]);
     into[8..10].copy_from_slice(&sum.to_be_bytes());
@@ -192,9 +224,20 @@ mod tests {
     use super::*;
 
     fn framed(body: &[u8]) -> [u8; 512] {
+        framed_as(body, 0)
+    }
+
+    fn framed_as(body: &[u8], sequence: u64) -> [u8; 512] {
         let mut region = [0u8; 512];
-        frame(body, &mut region).expect("a body that fits");
+        frame(body, sequence, &mut region).expect("a body that fits");
         region
+    }
+
+    fn body_of(found: what_is_there<'_>) -> &[u8] {
+        match found {
+            what_is_there::settings(record { body, .. }) => body,
+            other => panic!("expected settings, found {other:?}"),
+        }
     }
 
     #[test]
@@ -202,7 +245,10 @@ mod tests {
         let region = framed(b"the owner decided this");
         assert_eq!(
             what_was_found(&region),
-            what_is_there::settings(b"the owner decided this")
+            what_is_there::settings(record {
+                body: b"the owner decided this",
+                sequence: 0
+            })
         );
     }
 
@@ -247,7 +293,10 @@ mod tests {
         }
         assert_eq!(
             what_was_found(&region),
-            what_is_there::settings(b"new and short")
+            what_is_there::settings(record {
+                body: b"new and short",
+                sequence: 0
+            })
         );
     }
 
@@ -286,7 +335,13 @@ mod tests {
         old[header_bytes..header_bytes + 5].copy_from_slice(b"early");
         let sum = internet_checksum::checksum(&old[..header_bytes + 5]);
         old[8..10].copy_from_slice(&sum.to_be_bytes());
-        assert_eq!(what_was_found(&old), what_is_there::settings(b"early"));
+        assert_eq!(
+            what_was_found(&old),
+            what_is_there::settings(record {
+                body: b"early",
+                sequence: 0
+            })
+        );
     }
 
     #[test]
@@ -335,15 +390,47 @@ mod tests {
     #[test]
     fn the_header_is_under_the_sum_too() {
         // Except the sum's own field, which cannot be.
-        for at in [0, 1, 2, 3, 4, 5, 6, 7] {
+        // Bytes 8 and 9 are the sum itself and cannot be under it. Everything
+        // else in the header is, the sequence included -- see `record`.
+        for at in [0, 1, 2, 3, 4, 5, 6, 7, 10, 11, 12, 13, 14, 15, 16, 17] {
             let mut torn = framed(b"body");
             torn[at] ^= 0x01;
             assert_ne!(
                 what_was_found(&torn),
-                what_is_there::settings(b"body"),
+                what_is_there::settings(record {
+                    body: b"body",
+                    sequence: 0
+                }),
                 "a flipped bit at header byte {at} was accepted"
             );
         }
+    }
+
+    #[test]
+    fn the_sequence_round_trips() {
+        for sequence in [0, 1, 7, u64::MAX / 2, u64::MAX] {
+            let region = framed_as(b"body", sequence);
+            assert_eq!(
+                what_was_found(&region),
+                what_is_there::settings(record {
+                    body: b"body",
+                    sequence
+                })
+            );
+        }
+    }
+
+    #[test]
+    fn two_records_differing_only_in_sequence_differ() {
+        // What `settings_slots` leans on: the body alone cannot say which copy
+        // is later, so the sequence has to be readable and has to differ.
+        let first = framed_as(b"same body", 4);
+        let second = framed_as(b"same body", 5);
+        assert_ne!(what_was_found(&first), what_was_found(&second));
+        assert_eq!(
+            body_of(what_was_found(&first)),
+            body_of(what_was_found(&second))
+        );
     }
 
     #[test]
@@ -351,7 +438,7 @@ mod tests {
         // Half of what the owner decided is not a smaller version of it.
         let too_much = [7u8; body_bytes_at_most + 1];
         let mut region = [0u8; 512];
-        assert_eq!(frame(&too_much, &mut region), None);
+        assert_eq!(frame(&too_much, 0, &mut region), None);
         // And nothing was written on the way to refusing.
         assert!(is_blank(&region), "a refused frame still wrote something");
     }
@@ -359,7 +446,7 @@ mod tests {
     #[test]
     fn framing_into_too_small_a_place_is_refused() {
         let mut tiny = [0u8; 8];
-        assert_eq!(frame(b"body", &mut tiny), None);
+        assert_eq!(frame(b"body", 0, &mut tiny), None);
         assert!(is_blank(&tiny));
     }
 
@@ -368,7 +455,13 @@ mod tests {
         // "The owner decided nothing in particular" is a decision, and a
         // different one from "this machine has never been set up".
         let region = framed(b"");
-        assert_eq!(what_was_found(&region), what_is_there::settings(b""));
+        assert_eq!(
+            what_was_found(&region),
+            what_is_there::settings(record {
+                body: b"",
+                sequence: 0
+            })
+        );
         assert_ne!(what_was_found(&region), what_is_there::nothing);
     }
 
@@ -376,7 +469,13 @@ mod tests {
     fn the_largest_body_that_fits_round_trips() {
         let full = [0xa5u8; body_bytes_at_most];
         let region = framed(&full);
-        assert_eq!(what_was_found(&region), what_is_there::settings(&full));
+        assert_eq!(
+            what_was_found(&region),
+            what_is_there::settings(record {
+                body: &full,
+                sequence: 0
+            })
+        );
     }
 
     #[test]

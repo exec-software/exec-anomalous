@@ -377,6 +377,7 @@ Anomalous. [ADR 0000](0000-adr-process.md) defines the process and statuses.
 - [0375 — Resume a Darwin caller after each write](0375-resume-a-darwin-caller-after-each-write.md) — Check each call, the combined output and the final return across up to eight writes.
 - [0376 — Preview Ember tide within the workspace budget](0376-preview-ember-tide-within-the-workspace-budget.md) — Preview three palettes, scrub the active phase and keep the static guest within 256 KiB.
 - [0378 — Absent, unreadable, and empty](0378-absent-unreadable-and-empty.md) — Accepted a framed settings record whose read answers three ways, because collapsing unreadable into absent is how a machine comes up with the wrong rules and nothing says so; reaches no device and freezes no disk format.
+- [0379 — Two copies, and an order to write them in](0379-two-copies-and-an-order.md) — Accepted a pair of records and the rule that a write goes to the copy not in use, because overwriting the copy you just read is the obvious implementation and the one that loses settings; surviving on one copy is reported rather than silent.
 
 ### Decision numbers in earlier branches
 
