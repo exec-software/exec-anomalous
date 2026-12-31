@@ -235,7 +235,13 @@ fn verify_live_transcript(transcript: &str) -> Result<(), String> {
 }
 
 pub(super) fn verify_transcript(transcript: &str) -> Result<(), String> {
-    verify_records(transcript, expected_peer::native, &[], false)
+    let mut lines = transcript.lines().collect::<Vec<_>>();
+    let absent = lines
+        .get(5)
+        .ok_or("Ny vessel omitted the network device record")?;
+    network_device_smoke::verify_absent_device(absent)?;
+    lines.remove(5);
+    verify_records(&lines.join("\n"), expected_peer::native, &[], false)
 }
 
 /// The caller supplies the injected byte and expected exit independently.
@@ -1293,8 +1299,28 @@ mod tests {
     #[test]
     fn accepts_all_six_runs_and_serial_line_endings() {
         let records = fixture();
-        verify_transcript(&records.join("\n")).unwrap();
-        verify_transcript(&records.join("\r\n")).unwrap();
+        verify_native_fixture(&records, "\n").unwrap();
+        verify_native_fixture(&records, "\r\n").unwrap();
+    }
+
+    fn verify_native_fixture(records: &[&str], separator: &str) -> Result<(), String> {
+        let mut records = records.to_vec();
+        records.insert(5, network_device_smoke::absent_device);
+        verify_transcript(&records.join(separator))
+    }
+
+    #[test]
+    fn rejects_an_absent_or_changed_network_record() {
+        let original = fixture();
+        assert!(verify_transcript(&original.join("\n")).is_err());
+        let mut misplaced = original.clone();
+        misplaced.insert(6, network_device_smoke::absent_device);
+        assert!(verify_transcript(&misplaced.join("\n")).is_err());
+        let mut changed = original;
+        let opened =
+            network_device_smoke::absent_device.replace("\"opened\":false", "\"opened\":true");
+        changed.insert(5, &opened);
+        assert!(verify_transcript(&changed.join("\n")).is_err());
     }
 
     #[test]
@@ -1328,20 +1354,20 @@ mod tests {
             let mut removed = records.clone();
             removed.remove(index);
             assert!(
-                verify_transcript(&removed.join("\n")).is_err(),
+                verify_native_fixture(&removed, "\n").is_err(),
                 "missing {index}"
             );
             let mut duplicated = records.clone();
             duplicated.insert(index, records[index]);
             assert!(
-                verify_transcript(&duplicated.join("\n")).is_err(),
+                verify_native_fixture(&duplicated, "\n").is_err(),
                 "duplicate {index}"
             );
             if index + 1 < records.len() {
                 let mut reordered = records.clone();
                 reordered.swap(index, index + 1);
                 assert!(
-                    verify_transcript(&reordered.join("\n")).is_err(),
+                    verify_native_fixture(&reordered, "\n").is_err(),
                     "reordered {index}"
                 );
             }
@@ -1379,7 +1405,7 @@ mod tests {
             let mut lines = records.clone();
             lines[index] = &changed;
             assert!(
-                verify_transcript(&lines.join("\n")).is_err(),
+                verify_native_fixture(&lines, "\n").is_err(),
                 "accepted {index} {replacement}"
             );
         }
@@ -1389,9 +1415,9 @@ mod tests {
     fn rejects_a_missing_or_late_revocation_even_when_the_send_was_denied() {
         let mut records = fixture();
         let withdrawal = records.remove(43);
-        assert!(verify_transcript(&records.join("\n")).is_err());
+        assert!(verify_native_fixture(&records, "\n").is_err());
         records.insert(44, withdrawal);
-        assert!(verify_transcript(&records.join("\n")).is_err());
+        assert!(verify_native_fixture(&records, "\n").is_err());
     }
 
     #[test]
@@ -1408,7 +1434,7 @@ mod tests {
         assert_ne!(totals, records[47]);
         records[44] = &sent;
         records[47] = &totals;
-        assert!(verify_transcript(&records.join("\n")).is_err());
+        assert!(verify_native_fixture(&records, "\n").is_err());
     }
 
     fn serial_fixture() -> Vec<&'static str> {
@@ -1425,7 +1451,7 @@ mod tests {
         let records = serial_fixture();
         let transcript = records.join("\r\n");
         verify_serial_peer_transcript(&transcript, 65, 97).unwrap();
-        assert!(verify_transcript(&transcript).is_err());
+        assert!(verify_native_fixture(&records, "\r\n").is_err());
         assert!(verify_serial_peer_transcript(&transcript, 66, 97).is_err());
         assert!(verify_serial_peer_transcript(&transcript, 65, 98).is_err());
         reject_field_mutations(records, expected_peer::echo(65, 97), &[]);
@@ -1440,7 +1466,7 @@ mod tests {
         records.insert(8, prepared);
         verify(&records).unwrap();
         let transcript = records.join("\n");
-        assert!(verify_transcript(&transcript).is_err());
+        assert!(verify_native_fixture(&records, "\n").is_err());
         assert!(verify_serial_peer_transcript(&transcript, 65, 97).is_err());
         assert!(verify_planned_peer_transcript(&transcript, 66, 97).is_err());
         assert!(verify_planned_peer_transcript(&transcript, 65, 98).is_err());
@@ -1481,7 +1507,7 @@ mod tests {
         assert_eq!(records.len(), 50);
         verify(&records).unwrap();
         let transcript = records.join("\n");
-        assert!(verify_transcript(&transcript).is_err());
+        assert!(verify_native_fixture(&records, "\n").is_err());
         assert!(verify_serial_peer_transcript(&transcript, 65, 97).is_err());
         assert!(verify_planned_peer_transcript(&transcript, 65, 97).is_err());
         assert!(verify_streamed_peer_transcript(&transcript, 66, 97).is_err());
@@ -1571,7 +1597,7 @@ mod tests {
         assert_eq!(records.len(), 51);
         verify(&records).unwrap();
         let transcript = records.join("\n");
-        assert!(verify_transcript(&transcript).is_err());
+        assert!(verify_native_fixture(&records, "\n").is_err());
         assert!(verify_serial_peer_transcript(&transcript, 65, 97).is_err());
         assert!(verify_planned_peer_transcript(&transcript, 65, 97).is_err());
         assert!(verify_streamed_peer_transcript(&transcript, 65, 97).is_err());

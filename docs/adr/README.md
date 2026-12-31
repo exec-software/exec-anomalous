@@ -365,6 +365,7 @@ Anomalous. [ADR 0000](0000-adr-process.md) defines the process and statuses.
 - [0357 — Wake the queued desktop on renderer completion](0357-wake-the-queued-desktop.md) — Allow one optional Q35 receive interrupt per frame while preserving the timer and receipt checks.
 - [0358 — Verify boot reports by profile](0358-verify-boot-reports-by-profile.md) — Check live device reports, preserve archived replay and keep combined Ny and network test builds consistent.
 - [0359 — Widen queued framebuffer transfers](0359-widen-queued-framebuffer-transfers.md) — Transfer eight pixels in three aligned 64-bit words on Q35 and verify every visible byte.
+- [0360 — Qualify native Enigma prerequisite boots](0360-qualify-native-enigma-prerequisite-boots.md) — Requires the current offline boot diagnostics in the standalone Ny link and durable document proofs.
 - [0366 — Protect Bionic's libc globals](0366-protect-bionic-libc-globals.md) — Follow one thread through three protection changes inside its named BSS.
 - [0367 — Recheck Bionic's thread identity](0367-recheck-bionic-thread-identity.md) — Bind both post-initialization queries to the registered thread and stop at the one-page allocation.
 - [0368 — Run a returning Darwin C main](0368-run-a-returning-darwin-c-main.md) — Let the runtime call C, capture one bounded write and check the return to the exit shim.

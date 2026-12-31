@@ -13,6 +13,11 @@ const stack_bytes: u64 = 32768;
 const code_pages: u64 = 8;
 const data_frames: u64 = code_pages + 2 + 32 + 8 + 4;
 const user_table_frames: u64 = 8;
+const network_device_line: usize = 5;
+const network_interrupt_start: usize = 8;
+const network_interrupt_end: usize = network_interrupt_start + 5;
+const greeting_start: usize = network_interrupt_end + 1;
+const greeting_end: usize = greeting_start + 2;
 
 struct package_fixture {
     manifest_fixture: usize,
@@ -210,6 +215,8 @@ fn run_size(
     let table_frames = user_table_frames + native_resident_table_frames(image)?;
     let mut command = qemu_command_with_memory(&image.path, memory)?;
     command.args([
+        "-nic",
+        "none",
         "-cpu",
         "Nehalem",
         "-display",
@@ -273,21 +280,29 @@ pub(super) fn verify_transcript(transcript: &str) -> Result<(), String> {
 
 fn verify_records(transcript: &str, table_frames: u64) -> Result<run_evidence, String> {
     let lines = transcript.lines().collect::<Vec<_>>();
-    if lines.len() != 8 + 2 + 1 + cases.len() + 1 || lines[8..10] != [greeting; 2] {
+    if lines.len() != greeting_end + 1 + cases.len() + 1
+        || lines[greeting_start..greeting_end] != [greeting; 2]
+    {
         return Err(
             "native execution requires exactly two authored greetings before its complete report"
                 .into(),
         );
     }
-    let records = lines[..8]
+    if lines.iter().any(|line| line.trim() != *line) {
+        return Err("native execution record includes unexpected surrounding text".into());
+    }
+    network_device_smoke::verify_absent_device(lines[network_device_line])?;
+    network_device_smoke::verify_absent_interrupt_records(
+        &lines[network_interrupt_start..network_interrupt_end],
+    )?;
+    // The network evidence has its own positions and verifier. Pass the
+    // remaining boot records to the shared native manifest verifier.
+    let records = lines[..network_device_line]
         .iter()
-        .chain(&lines[10..])
-        .map(|line| {
-            if line.trim() != *line {
-                return Err("native execution record includes unexpected surrounding text".into());
-            }
-            json_parser::new(line).parse_record()
-        })
+        .chain(&lines[network_device_line + 1..network_interrupt_start])
+        .chain(&lines[network_interrupt_end..greeting_start])
+        .chain(&lines[greeting_end..])
+        .map(|line| json_parser::new(line).parse_record())
         .collect::<Result<Vec<_>, _>>()?;
     native_manifest_smoke::verify_boot(&records[..8])?;
     let memory = &records[4];
@@ -525,6 +540,14 @@ mod tests {
             "Anomalous manifest: hello",
             "Anomalous manifest: hello",
         ].into_iter().map(str::to_owned).collect::<Vec<_>>();
+        lines.insert(
+            network_device_line,
+            network_device_smoke::absent_device.into(),
+        );
+        lines.splice(
+            network_interrupt_start..network_interrupt_start,
+            network_device_smoke::absent_interrupt_records.map(str::to_owned),
+        );
         lines.push(format!(
             r#"{{"schema":1,"event":"kernel.native_execution_test.ready","level":"info","vendor":"GenuineIntel","tasks":1,"scenarios":4,"code_pages":{code_pages},"descriptor_bytes":256,"arena_bytes":131072,"stack_bytes":32768,"mappings":4,"data_frames":{data_frames},"table_frames":9,"leases":6,"free_frames":20000,"edition_mapped":false}}"#
         ));
@@ -586,7 +609,7 @@ mod tests {
             assert!(verify_transcript(&changed.join("\n")).is_err());
         }
         let mut reordered = lines.clone();
-        reordered.swap(11, 12);
+        reordered.swap(greeting_end + 1, greeting_end + 2);
         assert!(verify_transcript(&reordered.join("\n")).is_err());
         let mut reordered_boot = lines.clone();
         reordered_boot.swap(0, 1);
@@ -600,27 +623,70 @@ mod tests {
     }
 
     #[test]
-    fn transcript_checks_transport_result_report_and_cleanup() {
+    fn transcript_requires_network_absence_at_boot_positions() {
         let lines = valid_transcript();
         for (index, original, changed) in [
-            (10, r#""free_frames":20000"#, r#""free_frames":20001"#),
-            (11, r#""edition_reads":1"#, r#""edition_reads":0"#),
+            (network_device_line, r#""opened":false"#, r#""opened":true"#),
             (
-                11,
+                network_interrupt_start,
+                r#""unmasked":false"#,
+                r#""unmasked":true"#,
+            ),
+            (
+                network_interrupt_start + 2,
+                r#""grants":2"#,
+                r#""grants":1"#,
+            ),
+        ] {
+            let mut edited = lines.clone();
+            edited[index] = edited[index].replace(original, changed);
+            assert_ne!(edited[index], lines[index]);
+            assert!(verify_transcript(&edited.join("\n")).is_err());
+        }
+        for (left, right) in [
+            (network_device_line, network_device_line + 1),
+            (network_interrupt_start, network_interrupt_start + 1),
+            (network_interrupt_end - 1, network_interrupt_end),
+        ] {
+            let mut reordered = lines.clone();
+            reordered.swap(left, right);
+            assert!(verify_transcript(&reordered.join("\n")).is_err());
+        }
+    }
+
+    #[test]
+    fn transcript_checks_transport_result_report_and_cleanup() {
+        let lines = valid_transcript();
+        let ready = greeting_end;
+        let scenario = ready + 1;
+        let passed = scenario + cases.len();
+        for (index, original, changed) in [
+            (ready, r#""free_frames":20000"#, r#""free_frames":20001"#),
+            (scenario, r#""edition_reads":1"#, r#""edition_reads":0"#),
+            (
+                scenario,
                 r#""stack_touched_bytes":8192"#,
                 r#""stack_touched_bytes":8191"#,
             ),
             (
-                11,
+                scenario,
                 r#""status":"returned""#,
                 r#""status":"returned","unexpected":0"#,
             ),
-            (12, r#""result":null"#, r#""result":0"#),
-            (12, r#""console_bytes":26"#, r#""console_bytes":0"#),
-            (13, r#""bootstrap_services":2"#, r#""bootstrap_services":3"#),
-            (14, r#""result":42"#, r#""result":41"#),
+            (scenario + 1, r#""result":null"#, r#""result":0"#),
             (
-                15,
+                scenario + 1,
+                r#""console_bytes":26"#,
+                r#""console_bytes":0"#,
+            ),
+            (
+                scenario + 2,
+                r#""bootstrap_services":2"#,
+                r#""bootstrap_services":3"#,
+            ),
+            (scenario + 3, r#""result":42"#, r#""result":41"#),
+            (
+                passed,
                 r#""source_released":true"#,
                 r#""source_released":false"#,
             ),
@@ -642,7 +708,7 @@ mod tests {
                     "ff"
                 };
                 replaced.replace_range(start..start + 2, replacement);
-                edited[11 + index] = edited[11 + index].replace(&wire, &replaced);
+                edited[scenario + index] = edited[scenario + index].replace(&wire, &replaced);
                 assert!(
                     verify_transcript(&edited.join("\n")).is_err(),
                     "case {index}, byte {byte}"
