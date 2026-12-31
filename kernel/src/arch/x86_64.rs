@@ -619,6 +619,8 @@ mod supervision_test;
 #[cfg(feature = "platform_probe")]
 mod virtio_blk;
 #[cfg(feature = "platform_probe")]
+mod virtio_console;
+#[cfg(feature = "platform_probe")]
 mod virtio_rng;
 #[cfg(all(
     feature = "workspace_dev",
