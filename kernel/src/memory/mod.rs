@@ -79,6 +79,7 @@ pub(crate) enum memory_error {
                 feature = "rite_test",
                 feature = "ny_vessel_test",
                 feature = "display_vessel_test",
+                feature = "platform_probe",
                 any(
                     feature = "scheduler_test",
                     feature = "supervision_test",
@@ -123,6 +124,7 @@ impl memory_error {
                         feature = "rite_test",
                         feature = "ny_vessel_test",
                         feature = "display_vessel_test",
+                        feature = "platform_probe",
                         any(
                             feature = "scheduler_test",
                             feature = "supervision_test",
@@ -169,20 +171,23 @@ const allocator_uninitialized: u8 = 0;
 const allocator_initializing: u8 = 1;
 #[cfg(not(test))]
 const allocator_ready: u8 = 2;
-#[cfg(not(test))]
-#[cfg(any(
-    feature = "memory_test",
-    feature = "control_test",
-    feature = "rite_test",
-    feature = "ny_vessel_test",
-    feature = "display_vessel_test",
+#[cfg(all(
+    not(test),
     any(
-        feature = "scheduler_test",
-        feature = "supervision_test",
-        feature = "shell_vessel_test",
-        feature = "input_wait_test",
-        feature = "supervised_renderer_test",
-        feature = "semantic_surface_transport_test"
+        feature = "platform_probe",
+        feature = "memory_test",
+        feature = "control_test",
+        feature = "rite_test",
+        feature = "ny_vessel_test",
+        feature = "display_vessel_test",
+        any(
+            feature = "scheduler_test",
+            feature = "supervision_test",
+            feature = "shell_vessel_test",
+            feature = "input_wait_test",
+            feature = "supervised_renderer_test",
+            feature = "semantic_surface_transport_test"
+        )
     )
 ))]
 const allocator_borrowed: u8 = 3;
@@ -406,6 +411,7 @@ const fn ranges_overlap(left: physical_range, right: physical_range) -> bool {
         feature = "control_test",
         feature = "rite_test",
         feature = "display_vessel_test",
+        feature = "platform_probe",
         any(
             feature = "scheduler_test",
             feature = "supervision_test",
