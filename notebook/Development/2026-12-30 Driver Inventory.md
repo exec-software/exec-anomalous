@@ -114,7 +114,7 @@ This series begins at 0390 to leave headroom. Reserved:
 | 0390 | Enumerate PCI devices and size their regions | **Accepted for QEMU q35** |
 | 0391 | Discover platform topology from ACPI | **Accepted for QEMU q35** |
 | 0392 | Route interrupts through the local APIC and IOAPIC | **Accepted — enable step implemented, not yet booted** |
-| 0393 | Establish a monotonic platform timebase | **Proposed — read-only qualified** |
+| 0393 | Establish a monotonic platform timebase | **Accepted — mechanism implemented, not yet booted** |
 | 0394 | Admit device-initiated memory access | Reserved |
 | 0395 | Adopt virtio as the first device transport family | Reserved |
 
@@ -151,7 +151,14 @@ before adding a number past 0395; several unpushed branches carry high numbers.
    as [`apic.rs`](../../kernel/src/arch/x86_64/apic.rs) with 3 additional fixtures
    for `write_redirection_entry`. See ADR 0392 for the limits.
 4. **Timebase.** ADR 0393. HPET for calibration, TSC deadline for scheduling.
-   The 100 Hz PIT bounds every timing proof in the tree today.
+   Landed as [`clock.rs`](../../kernel/src/arch/x86_64/clock.rs) with 9 host
+   fixtures: HPET frequency derivation, TSC frequency plausibility bounds, tick
+   period computation, the calibration ratio, and the `timebase` enum states.
+   The module compiles for `x86_64-unknown-none` and is gated behind the
+   `timebase` feature (which depends on `platform_probe`). The boot-path
+   consumer that calls `clock::apply()` from `initialize_external_interrupts`
+   has not yet been wired in; the probe and calibration are ready for that
+   integration. See ADR 0393 for the limits.
 5. **DMA authority.** ADR 0394. A physically addressed allocator plus the rule
    for device reach. ADR 0231 already requires DMA isolation before any
    device-initiated access.
