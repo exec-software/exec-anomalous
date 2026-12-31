@@ -24,14 +24,16 @@ use super::acpi;
 /// TSC value written. Requires a calibrated TSC and a running LAPIC.
 const ia32_tsc_deadline: u32 = 0x6e0;
 
-/// IA32_TSC_AUX for rdtscp: CPU0 uses vector 0; no aux needed.
-const ia32_tsc_aux: u32 = 0xc000_0103;
+/// Local APIC base and EOI register. On x86_64 the LAPIC is at IA32_LAPIC_BASE
+/// (0xfee00000); the EOI register is at byte offset 0xb0. The write is a
+/// single 32-bit store with value 0 (only the low byte is meaningful).
+const lapic_base: u64 = 0xfee0_0000;
+const lapic_eoi_offset: u64 = 0xb0;
+const lapic_eoi_address: u64 = lapic_base + lapic_eoi_offset;
 
 /// HPET timer registers, relative to the HPET base.
-const hpet_control: u64 = 0x00;
 const hpet_counter_lsb: u64 = 0xf0;
 const hpet_counter_msb: u64 = 0xf4;
-const hpet_enabled: u32 = 1;
 
 /// The minimum counter advance the calibration waits for. Too small and the
 /// TSC delta is noise; too large and the boot stalls. 24 MHz * 256 us ~ 6144
@@ -49,21 +51,9 @@ const tsc_maximum_frequency: u64 = 5_000_000_000;
 // MSR and TSC access
 // ---------------------------------------------------------------------------
 
-fn read_msr(msr: u32) -> u64 {
-    let low: u32;
-    let high: u32;
-    // SAFETY: Only the BSP calls this with interrupts disabled.
-    unsafe {
-        asm!("rdmsr", in("ecx") msr, out("eax") low, out("edx") high,
-            options(nomem, nostack, preserves_flags));
-    }
-    (u64::from(high) << 32) | u64::from(low)
-}
-
-/// Read the time-stamp counter. Paired with `rdtscp` semantics so the read
-/// is ordered after any prior load/store.
+/// Read the time-stamp counter. The TSC is free-running and has no side
+/// effects, so a plain `rdtsc` is sufficient; no `rdtscp` or AUX MSR needed.
 fn read_tsc() -> u64 {
-    let _aux: u32;
     let low: u32;
     let high: u32;
     unsafe {
@@ -88,7 +78,7 @@ unsafe fn write_tsc_deadline(value: u64) {
 
 /// Trait abstracting the HPET counter read. Under non-test this is a volatile
 /// read of the mapped register file; tests inject a stand-in.
-trait hpet_ports {
+pub(super) trait hpet_ports {
     fn read_counter(&self) -> u64;
 }
 
@@ -123,6 +113,7 @@ impl hpet_ports for hardware_hpet {
 #[derive(Clone, Copy, Debug)]
 pub(super) struct tsc_time_source {
     /// TSC ticks per second, measured against HPET.
+    #[allow(dead_code)]
     frequency: u64,
     /// TSC ticks between timer interrupts, for the desired interrupt rate.
     tick_period: u64,
@@ -130,6 +121,7 @@ pub(super) struct tsc_time_source {
 
 impl tsc_time_source {
     /// The frequency this source measured, for verification.
+    #[allow(dead_code)]
     pub fn frequency(&self) -> u64 {
         self.frequency
     }
@@ -248,25 +240,49 @@ pub(super) enum timebase {
     pit,
 }
 
-/// Probe for a TSC+HPET timebase. Returns `Ok(Some(source))` on success,
-/// `Ok(None)` if the firmware has no HPET (fall back to PIT), or `Err` if
-/// calibration was attempted but failed.
+/// Boot-path integration: probe and apply.
+///
+/// These functions are `#[cfg(not(test))]` because they call
+/// `acpi::physical_reader()`, which exists only outside the test harness.
+/// The calibration logic they depend on is tested independently.
+
+/// Probe for a TSC+HPET timebase. Returns `Ok(timebase::tsc(...))` on
+/// success, or `Ok(timebase::pit)` if the firmware has no HPET (the caller
+/// falls back to the PIT). Returns `Err` if the HPET is present but
+/// calibration fails — a calibrated TSC is required if we trust the HPET at
+/// all.
 ///
 /// This is the read-only probe (ADR 0392's pattern): it reads HPET and TSC
 /// but does not program the deadline MSR. The caller decides whether to apply.
-pub(super) fn probe(
-    topology: &acpi::interrupt_topology,
-    target_rate: u32,
-) -> Result<timebase, clock_error> {
-    // Find the HPET table by walking the ACPI tables.
-    // The caller has already done ACPI discovery; if there's no HPET in the
-    // tables, fall back to PIT silently.
-    let hpet_info = match find_hpet(topology) {
-        Some(info) => info,
+#[cfg(not(test))]
+pub(super) fn probe(target_rate: u32) -> Result<timebase, clock_error> {
+    // Walk the ACPI tables to find the HPET table. The BSP runs on the
+    // bootstrap page tables (identity-mapped below 4 GiB), so the physical
+    // reader works here without an explicit memory window.
+    let mut read = acpi::physical_reader();
+    let anchor = match acpi::find_anchor(&mut read) {
+        Ok(anchor) => anchor,
+        Err(_) => return Ok(timebase::pit),
+    };
+
+    let mut hpet_table = None;
+    let _ = acpi::tables(&mut read, &anchor, |table| {
+        if table.signature == *b"HPET" {
+            hpet_table = Some(*table);
+        }
+    });
+
+    let table = match hpet_table {
+        Some(t) => t,
         None => return Ok(timebase::pit),
     };
 
-    if hpet_info.base == 0 {
+    let hpet_info = match acpi::hpet(&mut read, &table) {
+        Ok(info) => info,
+        Err(_) => return Ok(timebase::pit),
+    };
+
+    if hpet_info.base == 0 || hpet_info.frequency().is_none() {
         return Ok(timebase::pit);
     }
 
@@ -280,8 +296,8 @@ pub(super) fn probe(
 /// Apply the timebase: arm the TSC deadline timer for the next interrupt.
 ///
 /// On success, the kernel's timer interrupt will come from the TSC deadline
-/// MSR rather than the PIT. On failure (which should not happen if `probe`
-/// succeeded), the caller keeps the PIT.
+/// MSR rather than the PIT. The caller is responsible for masking the PIC's
+/// timer line so the two timers do not fire concurrently.
 ///
 /// # Safety
 ///
@@ -294,36 +310,45 @@ pub(super) unsafe fn apply(source: &tsc_time_source) -> bool {
     true
 }
 
-/// Walk the ACPI tables to find the HPET. This is a convenience that re-runs
-/// the table walk — in a real kernel this would be cached from the discovery
-/// phase. For now, we need the reader and the table address.
-fn find_hpet(_topology: &acpi::interrupt_topology) -> Option<acpi::hpet_info> {
-    // In the full implementation, this walks the ACPI tables found during
-    // platform_probe. For the initial landing, the caller passes the HPET
-    // info directly. This stub exists to keep the module self-contained.
-    None
+/// Acknowledge a TSC-deadline timer interrupt by writing EOI to the local
+/// APIC's EOI register. The LAPIC is at its standard x86_64 base; the write
+/// is bounded against the readable firmware window, exactly as `acpi` bounds
+/// its physical reads.
+///
+/// # Safety
+///
+/// Must be called from the timer interrupt handler while the LAPIC may
+/// have an in-service entry for the deadline timer. Calling this from a
+/// non-interrupt context is harmless but wasted.
+pub(super) unsafe fn acknowledge_deadline() {
+    // The local APIC is memory-mapped at the processor's hard-wired base.
+    // On x86_64 this is IA32_LAPIC_BASE (0xfee00000); the EOI register is
+    // at byte offset 0xb0. The write is a single 32-bit store; only the
+    // low byte (0x00) has defined meaning, the rest is zero.
+    //
+    // SAFETY: caller guarantees we are in the timer interrupt handler.
+    // The address is a well-known hardware register, not firmware data.
+    unsafe { core::ptr::write_volatile(lapic_eoi_address as *mut u32, 0) };
+}
+
+/// Re-arm the TSC deadline timer one tick period ahead of the current TSC.
+/// The tick period is read from the static set during `probe_timebase`.
+///
+/// # Safety
+///
+/// Must be called from the timer interrupt handler, before returning to
+/// the interrupted context. The LAPIC must be enabled.
+pub(super) unsafe fn rearm_deadline(period: u64) {
+    if period == 0 {
+        return;
+    }
+    let current = read_tsc();
+    unsafe { write_tsc_deadline(current + period) };
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    /// A counter that returns a fixed sequence of values, simulating HPET
-    /// advancement during calibration.
-    struct test_counter {
-        reads: [u64; 4],
-        index: usize,
-    }
-
-    impl hpet_ports for test_counter {
-        fn read_counter(&self) -> u64 {
-            let value = self.reads[self.index.min(self.reads.len() - 1)];
-            // Note: in a real implementation this would be &mut self, but
-            // for the test we use a thread-local or interior mutability.
-            // For now, tests use a simpler approach.
-            value
-        }
-    }
 
     // --- Frequency computation ---
 

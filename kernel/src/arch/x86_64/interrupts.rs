@@ -13,6 +13,11 @@ use crate::input::{
 
 use super::{descriptors, idt};
 
+#[cfg(all(feature = "apic_routing", not(test)))]
+use super::acpi;
+#[cfg(all(feature = "apic_routing", not(test)))]
+use super::apic;
+
 const pic_master_command_port: u16 = 0x20;
 const pic_master_data_port: u16 = 0x21;
 const pic_slave_command_port: u16 = 0xa0;
@@ -35,6 +40,11 @@ const pit_channel_0_mode_2: u8 = 0x34;
 const pit_channel_0_mode_0: u8 = 0x30;
 pub(super) const pit_input_hz: u32 = 1_193_182;
 pub(super) const pit_divisor: u16 = 11_932;
+/// Target interrupt rate for the PIT and the TSC deadline timer. The PIT
+/// divisor is derived from this; the TSC deadline tick period is
+/// `tsc_frequency / pit_target_hz`.
+#[cfg_attr(not(feature = "timebase"), allow(dead_code))]
+pub(super) const pit_target_hz: u32 = 100;
 
 const ps2_data_port: u16 = 0x60;
 const ps2_status_command_port: u16 = 0x64;
@@ -143,6 +153,13 @@ pub struct external_interrupt_state {
     pub input_status: ps2_setup_status,
     pub input_queue_capacity: usize,
     pub nmi_masked: bool,
+    /// Whether the TSC deadline timer is driving the periodic interrupt.
+    /// When true, the PIT's IRQ0 line is masked on the 8259 pair and each
+    /// timer interrupt re-arms the deadline MSR. When false, the PIT is the
+    /// active timer and the handler sends a PIC EOI. Present only when the
+    /// `timebase` feature is compiled in; absent otherwise.
+    #[cfg(feature = "timebase")]
+    pub tsc_deadline_active: bool,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -309,6 +326,17 @@ static master_spurious: AtomicU64 = AtomicU64::new(0);
 static slave_spurious: AtomicU64 = AtomicU64::new(0);
 static empty_keyboard_interrupts: AtomicU64 = AtomicU64::new(0);
 static empty_keyboard_streak: AtomicU8 = AtomicU8::new(0);
+/// Tick period (in TSC ticks) for the TSC deadline timer. Set during
+/// `initialize_external_interrupts` when the timebase probe succeeds and
+/// read on every timer interrupt to re-arm the deadline. Zero means the
+/// TSC deadline timer is not in use — the PIT owns the tick.
+#[cfg(feature = "timebase")]
+static tsc_deadline_period: AtomicU64 = AtomicU64::new(0);
+/// Whether the TSC deadline timer is currently arming interrupts. The
+/// timer interrupt handler checks this to decide between re-arming the
+/// deadline (and skipping the PIC EOI) versus sending a PIC EOI.
+#[cfg(feature = "timebase")]
+static tsc_deadline_armed: AtomicBool = AtomicBool::new(false);
 #[cfg(all(
     feature = "interrupt_test",
     not(feature = "supervised_renderer_test"),
@@ -360,6 +388,107 @@ const interrupt_stubs: [unsafe extern "C" fn(); pic_vector_count] = [
     x86_64_interrupt_stub_46,
     x86_64_interrupt_stub_47,
 ];
+
+/// Read the MADT and construct the interrupt topology from firmware. Returns
+/// `None` when the firmware provides no MADT or the tables cannot be read,
+/// which is the normal fall-off to the PIC-only path. The caller runs with
+/// interrupts disabled, so the configuration access is exclusive.
+#[cfg(all(feature = "apic_routing", not(test)))]
+fn read_interrupt_topology() -> Option<acpi::interrupt_topology> {
+    let mut read = acpi::physical_reader();
+    let anchor = acpi::find_anchor(&mut read).ok()?;
+    let mut madt = None;
+    let walked = acpi::tables(&mut read, &anchor, |table| {
+        if table.signature == *b"APIC" {
+            madt = Some(*table);
+        }
+    });
+    if walked.is_err() {
+        return None;
+    }
+    let table = madt?;
+    acpi::interrupt_topology(&mut read, &table).ok()
+}
+
+/// Attempt to move IRQ0 and IRQ1 from the 8259 pair to the IOAPIC, if firmware
+/// described a usable local APIC and IOAPIC.
+/// On success the two lines are delivered through the IOAPIC's redirection
+/// table instead of — and masked on — the 8259 pair. The 8259 remains fully
+/// programmed: the mask bits that cover the routed lines are set, so the pair
+/// stays silent on those sources without losing the rest of its state.
+///
+/// On failure the caller falls through to the PIC-only path, which is the
+/// behavior this record had before routing existed. Routing is all-or-nothing
+/// per call: a register that refuses to read or write aborts the step and
+/// leaves every IOAPIC entry masked, because a half-applied redirection whose
+/// vector matches the IDT is a spurious-interrupt trap, not a graceful
+/// degradation.
+#[cfg(all(feature = "apic_routing", not(test)))]
+fn route_legacy_lines(topology: acpi::interrupt_topology) -> bool {
+    match apic::apply_routing(&topology) {
+        Ok(count) => count == apic::routed_lines,
+        Err(_) => false,
+    }
+}
+
+/// Probe for a TSC+HPET timebase and arm the TSC deadline timer as the
+/// periodic interrupt source. When this succeeds, the PIT's IRQ0 line is
+/// masked on the 8259 master and the kernel's timer interrupt comes from
+/// the TSC deadline MSR rather than the PIT channel.
+///
+/// # Safety
+///
+/// Must be called with external interrupts disabled on the BSP.
+#[cfg(all(feature = "timebase", not(test)))]
+fn probe_timebase() -> bool {
+    let timebase = match super::clock::probe(pit_target_hz) {
+        Ok(tb) => tb,
+        Err(_) => return false,
+    };
+    let source = match timebase {
+        super::clock::timebase::tsc(source) => source,
+        super::clock::timebase::pit => return false,
+    };
+    tsc_deadline_period.store(source.tick_period(), Ordering::Relaxed);
+    if unsafe { super::clock::apply(&source) } {
+        tsc_deadline_armed.store(true, Ordering::Release);
+        // Mask the PIT's IRQ0 line on the 8259 pair so it cannot fire
+        // concurrently with the TSC deadline timer. The master mask is
+        // updated atomically with the re-arm so no stale PIT tick can
+        // wedge the timer handler into the PIC path.
+        let now = master_mask.load(Ordering::Relaxed);
+        write_master_mask(now | pic_timer_mask);
+        master_mask.store(now | pic_timer_mask, Ordering::Release);
+        true
+    } else {
+        false
+    }
+}
+
+/// Complete a timer interrupt: re-arm the TSC deadline if active, or send
+/// a PIC EOI if the PIT is the timebase.
+///
+/// When the `timebase` feature is compiled in and the TSC deadline timer is
+/// armed (set during `initialize_external_interrupts`), this re-arms the
+/// deadline one tick period ahead of the current TSC and writes a LAPIC EOI.
+/// Otherwise it sends a PIC EOI to the master controller.
+#[cfg(feature = "timebase")]
+unsafe fn handle_timer_end_of_interrupt() {
+    if tsc_deadline_armed.load(Ordering::Acquire) {
+        let period = tsc_deadline_period.load(Ordering::Relaxed);
+        unsafe { super::clock::rearm_deadline(period) };
+        // SAFETY: We are in the timer interrupt handler on the BSP;
+        // the LAPIC has an in-service entry for the deadline timer.
+        unsafe { super::clock::acknowledge_deadline() };
+    } else {
+        acknowledge(interrupt_acknowledgement::master);
+    }
+}
+
+#[cfg(not(feature = "timebase"))]
+unsafe fn handle_timer_end_of_interrupt() {
+    acknowledge(interrupt_acknowledgement::master);
+}
 
 /// Prepare the legacy-PC external interrupt backend without setting IF.
 ///
@@ -420,6 +549,36 @@ pub fn initialize_external_interrupts() -> Result<external_interrupt_state, exte
     write_slave_mask(pic_all_masked);
     ps2_configured.store(input_status.available(), Ordering::Release);
     input_available.store(input_status.available(), Ordering::Release);
+
+    // When the firmware describes a usable local APIC and IOAPIC, move IRQ0
+    // and IRQ1 to the IOAPIC and mask them on the 8259 pair so they cannot
+    // fire through both paths. The IOAPIC entries are written masked, so the
+    // PIC lines stay silent regardless of which wins; the caller unmasks the
+    // IOAPIC entry by entry when a handler is ready to receive it. If routing
+    // is not compiled in or the firmware has no IOAPIC, this is the PIC-only
+    // path this function had before.
+    #[cfg(all(feature = "apic_routing", not(test)))]
+    let routed = read_interrupt_topology().map_or(false, route_legacy_lines);
+    #[cfg(all(feature = "apic_routing", not(test)))]
+    if routed {
+        let routed_master_mask = selected_master_mask | pic_timer_mask | pic_keyboard_mask;
+        write_master_mask(routed_master_mask);
+        master_mask.store(routed_master_mask, Ordering::Release);
+    }
+
+    // Probe for a TSC+HPET timebase (ADR 0393). When the firmware provides
+    // a usable HPET and invariant TSC, the TSC deadline timer replaces the
+    // PIT for the periodic interrupt. The PIT stays programmed but its IRQ0
+    // line is masked on the 8259 pair, so the two timers cannot fire
+    // concurrently. If the probe fails or is not compiled in, the PIT
+    // retains its existing role as the sole timer.
+    #[cfg(all(feature = "timebase", not(test)))]
+    let tsc_deadline_active = probe_timebase();
+    #[cfg(all(feature = "timebase", test))]
+    let tsc_deadline_active = false;
+    #[cfg(not(feature = "timebase"))]
+    let _tsc_deadline_active = false;
+
     initialization.store(initialization_ready, Ordering::Release);
 
     Ok(external_interrupt_state {
@@ -434,6 +593,8 @@ pub fn initialize_external_interrupts() -> Result<external_interrupt_state, exte
         input_status,
         input_queue_capacity: ps2_queue_capacity,
         nmi_masked: true,
+        #[cfg(feature = "timebase")]
+        tsc_deadline_active,
     })
 }
 
@@ -1329,7 +1490,12 @@ unsafe extern "C" fn x86_64_interrupt_dispatch(
                 not(feature = "semantic_surface_transport_test")
             ))]
             increment_saturating(&x86_64_timer_interrupt_count);
-            acknowledge(interrupt_acknowledgement::master);
+            // When the TSC deadline timer is the active timebase (ADR 0393),
+            // the interrupt arrives on the LAPIC timer line, not the PIC.
+            // Re-arm the deadline one tick ahead and send a LAPIC EOI instead
+            // of a PIC EOI. When the timebase feature is not compiled in, or
+            // the probe failed, fall through to the PIC EOI.
+            unsafe { handle_timer_end_of_interrupt() };
             #[cfg(all(
                 any(
                     feature = "scheduler_test",
@@ -2419,8 +2585,7 @@ mod tests {
 
     #[test]
     fn pit_programming_and_divisor_are_exact() {
-        let target_hz = 100u32;
-        let rounded = (pit_input_hz + target_hz / 2) / target_hz;
+        let rounded = (pit_input_hz + pit_target_hz / 2) / pit_target_hz;
         assert_eq!(u32::from(pit_divisor), rounded);
         assert!(pit_divisor >= 2);
         assert_eq!(pit_divisor_bytes(), [0x9c, 0x2e]);

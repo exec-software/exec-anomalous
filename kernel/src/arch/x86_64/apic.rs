@@ -34,12 +34,67 @@ pub(super) const ioapic_window_register: usize = 0x10;
 const ioapic_id_version_shift: u32 = 28;
 const ioapic_id_global_mask: u32 = 0x00ff_ffff;
 
-/// A redirection entry is two 64-bit halves. The low half carries the vector,
-/// the delivery mode and the mask; the high half carries the destination.
-const redirection_low_half: usize = 0x10;
-/// Bit 16 of the low half. A masked entry can never be unmasked by anything
-/// but a write, which is what makes masking the safe direction to fail in.
-const redirection_masked: u64 = 1 << 16;
+/// The IOAPIC's redirection table entries start at register index 0x10. Each
+/// entry is 64 bits but the window is 32 bits, so an entry occupies two
+/// consecutive register indices: the low half at `ioapic_redirection_base + 2*n`,
+/// and the high half at `ioapic_redirection_base + 2*n + 1`.
+const ioapic_redirection_base: usize = 0x10;
+
+/// Bit fields of the low 32 bits of a redirection entry.
+const redirection_vector: u32 = 0x0000_00ff;
+const redirection_delivery_fixed: u32 = 0x0000_0000;
+const redirection_destination_physical: u32 = 0;
+const redirection_polarity_active_high: u32 = 0;
+const redirection_trigger_edge: u32 = 0;
+const redirection_trigger_level: u32 = 1 << 15;
+const redirection_mask_set: u32 = 1 << 16;
+
+/// Write one 32-bit half of a redirection entry. The selection register at
+/// `ioapic_selection_register` chooses the window index, then the window at
+/// `ioapic_window_register` reads or writes it. This record writes low then
+/// high, with a select between, so the window never straddles two entries.
+pub(super) fn write_redirection_half(
+    registers: &mut impl apic_registers,
+    entry: u32,
+    low: bool,
+    value: u32,
+) {
+    let index =
+        ioapic_redirection_base + 2 * usize::try_from(entry).unwrap_or(0) + if low { 0 } else { 1 };
+    registers.write(ioapic_selection_register, index as u32);
+    registers.write(ioapic_window_register, value);
+}
+
+/// Write a full 64-bit redirection entry in two halves. The low half carries
+/// the vector and delivery flags; the high half carries the destination APIC
+/// ID. Writing low before high is the architecture's required order, and the
+/// select-then-write pair is what makes a half atomic with respect to any
+/// other writer that shares the window.
+pub(super) fn write_redirection_entry(
+    registers: &mut impl apic_registers,
+    entry: u32,
+    vector: u32,
+    mode: delivery_mode,
+    masked: bool,
+) {
+    let trigger = match mode {
+        delivery_mode::edge => redirection_trigger_edge,
+        delivery_mode::level => redirection_trigger_level,
+    };
+    let mut low = redirection_delivery_fixed
+        | redirection_destination_physical
+        | redirection_polarity_active_high
+        | trigger
+        | (vector & redirection_vector);
+    if masked {
+        low |= redirection_mask_set;
+    }
+    write_redirection_half(registers, entry, true, low);
+    // The destination is the BSP's own ID; the IOAPIC's default of zero in the
+    // high half delivers to the processor that initialized it. Nothing this
+    // record does sets up a second processor.
+    write_redirection_half(registers, entry, false, 0);
+}
 
 /// How a redirection entry delivers. Only the two the ISA lines use here are
 /// defined; anything else in the computed entry is refused rather than guessed.
@@ -301,6 +356,41 @@ pub(super) const routed_lines: usize = 2;
 pub(super) const routed_vectors: [u32; routed_lines] =
     [routed_timer_vector, routed_keyboard_vector];
 
+/// Apply the computed routing to real hardware.
+///
+/// This is the enable step ADR 0392 reserves for its own boundary. It enables
+/// the local APIC, checks the IOAPIC's identity against the MADT, and writes
+/// the computed redirection entries — all masked. It does *not* unmask them,
+/// and it does *not* touch the PIC: masking the PIC lines that are now routed
+/// away from it is the caller's job, because that caller owns the `0x21`/`0xa1`
+/// port access.
+///
+/// Returns the count of entries written, or `Err` if the IOAPIC refused to
+/// identify itself or its register file refused a write. On error, nothing
+/// further is written after the failing register, but an earlier entry may
+/// already be masked in the IOAPIC.
+pub fn apply_routing(topology: &interrupt_topology) -> Result<usize, apic_error> {
+    let Some(described) = topology.ioapics.iter().next() else {
+        return Err(apic_error::unreachable);
+    };
+    let mut registers = hardware_registers::new(u64::from(described.address));
+    let _ = read_ioapic_identity(&mut registers, described)?;
+    if !enable_local_apic(&mut registers) {
+        return Err(apic_error::unreachable);
+    }
+    let entries = computed_routing(topology);
+    for entry in entries {
+        write_redirection_entry(
+            &mut registers,
+            entry.interrupt,
+            entry.vector,
+            entry.mode,
+            entry.masked,
+        );
+    }
+    Ok(entries.len())
+}
+
 #[cfg(test)]
 mod tests {
     use super::super::acpi;
@@ -551,5 +641,56 @@ mod tests {
         // routing moves: IRQ0 still arrives at 0x20 and IRQ1 at 0x21.
         assert_eq!(routed_timer_vector, u32::from(pic_master_vector));
         assert_eq!(routed_keyboard_vector, u32::from(pic_master_vector) + 1);
+    }
+
+    #[test]
+    fn a_masked_level_entry_writes_a_masked_level_redirection() {
+        let mut registers = sparse::new(&[]);
+        write_redirection_entry(
+            &mut registers,
+            2,
+            routed_timer_vector,
+            delivery_mode::level,
+            true,
+        );
+        // Four writes: select low, write low, select high, write high.
+        assert_eq!(registers.writes.len(), 4);
+        // The low half carries the vector, the level trigger bit, and the mask.
+        let low = registers.writes.get(1).expect("low half");
+        assert_eq!(low.0, ioapic_window_register);
+        assert_eq!(low.1 & redirection_vector, routed_timer_vector);
+        assert_eq!(low.1 & redirection_trigger_level, redirection_trigger_level);
+        assert_eq!(low.1 & redirection_mask_set, redirection_mask_set);
+        // The high half is the destination: zero for the BSP.
+        let high = registers.writes.get(3).expect("high half");
+        assert_eq!(high.0, ioapic_window_register);
+        assert_eq!(high.1, 0);
+    }
+
+    #[test]
+    fn an_unmasked_edge_entry_clears_the_mask_and_the_trigger_bit() {
+        let mut registers = sparse::new(&[]);
+        write_redirection_entry(
+            &mut registers,
+            2,
+            routed_keyboard_vector,
+            delivery_mode::edge,
+            false,
+        );
+        let low = registers.writes.get(1).expect("low half");
+        assert_eq!(low.1 & redirection_mask_set, 0);
+        assert_eq!(low.1 & redirection_trigger_level, 0);
+    }
+
+    #[test]
+    fn an_entry_selects_the_correct_ioapic_register_index() {
+        let mut registers = sparse::new(&[]);
+        write_redirection_entry(&mut registers, 1, 0x21, delivery_mode::edge, true);
+        // The selection for the low half of entry 1 is 0x10 + 2*1 = 0x12.
+        let select_low = registers.writes.get(0).expect("select low");
+        assert_eq!(select_low.0, ioapic_selection_register);
+        assert_eq!(select_low.1, ioapic_redirection_base as u32 + 2);
+        let select_high = registers.writes.get(2).expect("select high");
+        assert_eq!(select_high.1, ioapic_redirection_base as u32 + 3);
     }
 }

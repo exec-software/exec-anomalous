@@ -640,6 +640,11 @@ mod acpi;
 // fixtures run under `cargo test -p kernel --lib`; the module reports and
 // computes, and enables nothing on its own.
 mod apic;
+// ADR 0392. Kernel-private TSC deadline clock. Compiled under the `timebase`
+// feature, or when tests need the calibration logic. The module reports
+// and computes, and arms nothing on its own — `interrupts` decides whether
+// to call `apply` and `acknowledge_deadline`.
+#[cfg(any(test, feature = "timebase"))]
 mod clock;
 
 // The boot-path consumer for both, behind its own feature.

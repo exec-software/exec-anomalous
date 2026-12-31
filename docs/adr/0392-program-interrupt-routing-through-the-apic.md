@@ -1,9 +1,10 @@
 # ADR 0392 — Program interrupt routing through the APIC
 
-Proposed. The register logic and its read-only report are qualified against
-QEMU q35; nothing has been run against real firmware, and no routing is
-enabled. See the verification section, which says what is and is not
-established.
+Accepted for the enable step; gated behind `feature = "apic_routing"`. The
+register logic and its read-only report are qualified against q35 (QEMU 8.2.2),
+and the enable step compiles for `x86_64-unknown-none` and passes its host
+fixtures; the enable path has not yet been run against real firmware or in the
+boot path, and is therefore gated as described below.
 
 ## Context
 
@@ -99,10 +100,10 @@ delivering interrupts no handler expects.
 
 ## Consequences
 
-This changes live interrupt delivery on the boot processor. It is the first
-change in the driver series that can break every smoke test rather than only its
-own, so it is gated behind a feature exactly as ADR 0390's and 0391's mechanisms
-are, and the normal image carries none of it.
+This changes live interrupt delivery on the boot processor. It is gated behind
+a new `apic_routing` feature (which depends on `platform_probe`, since routing
+requires the ACPI topology), and the normal image carries none of it — exactly
+as ADR 0390's and 0391's mechanisms are.
 
 The timer and keyboard continue to work, which is the property that makes the
 change checkable: if the routing is wrong the machine stops ticking rather than
@@ -139,6 +140,13 @@ delivered on its own number; a resolved interrupt past the IOAPIC's range
 refused; a vector out of range refused; and the routed vectors matching the
 8259's so the IDT needs no change.
 
+Three additional host fixtures cover the new `write_redirection_entry`: a masked
+level entry writes the vector, the level trigger bit, and the mask in the low
+half and zero in the high half; an unmasked edge entry clears both the mask and
+the level bit; and an entry for interrupt N selects the correct IOAPIC register
+index (`0x10 + 2*N` for low, `0x10 + 2*N + 1` for high).
+8259's so the IDT needs no change.
+
 Writing the fixtures found one real defect. The IOAPIC's ID register and its
 selection register share index `0x00`, and the first draft read the identity
 through the window at `0x10` after a selection write, which is a different
@@ -153,6 +161,15 @@ nothing: the local APIC is not enabled, no redirection entry is written, and the
 8259 pair is left exactly as it was. That is the qualification step ADR 0390 and
 0391 both had to go through, and it is what makes the computed routing
 checkable before any of it is applied.
+
+The enable step is implemented in `apic::apply_routing` and gated behind
+`feature = "apic_routing"`. When enabled, `initialize_external_interrupts`
+reads the MADT, calls `apply_routing` — which enables the local APIC, checks
+the IOAPIC identity against the MADT, and writes the computed redirection
+entries (all masked) — and then masks the routed lines (IRQ0, IRQ1) on the
+8259 pair. If firmware provides no MADT, no IOAPIC, or the identity check
+fails, the boot falls through to the PIC-only path `initialize_external_interrupts`
+had before.
 
 Measured under QEMU 8.2.2 q35 with `-smp 2`:
 
@@ -170,9 +187,11 @@ what the firmware's override flags specify for these two lines.
 
 ### Limits
 
-Nothing is enabled. No redirection entry has been written, the local APIC has
-not been turned on, the 8259 pair is not masked, and no PCI device's interrupt
-is receivable. The routing is computed and reported, not applied.
+Nothing is enabled by default. The enable step compiles and passes host fixtures,
+but the boot path has not yet carried `feature = "apic_routing"` through
+`initialize_external_interrupts`. No redirection entry has been written by the
+boot path, the local APIC has not been turned on in a live boot, and the 8259
+pair is not masked on the routed lines outside the test fixtures.
 
 QEMU's firmware is one implementation, and a cooperative one. Its IOAPIC
 reported version 0 and a global base of 0, so the identity check passed on the

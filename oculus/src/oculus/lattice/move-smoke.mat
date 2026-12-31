@@ -128,6 +128,67 @@ public main returns override long begin paragraph
         say formatted "FAILED: the surface placed {placed-count} regions"
     end when
 
+    !!! Now the other direction: the pane that was dragged out is dropped back
+    !!! onto the one it left, and snaps into it.
+    value snapped is snap-atom with page being page, subject being right-pane, pane being host, way being split-direction.Column
+    when snapped then
+        say "a free atom snapped into a pane"
+    otherwise
+        say "FAILED: the snap was refused"
+    end when
+
+    !!! The pane it landed on is a split again, and the atom is inside it rather
+    !!! than beside it on the surface.
+    value divided-again is divides-its-region with parent-cell being (page.cells at host)
+    value now-inside is holds-cell with page being page, ancestor being host, descendant being right-pane
+    when divided-again and now-inside then
+        say "the pane divided and the atom is governed by it"
+    otherwise
+        say "FAILED: the snap did not put the atom inside the pane"
+    end when
+
+    !!! And a snapped atom fills its half rather than keeping where it floated.
+    !!! It was dropped at 200, 200 on the surface a moment ago; inside a column
+    !!! split it takes the bottom half of the host outright.
+    variable after as array of resolved-cell is blank-places with nothing
+    evaluate walk-it with page being page, screen being screen, places being after
+    value host-now is after at host
+    value snapped-now is after at right-pane
+    value host-area is host-now.area
+    value snapped-area is snapped-now.area
+    when snapped-now.placed and snapped-area.width equals host-area.width then
+        say "a snapped atom fills the pane's width rather than its own placement"
+    otherwise
+        say formatted "FAILED: the snapped atom is {snapped-area.width} wide inside a pane {host-area.width} wide"
+    end when
+
+    !!! Dropping onto something the atom contains is refused before anything is
+    !!! divided, which is what makes the refusal cheap to recover from: a
+    !!! rollback that has to undo a cycle is walking a lattice that is no longer
+    !!! a tree.
+    !!! A drag as a surface actually performs it: picked up, then put down,
+    !!! with a gap in between. The pane is detached from the tile it is in and
+    !!! then dropped on the surface, rather than moved from one to the other in
+    !!! a single call.
+    value carried is detach-cell with page being page, subject being right-pane
+    value unparented is (page.cells at right-pane).parent
+    value put-down is move-atom with page being page, subject being right-pane, destination being 0, place being (somewhere with left being 2500, top being 7500)
+    when carried does not equal no-cell and unparented equals no-cell and put-down then
+        say "a pane can be picked up, carried, and put down"
+    otherwise
+        say "FAILED: a drag in two acts was refused"
+    end when
+
+    variable dropped as array of resolved-cell is blank-places with nothing
+    evaluate walk-it with page being page, screen being screen, places being dropped
+    value rested is dropped at right-pane
+    value rested-area is rested.area
+    when rested.placed and rested-area.origin.x equals 100 and rested-area.origin.y equals 300 then
+        say "it came to rest where it was put down"
+    otherwise
+        say formatted "FAILED: it came to rest at {rested-area.origin.x}, {rested-area.origin.y}"
+    end when
+
     say "oculus move smoke passed"
     give 0
 end paragraph

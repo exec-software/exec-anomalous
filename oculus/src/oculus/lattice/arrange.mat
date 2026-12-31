@@ -680,9 +680,19 @@ public move-atom receives page as lattice, subject as override long, destination
         give false
     end when
 
-    value former is detach-cell with page being page, subject being subject
-    when former equals no-cell then
-        give false
+    !!! Taken out of wherever it is, unless it is already out.
+    !!!
+    !!! A drag is two acts with a gap between them -- picked up, carried, put
+    !!! down -- and `detach-cell` is the first of them, so a region arriving
+    !!! here unparented is the ordinary case and not an error. Calling detach
+    !!! unconditionally refused exactly that sequence: pick a pane up, drop it,
+    !!! and the drop failed because there was nothing left to take it out of.
+    !!! Only a direct move worked, which is the one a surface does not do.
+    when moving.parent does not equal no-cell then
+        value former is detach-cell with page being page, subject being subject
+        when former equals no-cell then
+            give false
+        end when
     end when
 
     !!! Relink at the end, which is the front: a dropped atom lands on top of
@@ -734,5 +744,74 @@ public move-atom receives page as lattice, subject as override long, destination
         set last to sibling.next-sibling
         set guard to guard plus 1
     end repeat
+    give false
+end paragraph
+
+!!! Drop a free atom onto a pane, so that the pane divides and the atom takes
+!!! half of it.
+!!!
+!!! The other direction of a drag. `move-atom` puts a region onto a surface,
+!!! where it floats; this puts one into a tile, where it is governed by the
+!!! arrangement instead of by where somebody let go. Between them they are the
+!!! whole of what the prototype's switching was trying to do.
+!!!
+!!! Built from the two operations that already exist rather than from a third
+!!! copy of the linking: dividing the pane makes a free half, and a free half is
+!!! somewhere an atom can be moved. What this adds is the rollback. Dividing
+!!! first and discovering afterwards that the move is refused would leave a
+!!! split nobody asked for, with one pane where there had been one pane -- an
+!!! arrangement that looks unchanged and resolves to the same rectangles while
+!!! holding two regions where it held one.
+!!!
+!!! Answers false and changes nothing on a refusal.
+public snap-atom receives page as lattice, subject as override long, pane as override long, way as split-direction returns boolean begin paragraph
+    when subject is less than 1 then
+        give false
+    end when
+    when subject is at least cell-capacity then
+        give false
+    end when
+    when pane is less than 0 then
+        give false
+    end when
+    when pane is at least cell-capacity then
+        give false
+    end when
+    when subject equals pane then
+        give false
+    end when
+    value moving is page.cells at subject
+    when not moving.live then
+        give false
+    end when
+    value landing is page.cells at pane
+    when not landing.live then
+        give false
+    end when
+
+    !!! Checked here as well as in the move, because the division happens first
+    !!! and a rollback that has to undo a cycle is a rollback walking a lattice
+    !!! that is no longer a tree.
+    value inside is holds-cell with page being page, ancestor being subject, descendant being pane
+    when inside then
+        give false
+    end when
+
+    value half is divide-cell with page being page, target being pane, way being way
+    when half equals no-cell then
+        give false
+    end when
+
+    !!! The new half fills itself, because a snapped atom is governed by the
+    !!! arrangement: it takes the pane it was dropped on, not the corner of it
+    !!! the pointer happened to be over.
+    value landed is move-atom with page being page, subject being subject, destination being half, place being (whole-spot with nothing)
+    when landed then
+        give true
+    end when
+
+    !!! Put the pane back. Collapsing the empty half promotes the sibling that
+    !!! holds the original content, which is the exact inverse of the division.
+    evaluate collapse-cell with page being page, target being half
     give false
 end paragraph
