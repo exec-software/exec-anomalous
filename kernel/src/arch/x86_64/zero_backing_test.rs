@@ -12,7 +12,7 @@ use super::memory_test::fail;
 use super::owned_mapping::zero_backing::zero_backing;
 use super::owned_mapping::{mapping_memory, staged_mapping};
 use super::owned_source::source_memory;
-use super::paging::{self, page_permissions, page_size};
+use super::paging::{self, cache_policy, page_permissions, page_size};
 use super::physical_access::bootstrap_physical_access;
 use crate::console::serial_port;
 use crate::memory::physical::{frame_accounting, frame_allocator, physical_range};
@@ -329,6 +329,7 @@ fn plan() -> mapping_plan {
                 user: true,
                 writable: false,
                 executable: false,
+                cache: cache_policy::write_back,
             },
         }],
         &[reserved_request {

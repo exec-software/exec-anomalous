@@ -165,7 +165,7 @@ mod platform {
 
     /// A mapped device MMIO region: the virtual address through which the region
     /// can be accessed and the span of pages mapped.
-    #[derive(Debug)]
+    #[derive(Debug, Clone, Copy)]
     pub(crate) struct device_region {
         /// Start of the mapped virtual window.
         base: u64,

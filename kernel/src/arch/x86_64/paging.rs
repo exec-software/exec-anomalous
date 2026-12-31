@@ -9,7 +9,10 @@ pub(super) const identity_map_limit: u64 = 4 * 1024 * 1024 * 1024;
 pub(super) const present: u64 = 1 << 0;
 pub(super) const writable: u64 = 1 << 1;
 pub(super) const user_accessible: u64 = 1 << 2;
+pub(super) const page_level_write_through: u64 = 1 << 3; // PWT
+pub(super) const page_level_cache_disable: u64 = 1 << 4; // PCD
 pub(super) const huge_page: u64 = 1 << 7;
+pub(super) const pat_bit: u64 = 1 << 12;
 pub(super) const ownership_marker: u64 = 1 << 9;
 pub(super) const no_execute: u64 = 1 << 63;
 pub(super) const page_address_mask: u64 = 0x000f_ffff_ffff_f000;
@@ -21,10 +24,19 @@ const nx_cpuid_leaf: u32 = 0x8000_0001;
 const nx_cpuid_bit: u32 = 1 << 20;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum cache_policy {
+    write_back,
+    write_combining,
+    write_protected,
+    uncached,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) struct page_permissions {
     pub user: bool,
     pub writable: bool,
     pub executable: bool,
+    pub cache: cache_policy,
 }
 
 impl page_permissions {
@@ -32,6 +44,7 @@ impl page_permissions {
         user: false,
         writable: true,
         executable: false,
+        cache: cache_policy::write_back,
     };
 }
 
@@ -103,6 +116,22 @@ pub(super) const fn leaf_flags(permissions: page_permissions) -> Option<u64> {
     }
     if !permissions.executable {
         flags |= no_execute;
+    }
+    // Translate cache_policy into PWT/PCD bits. The PAT bit (bit 12) is left
+    // clear; cache policy is selected entirely via PWT and PCD combined with
+    // the PAT MSR entries programmed at boot (see initialize_device_mapping).
+    //
+    //   write_back       → PWT=0, PCD=0 → PAT entry 0 (WB)
+    //   write_combining  → PWT=0, PCD=1 → PAT entry 1 (WC)
+    //   write_protected  → PWT=1, PCD=0 → PAT entry 2 (WP)
+    //   uncached         → PWT=1, PCD=1 → PAT entry 3 (UC)
+    match permissions.cache {
+        cache_policy::write_back => {}
+        cache_policy::write_combining => flags |= page_level_cache_disable,
+        cache_policy::write_protected => flags |= page_level_write_through,
+        cache_policy::uncached => {
+            flags |= page_level_write_through | page_level_cache_disable;
+        }
     }
     Some(flags)
 }
@@ -205,7 +234,7 @@ fn read_msr(msr: u32) -> u64 {
     u64::from(low) | (u64::from(high) << 32)
 }
 
-unsafe fn write_msr(msr: u32, value: u64) {
+pub(super) unsafe fn write_msr(msr: u32, value: u64) {
     // SAFETY: The caller establishes support and preserves unrelated bits.
     unsafe {
         asm!(
@@ -252,6 +281,7 @@ mod tests {
                 user: true,
                 writable: false,
                 executable: true,
+                cache: cache_policy::write_back,
             }),
             Some(present | user_accessible)
         );
@@ -260,6 +290,7 @@ mod tests {
                 user: false,
                 writable: true,
                 executable: true,
+                cache: cache_policy::write_back,
             }),
             None
         );

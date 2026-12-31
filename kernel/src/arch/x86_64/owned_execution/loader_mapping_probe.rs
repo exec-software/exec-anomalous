@@ -78,6 +78,7 @@ impl owned_execution_group<3> {
                     user: true,
                     writable: false,
                     executable: false,
+                    cache: cache_policy::write_back,
                 },
             },
             runtime_budget {

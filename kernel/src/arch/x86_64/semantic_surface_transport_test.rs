@@ -838,6 +838,7 @@ fn prepare_task_space(
             user: true,
             writable: false,
             executable: true,
+            cache: paging::cache_policy::write_back,
         },
     )
     .map_err(|_| "semantic_surface_image_mapping_failed")?;
@@ -849,6 +850,7 @@ fn prepare_task_space(
             user: true,
             writable: true,
             executable: false,
+            cache: paging::cache_policy::write_back,
         },
     )
     .map_err(|_| "semantic_surface_mailbox_mapping_failed")?;
@@ -860,6 +862,7 @@ fn prepare_task_space(
             user: true,
             writable: true,
             executable: false,
+            cache: paging::cache_policy::write_back,
         },
     )
     .map_err(|_| "semantic_surface_stack_mapping_failed")?;

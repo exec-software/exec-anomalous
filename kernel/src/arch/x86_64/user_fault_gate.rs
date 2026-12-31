@@ -161,7 +161,7 @@ mod tests {
     use crate::arch::x86_64::mapping_plan::{
         mapping_budget, mapping_plan, mapping_request, reserved_request,
     };
-    use crate::arch::x86_64::paging::{page_permissions, page_size};
+    use crate::arch::x86_64::paging::{cache_policy, page_permissions, page_size};
 
     const code_start: u64 = 0x0040_0000;
     const payload_bytes: u64 = 0x100;
@@ -178,6 +178,7 @@ mod tests {
                         user: true,
                         writable: false,
                         executable: true,
+                        cache: cache_policy::write_back,
                     },
                 },
                 mapping_request {
@@ -187,6 +188,7 @@ mod tests {
                         user: true,
                         writable: true,
                         executable: false,
+                        cache: cache_policy::write_back,
                     },
                 },
             ],

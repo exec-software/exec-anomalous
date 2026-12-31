@@ -2,7 +2,7 @@ extern crate std;
 
 use super::super::mapping_plan::{mapping_budget, mapping_plan, mapping_request};
 use super::super::owned_source::{owned_source, source_budget};
-use super::super::paging::page_permissions;
+use super::super::paging::{cache_policy, page_permissions};
 use super::super::runtime_mapping::{
     runtime_budget, runtime_mapping, runtime_phase, runtime_plan, runtime_request,
 };
@@ -17,6 +17,7 @@ const read_only: page_permissions = page_permissions {
     user: true,
     writable: false,
     executable: false,
+    cache: cache_policy::write_back,
 };
 
 #[derive(Default)]

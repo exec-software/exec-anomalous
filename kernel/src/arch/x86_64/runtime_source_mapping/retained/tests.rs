@@ -5,7 +5,7 @@ extern crate std;
 use super::*;
 use crate::arch::x86_64::mapping_plan::{mapping_budget, mapping_request, reserved_request};
 use crate::arch::x86_64::owned_source::{owned_source, source_budget, source_memory};
-use crate::arch::x86_64::paging::page_permissions;
+use crate::arch::x86_64::paging::{cache_policy, page_permissions};
 use crate::arch::x86_64::runtime_mapping::{runtime_budget, runtime_plan, runtime_request};
 use crate::arch::x86_64::runtime_source_mapping::retained::{
     inspect_retained_bytes, retained_byte_error, retained_byte_observation, test_source_independent,
@@ -26,6 +26,7 @@ const read_only: page_permissions = page_permissions {
     user: true,
     writable: false,
     executable: false,
+    cache: cache_policy::write_back,
 };
 
 struct memory {

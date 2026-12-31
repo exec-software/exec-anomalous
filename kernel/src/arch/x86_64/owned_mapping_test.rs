@@ -7,7 +7,9 @@ use super::mapping_plan::{
 };
 use super::memory_test::fail;
 use super::owned_mapping::{mapping_memory, staged_mapping};
-use super::paging::{self, effective_permissions, page_permissions, page_size, present};
+use super::paging::{
+    self, cache_policy, effective_permissions, page_permissions, page_size, present,
+};
 use super::physical_access::{bootstrap_physical_access, proof_window_base};
 use crate::console::serial_port;
 use crate::memory::physical::{frame_accounting, frame_allocator, physical_range};
@@ -189,6 +191,7 @@ fn plan() -> mapping_plan {
                     user: true,
                     writable,
                     executable,
+                    cache: cache_policy::write_back,
                 },
             },
         );

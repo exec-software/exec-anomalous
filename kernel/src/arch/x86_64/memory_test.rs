@@ -3,7 +3,7 @@ use core::ptr;
 use core::sync::atomic::{Ordering, compiler_fence};
 
 use super::address_space::{address_space, address_space_error, mapping_evidence};
-use super::paging::{self, page_permissions};
+use super::paging::{self, cache_policy, page_permissions};
 use crate::console::serial_port;
 use crate::memory;
 use crate::memory::physical::{

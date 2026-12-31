@@ -6,7 +6,7 @@
 use super::mapping_plan::{mapping_budget, mapping_request, reserved_request};
 use super::owned_source::sealed_source_reader;
 use super::owned_source_plan::{self, launch_input, owned_source_image, source_span};
-use super::paging::page_permissions;
+use super::paging::{cache_policy, page_permissions};
 use crate::task::{executable_interval, executable_interval_set};
 
 pub(super) const encoded_size: usize = 592;
@@ -60,6 +60,7 @@ impl native_plan {
                 user: true,
                 writable: false,
                 executable: false,
+                cache: cache_policy::write_back,
             },
         }; 9];
         let mut total_pages = 0u64;
@@ -76,6 +77,7 @@ impl native_plan {
                     user: true,
                     writable: flags & 2 != 0,
                     executable: flags & 4 != 0,
+                    cache: cache_policy::write_back,
                 },
             };
             total_pages = total_pages

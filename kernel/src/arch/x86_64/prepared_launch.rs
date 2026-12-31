@@ -827,7 +827,7 @@ mod tests {
     use crate::arch::x86_64::mapping_plan::{
         mapping_budget, mapping_plan, mapping_request, reserved_request, user_address_limit,
     };
-    use crate::arch::x86_64::paging::{self, entries_per_table, page_permissions};
+    use crate::arch::x86_64::paging::{self, cache_policy, entries_per_table, page_permissions};
     use crate::arch::x86_64::resident_plan::{resident_error, resident_plan, resident_request};
     use crate::boot_omen::memory_region;
     use crate::circle::circle_capacity;
@@ -843,11 +843,13 @@ mod tests {
         user: true,
         writable: false,
         executable: true,
+        cache: cache_policy::write_back,
     };
     const rw: page_permissions = page_permissions {
         user: true,
         writable: true,
         executable: false,
+        cache: cache_policy::write_back,
     };
 
     struct fake_memory {

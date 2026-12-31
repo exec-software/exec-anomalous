@@ -77,9 +77,7 @@ impl dma_window {
 
     /// Whether a physical extent is entirely contained in this window.
     pub(crate) fn contains(self, range: physical_range) -> bool {
-        range.length != 0
-            && range.base >= self.base
-            && range.base + range.length <= self.end()
+        range.length != 0 && range.base >= self.base && range.base + range.length <= self.end()
     }
 
     /// The kernel virtual address corresponding to `physical`.
@@ -186,10 +184,9 @@ impl dma_grant {
 
     /// The kernel virtual extent the driver may read and write.
     pub(crate) fn virtual_extent(&self) -> [*mut u8; 2] {
-        [
-            self.virtual_base,
-            unsafe { self.virtual_base.add(self.length) },
-        ]
+        [self.virtual_base, unsafe {
+            self.virtual_base.add(self.length)
+        }]
     }
 }
 
@@ -238,10 +235,7 @@ impl<'a> dma_allocator<'a> {
     /// dropped. Frames outside the window should be marked unavailable before
     /// construction; see the struct-level docs.
     pub(crate) fn new(allocator: &'a mut frame_allocator<'static>, window: dma_window) -> Self {
-        Self {
-            allocator,
-            window,
-        }
+        Self { allocator, window }
     }
 
     /// The physical window the allocator is bounded to.
@@ -365,10 +359,7 @@ mod tests {
         // Base 0 is frame-aligned, so it is valid geometry; the allocator
         // layer must reject zero-length requests, not the window.
         assert!(dma_window::new(0, 16 * page).is_ok());
-        assert_eq!(
-            dma_window::new(page, 0),
-            Err(dma_error::unaligned_window)
-        );
+        assert_eq!(dma_window::new(page, 0), Err(dma_error::unaligned_window));
         assert_eq!(
             dma_window::new(page + 1, 16 * page),
             Err(dma_error::unaligned_window)
@@ -418,12 +409,8 @@ mod tests {
     fn window_virtual_for_maps_in_range() {
         let window = dma_window::new(0x0010_0000, 8 * page).unwrap();
         // virtual_base = PROOF_WINDOW_BASE + (0x100000 / frame_size) * frame_size
-        let expected_base = 0xffff_9000_0000_0000
-            + (0x0010_0000 / frame_size) * frame_size;
-        assert_eq!(
-            window.virtual_for(0x0010_0000),
-            Some(expected_base)
-        );
+        let expected_base = 0xffff_9000_0000_0000 + (0x0010_0000 / frame_size) * frame_size;
+        assert_eq!(window.virtual_for(0x0010_0000), Some(expected_base));
         assert_eq!(
             window.virtual_for(0x0010_0000 + page),
             Some(expected_base + page)
@@ -442,6 +429,9 @@ mod tests {
             "allocator_failed"
         );
         assert_eq!(dma_error::foreign_grant.reason(), "foreign_grant");
-        assert_eq!(dma_error::extent_outside_window.reason(), "extent_outside_window");
+        assert_eq!(
+            dma_error::extent_outside_window.reason(),
+            "extent_outside_window"
+        );
     }
 }

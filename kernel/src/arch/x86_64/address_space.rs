@@ -3,8 +3,9 @@
 use core::ptr;
 
 use super::paging::{
-    self, effective_permissions, entries_per_table, huge_page, no_execute, ownership_marker,
-    page_address_mask, page_permissions, page_size, present, user_accessible, writable,
+    self, cache_policy, effective_permissions, entries_per_table, huge_page, no_execute,
+    ownership_marker, page_address_mask, page_permissions, page_size, present, user_accessible,
+    writable,
 };
 use crate::memory::physical::{
     frame_allocator, frame_error, frame_lease, frame_purpose, physical_range,
@@ -1220,6 +1221,7 @@ mod tests {
                     user: false,
                     writable: true,
                     executable: true,
+                    cache: cache_policy::write_back,
                 },
             ),
             Err(address_space_error::write_execute)
@@ -1320,6 +1322,7 @@ mod tests {
                     user: true,
                     writable: true,
                     executable: true,
+                    cache: cache_policy::write_back,
                 },
             ),
             Err(address_space_error::write_execute)
@@ -1335,6 +1338,7 @@ mod tests {
             user: true,
             writable: false,
             executable: true,
+            cache: cache_policy::write_back,
         };
         let path = [
             branch_flags(true),
@@ -1507,6 +1511,7 @@ mod tests {
             user: true,
             writable: true,
             executable: false,
+            cache: cache_policy::write_back,
         };
         let leaf_flags = paging::leaf_flags(permissions).unwrap() | ownership_marker;
         let mut table = aligned_test_table([0; entries_per_table]);

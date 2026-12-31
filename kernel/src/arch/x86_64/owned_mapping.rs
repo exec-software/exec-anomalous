@@ -980,7 +980,7 @@ mod tests {
     use super::super::mapping_plan::{
         mapping_budget, mapping_request, reserved_request, table_frame_capacity,
     };
-    use super::super::paging::{effective_permissions, page_permissions};
+    use super::super::paging::{cache_policy, effective_permissions, page_permissions};
     use super::super::resident_plan::resident_request;
     use super::*;
     use crate::boot_omen::memory_region;
@@ -992,16 +992,19 @@ mod tests {
         user: true,
         writable: false,
         executable: true,
+        cache: cache_policy::write_back,
     };
     const read_write: page_permissions = page_permissions {
         user: true,
         writable: true,
         executable: false,
+        cache: cache_policy::write_back,
     };
     const read_only: page_permissions = page_permissions {
         user: true,
         writable: false,
         executable: false,
+        cache: cache_policy::write_back,
     };
     const distant_stack: u64 = 0x0000_4000_0000_0000;
 

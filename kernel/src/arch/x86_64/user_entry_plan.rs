@@ -207,7 +207,7 @@ mod tests {
     use crate::arch::x86_64::mapping_plan::{
         mapping_budget, mapping_request, reserved_request, user_address_limit,
     };
-    use crate::arch::x86_64::paging::page_permissions;
+    use crate::arch::x86_64::paging::{cache_policy, page_permissions};
     use crate::task::executable_interval;
 
     const code_start: u64 = 0x400000;
@@ -219,16 +219,19 @@ mod tests {
         user: true,
         writable: false,
         executable: true,
+        cache: cache_policy::write_back,
     };
     const rw: page_permissions = page_permissions {
         user: true,
         writable: true,
         executable: false,
+        cache: cache_policy::write_back,
     };
     const ro: page_permissions = page_permissions {
         user: true,
         writable: false,
         executable: false,
+        cache: cache_policy::write_back,
     };
 
     fn guards() -> [reserved_request; 2] {

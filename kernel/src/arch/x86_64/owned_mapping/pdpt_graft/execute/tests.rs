@@ -6,7 +6,7 @@ mod zero_tests;
 
 use super::*;
 use crate::arch::x86_64::mapping_plan::{mapping_budget, mapping_request, reserved_request};
-use crate::arch::x86_64::paging::page_permissions;
+use crate::arch::x86_64::paging::{cache_policy, page_permissions};
 use crate::boot_omen::memory_region;
 use anomalous_veil_protocol::source_mapping::source_mapping_request;
 use anomalous_veil_protocol::source_mapping_lifetime::source_mapping_handle;
@@ -22,6 +22,7 @@ const read_only: page_permissions = page_permissions {
     user: true,
     writable: false,
     executable: false,
+    cache: cache_policy::write_back,
 };
 
 #[derive(Clone, Copy)]

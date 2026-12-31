@@ -18,6 +18,7 @@ const read_only: page_permissions = page_permissions {
     user: true,
     writable: false,
     executable: false,
+    cache: cache_policy::write_back,
 };
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -554,6 +555,7 @@ fn anonymous_placement_skips_mappings_guards_and_the_full_retained_extent() {
                 user: true,
                 writable: true,
                 executable: false,
+                cache: cache_policy::write_back,
             }
         );
         assert_eq!(plan.mapping().reservations().count(), 0);
@@ -685,6 +687,7 @@ fn invalid_geometry_permissions_and_budgets_cannot_create_a_candidate() {
             user: true,
             writable: true,
             executable: true,
+            cache: cache_policy::write_back,
         },
     ] {
         let mut request = request(4096, 4096);

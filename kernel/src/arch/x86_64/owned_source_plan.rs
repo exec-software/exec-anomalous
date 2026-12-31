@@ -146,7 +146,7 @@ pub(super) fn validate_input(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::arch::x86_64::paging::{page_permissions, page_size};
+    use crate::arch::x86_64::paging::{cache_policy, page_permissions, page_size};
     use crate::task::executable_interval;
 
     const stack_base: u64 = 0x7fff00000000;
@@ -172,6 +172,7 @@ mod tests {
                     user: true,
                     writable,
                     executable,
+                    cache: cache_policy::write_back,
                 },
             },
         )

@@ -400,7 +400,7 @@ fn validate_loader_profile_suspended_copy_binding<const caller_mappings: u16>(
 mod tests {
     use super::*;
     use crate::arch::x86_64::mapping_plan::{mapping_budget, mapping_request, reserved_request};
-    use crate::arch::x86_64::paging::page_permissions;
+    use crate::arch::x86_64::paging::{cache_policy, page_permissions};
     use crate::circle::circle_child_kind;
     use crate::identity::{fixture_principal_id, task_id};
     use crate::task::{synthetic_origin_metadata, task_binding};
@@ -424,6 +424,7 @@ mod tests {
                         user: true,
                         writable,
                         executable,
+                        cache: cache_policy::write_back,
                     },
                 }
             }),
@@ -529,6 +530,7 @@ mod tests {
                         user: true,
                         writable: true,
                         executable: false,
+                        cache: cache_policy::write_back,
                     },
                 },
                 mapping_request {
@@ -538,6 +540,7 @@ mod tests {
                         user: true,
                         writable: false,
                         executable: true,
+                        cache: cache_policy::write_back,
                     },
                 },
             ],
@@ -578,6 +581,7 @@ mod tests {
                         user: true,
                         writable,
                         executable,
+                        cache: cache_policy::write_back,
                     },
                 }
             }),
@@ -914,6 +918,7 @@ mod tests {
                             user: true,
                             writable,
                             executable,
+                            cache: cache_policy::write_back,
                         },
                     }
                 }),

@@ -341,6 +341,7 @@ pub(super) unsafe fn prepare_consumer(
                 user: true,
                 writable,
                 executable,
+                cache: paging::cache_policy::write_back,
             },
         },
     );

@@ -8,7 +8,9 @@
 //! stack is covered, and retain ownership/lifetimes of all borrowed storage.
 
 use super::mapping_plan::{mapping_plan, table_frame_capacity, table_level};
-use super::paging::{self, no_execute, page_permissions, page_size, present, writable};
+use super::paging::{
+    self, cache_policy, no_execute, page_permissions, page_size, present, writable,
+};
 
 pub(super) const resident_capacity: usize = 8;
 pub(super) const resident_limit: u64 = 2 * 1024 * 1024;
@@ -296,11 +298,13 @@ mod tests {
         user: false,
         writable: false,
         executable: true,
+        cache: cache_policy::write_back,
     };
     const read_write: page_permissions = page_permissions {
         user: false,
         writable: true,
         executable: false,
+        cache: cache_policy::write_back,
     };
 
     fn user(address: u64, pages: u64) -> mapping_plan {
@@ -312,6 +316,7 @@ mod tests {
                     user: true,
                     writable: false,
                     executable: true,
+                    cache: cache_policy::write_back,
                 },
             }],
             &[],
@@ -525,6 +530,7 @@ mod tests {
                     user: true,
                     writable: is_writable,
                     executable,
+                    cache: cache_policy::write_back,
                 },
             },
         );

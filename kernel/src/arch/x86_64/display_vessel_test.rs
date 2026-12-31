@@ -556,6 +556,7 @@ fn prepare_task_space(
             user: true,
             writable: false,
             executable: true,
+            cache: paging::cache_policy::write_back,
         },
     )
     .map_err(|_| "display_code_mapping_failed")?;
@@ -567,6 +568,7 @@ fn prepare_task_space(
             user: true,
             writable: true,
             executable: false,
+            cache: paging::cache_policy::write_back,
         },
     )
     .map_err(|_| "display_mailbox_mapping_failed")?;
@@ -578,6 +580,7 @@ fn prepare_task_space(
             user: true,
             writable: true,
             executable: false,
+            cache: paging::cache_policy::write_back,
         },
     )
     .map_err(|_| "display_stack_mapping_failed")?;

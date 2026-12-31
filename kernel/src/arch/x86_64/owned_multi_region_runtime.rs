@@ -1336,6 +1336,7 @@ unsafe fn prepare_owner(
                 user: true,
                 writable,
                 executable,
+                cache: paging::cache_policy::write_back,
             },
         },
     );

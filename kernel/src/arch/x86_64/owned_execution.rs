@@ -15,7 +15,7 @@ pub(super) use super::arena_profile::{user_code_base, user_data_base, user_stack
 use super::descriptors;
 use super::mapping_plan::{mapping_budget, mapping_plan, mapping_request, reserved_request};
 use super::owned_mapping::{mapping_memory, staged_mapping};
-use super::paging::{self, page_permissions, page_size};
+use super::paging::{self, cache_policy, page_permissions, page_size};
 #[cfg(feature = "linux_loader_entry_test")]
 use super::physical_access::return_observation::return_table_observation;
 use super::physical_access::{bootstrap_physical_access_group, proof_window_base};
@@ -2038,6 +2038,7 @@ fn make_workspace_stage(
                 user: true,
                 writable,
                 executable,
+                cache: cache_policy::write_back,
             },
         },
     );
@@ -2546,6 +2547,7 @@ fn make_stage<const task_count: usize>(
                 user: true,
                 writable,
                 executable,
+                cache: cache_policy::write_back,
             },
         },
     );
@@ -2635,6 +2637,7 @@ fn make_resident_stage<const task_count: usize>(
             user: false,
             writable: false,
             executable: false,
+            cache: cache_policy::write_back,
         },
     }; 4];
     for (index, (start, end, writable, executable)) in [
@@ -2661,6 +2664,7 @@ fn make_resident_stage<const task_count: usize>(
                 user: false,
                 writable,
                 executable,
+                cache: cache_policy::write_back,
             },
         };
     }
@@ -2920,6 +2924,7 @@ fn make_mixed_workspace_stage(
                 user: true,
                 writable,
                 executable,
+                cache: cache_policy::write_back,
             },
         },
     );

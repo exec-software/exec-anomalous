@@ -7,7 +7,9 @@ use super::mapping_plan::{
 };
 use super::memory_test::fail;
 use super::owned_mapping::{mapping_memory, staged_mapping};
-use super::paging::{self, effective_permissions, page_permissions, page_size, present};
+use super::paging::{
+    self, cache_policy, effective_permissions, page_permissions, page_size, present,
+};
 use super::physical_access::bootstrap_physical_access;
 use super::resident_plan::{resident_plan, resident_request};
 use super::resident_probe::{self, probe_kind};
@@ -237,6 +239,7 @@ fn make_stage(access: &bootstrap_physical_access, stack: physical_range) -> stag
                     user: true,
                     writable,
                     executable,
+                    cache: cache_policy::write_back,
                 },
             },
         );
@@ -326,6 +329,7 @@ pub(super) fn make_resident_stage(
                 user: false,
                 writable,
                 executable,
+                cache: cache_policy::write_back,
             },
         }
     });

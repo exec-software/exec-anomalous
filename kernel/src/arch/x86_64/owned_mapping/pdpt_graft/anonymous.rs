@@ -10,6 +10,7 @@ const anonymous_permissions: paging::page_permissions = paging::page_permissions
     user: true,
     writable: true,
     executable: false,
+    cache: paging::cache_policy::write_back,
 };
 
 #[derive(Clone, Copy)]

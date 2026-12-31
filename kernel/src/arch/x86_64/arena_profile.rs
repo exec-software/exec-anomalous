@@ -15,13 +15,13 @@ use super::mapping_plan::user_address_limit;
     feature = "mixed_workspace_test"
 ))]
 use super::mapping_plan::{mapping_budget, mapping_plan, mapping_request, reserved_request};
+use super::paging::page_size;
 #[cfg(any(
     test,
     feature = "native_runtime_test",
     feature = "mixed_workspace_test"
 ))]
-use super::paging::page_permissions;
-use super::paging::page_size;
+use super::paging::{cache_policy, page_permissions};
 
 pub(super) const user_code_base: u64 = 0x400000;
 pub(super) const user_data_base: u64 = 0x800000;
@@ -247,6 +247,7 @@ pub(super) fn arena_mapping_plan(
                 user: true,
                 writable,
                 executable,
+                cache: cache_policy::write_back,
             },
         },
     );

@@ -8,7 +8,7 @@
 //! Counts cover a new root and its user-tree nodes only; retained supervisor
 //! mappings and a physical window need a separately validated combined budget.
 
-use super::paging::{page_permissions, page_size};
+use super::paging::{cache_policy, page_permissions, page_size};
 
 #[cfg(not(any(test, feature = "owned_multi_region_test")))]
 pub(super) const region_capacity: usize = 8;
@@ -294,16 +294,19 @@ mod tests {
         user: true,
         writable: false,
         executable: false,
+        cache: cache_policy::write_back,
     };
     const read_write: page_permissions = page_permissions {
         user: true,
         writable: true,
         executable: false,
+        cache: cache_policy::write_back,
     };
     const read_execute: page_permissions = page_permissions {
         user: true,
         writable: false,
         executable: true,
+        cache: cache_policy::write_back,
     };
     const generous: mapping_budget = mapping_budget {
         data_pages: u64::MAX,

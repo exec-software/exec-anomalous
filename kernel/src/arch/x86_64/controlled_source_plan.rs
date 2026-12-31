@@ -7,7 +7,7 @@
 
 use super::mapping_plan::{mapping_budget, mapping_plan, mapping_request, reserved_request};
 use super::owned_source_plan::{launch_input, source_span};
-use super::paging::{page_permissions, page_size};
+use super::paging::{cache_policy, page_permissions, page_size};
 use super::user_entry_plan::user_entry_plan;
 use crate::task::{executable_interval, executable_interval_set};
 
@@ -25,6 +25,7 @@ const fn region(address: u64, pages: u64, writable: bool, executable: bool) -> m
             user: true,
             writable,
             executable,
+            cache: cache_policy::write_back,
         },
     }
 }

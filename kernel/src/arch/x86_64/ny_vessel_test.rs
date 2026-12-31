@@ -1423,6 +1423,7 @@ fn prepare_task_space(
             user: true,
             writable: false,
             executable: true,
+            cache: paging::cache_policy::write_back,
         },
     )
     .map_err(|_| "ny_vessel_code_mapping_failed")?;
@@ -1434,6 +1435,7 @@ fn prepare_task_space(
             user: true,
             writable: true,
             executable: false,
+            cache: paging::cache_policy::write_back,
         },
     )
     .map_err(|_| "ny_vessel_writable_mapping_failed")?;
@@ -1445,6 +1447,7 @@ fn prepare_task_space(
             user: true,
             writable: true,
             executable: false,
+            cache: paging::cache_policy::write_back,
         },
     )
     .map_err(|_| "ny_vessel_stack_mapping_failed")?;

@@ -12,7 +12,7 @@ use super::mapping_plan::{
 };
 use super::memory_test::fail;
 use super::owned_mapping::{mapping_memory, staged_mapping};
-use super::paging::{self, page_permissions, page_size};
+use super::paging::{self, cache_policy, page_permissions, page_size};
 use super::physical_access::bootstrap_physical_access;
 use super::prepared_launch::prepared_launch;
 use super::user_entry_plan::user_entry_plan;
@@ -337,6 +337,7 @@ fn plan() -> mapping_plan {
                 user: true,
                 writable,
                 executable,
+                cache: cache_policy::write_back,
             },
         },
     );

@@ -202,6 +202,7 @@ fn run_owned(
                 user: true,
                 writable,
                 executable,
+                cache: paging::cache_policy::write_back,
             },
         )
         .map_err(|_| "workspace_mapping")?;
