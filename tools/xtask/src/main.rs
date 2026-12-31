@@ -111,25 +111,35 @@ const platform_acpi_anchor_event: &str = r#""event":"platform.acpi.anchor""#;
 // APIC base, the single IOAPIC and the enabled-processor count are all fixed
 // by the machine type and the -smp argument below.
 const platform_acpi_interrupts_event: &str = r#""event":"platform.acpi.interrupts","level":"info","local_apic":4276092928,"processors":2,"ioapics":1"#;
-const platform_acpi_ioapic_event: &str =
-    r#""event":"platform.acpi.ioapic","level":"info","id":0,"address":4273995776,"interrupt_base":0"#;
-const platform_acpi_configuration_event: &str =
-    r#""event":"platform.acpi.configuration","level":"info","base":2952790016,"segment":0,"start_bus":0,"end_bus":255"#;
+const platform_acpi_ioapic_event: &str = r#""event":"platform.acpi.ioapic","level":"info","id":0,"address":4273995776,"interrupt_base":0"#;
+const platform_acpi_configuration_event: &str = r#""event":"platform.acpi.configuration","level":"info","base":2952790016,"segment":0,"start_bus":0,"end_bus":255"#;
 // The firmware reroutes the timer to interrupt two and leaves the keyboard on
 // its own line. ADR 0392 depends on reading this correctly.
 const platform_acpi_routing_event: &str =
     r#""event":"platform.acpi.legacy_routing","level":"info","timer":2,"keyboard":1"#;
+// ADR 0392. The local APIC's version register and arbitration id, read before
+// anything is enabled. QEMU's q35 reports version 0x50014 and id 0.
+const platform_apic_local_event: &str =
+    r#""event":"platform.apic.local","level":"info","id":0,"version":327700,"base":4276092928"#;
+// The IOAPIC's own ID register, read back and checked against the MADT. The
+// global interrupt base matches the MADT's, which is what makes the identity
+// check pass rather than refuse.
+const platform_apic_ioapic_identity_event: &str = r#""event":"platform.apic.ioapic_identity","level":"info","id":0,"version":0,"global_base":0,"base":4273995776"#;
+// The routing as computed, not applied: the timer resolves to interrupt two
+// and the keyboard to one, both level-triggered, both still masked. Pinning
+// these means a change to the override lookup or the flag decode fails here
+// rather than silently altering what a later record would write.
+const platform_apic_redirection_timer_event: &str = r#""event":"platform.apic.redirection","level":"info","interrupt":2,"vector":32,"mode":"level","masked":true"#;
+const platform_apic_redirection_keyboard_event: &str = r#""event":"platform.apic.redirection","level":"info","interrupt":1,"vector":33,"mode":"level","masked":true"#;
 // The display adapter must be declined, never sized, and every other function
 // measured. Sizing the inherited framebuffer would remove the console.
-const platform_pci_scan_event_expected: &str =
-    r#""event":"platform.pci.scan","level":"info","functions":8,"measured":7,"declined":1,"malformed_chains":0,"unstable":0"#;
+const platform_pci_scan_event_expected: &str = r#""event":"platform.pci.scan","level":"info","functions":8,"measured":7,"declined":1,"malformed_chains":0,"unstable":0"#;
 // A virtio device's registers live entirely behind this vendor-specific
 // capability, which is what ADR 0395 will read.
 const platform_pci_virtio_capability_event: &str =
     r#""event":"platform.pci.capability","level":"info","address":2147489792,"id":9,"offset":132"#;
 // The ICH9 controller's ABAR, sized by the protocol rather than assumed.
-const platform_pci_ahci_region_event: &str =
-    r#""event":"platform.pci.region","level":"info","address":2147547648,"index":5,"base":4273823744,"length":4096"#;
+const platform_pci_ahci_region_event: &str = r#""event":"platform.pci.region","level":"info","address":2147547648,"index":5,"base":4273823744,"length":4096"#;
 const platform_pci_scan_event: &str = r#""event":"platform.pci.scan""#;
 const platform_probe_completed_event: &str =
     r#""event":"platform.probe.end","level":"info","completed":true"#;
@@ -7831,6 +7841,10 @@ fn run_qemu_platform_probe_smoke(image: &Path) -> Result<(), String> {
             platform_acpi_ioapic_event,
             platform_acpi_configuration_event,
             platform_acpi_routing_event,
+            platform_apic_local_event,
+            platform_apic_ioapic_identity_event,
+            platform_apic_redirection_timer_event,
+            platform_apic_redirection_keyboard_event,
             platform_pci_scan_event,
             platform_pci_scan_event_expected,
             platform_pci_virtio_capability_event,

@@ -139,7 +139,9 @@ pub(super) struct interrupt_topology {
 }
 
 impl interrupt_topology {
-    fn new() -> Self {
+    /// An empty topology: no local APIC, no IOAPICs, no overrides. Every
+    /// lookup on it answers with the firmware-absent default.
+    pub(super) fn empty() -> Self {
         Self {
             local_apic_address: 0,
             legacy_pic_present: false,
@@ -159,6 +161,18 @@ impl interrupt_topology {
             .find(|entry| entry.source == source)
             .map_or(u32::from(source), |entry| entry.interrupt)
     }
+
+    /// The override's flag word for this legacy ISA line, or zero when the
+    /// firmware describes no override and the line keeps its default. The flag
+    /// word is what ADR 0392 reads to tell an edge-triggered line from a
+    /// level-triggered one, so it is looked up by source rather than folded
+    /// into `resolve`, which answers a different question.
+    pub fn flags_for(&self, source: u8) -> u16 {
+        self.overrides[..usize::from(self.override_count)]
+            .iter()
+            .find(|entry| entry.source == source)
+            .map_or(0, |entry| entry.flags)
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -174,7 +188,7 @@ pub(super) struct configuration_space {
 /// checks the same bound before asking, so neither side relies on the other.
 type reader<'a> = &'a mut dyn FnMut(u64, &mut [u8]) -> bool;
 
-fn readable(address: u64, length: u64) -> bool {
+pub(super) fn readable(address: u64, length: u64) -> bool {
     match address.checked_add(length) {
         Some(end) => end <= readable_limit,
         None => false,
@@ -442,7 +456,7 @@ pub(super) fn interrupt_topology(
         table.address + u64::from(sdt_header_length),
         &mut fixed,
     )?;
-    let mut found = interrupt_topology::new();
+    let mut found = interrupt_topology::empty();
     found.local_apic_address = u64::from(dword(&fixed, 0));
     found.legacy_pic_present = dword(&fixed, 4) & 1 != 0;
 

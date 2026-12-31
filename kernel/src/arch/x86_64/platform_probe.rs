@@ -14,6 +14,7 @@
 use core::fmt::Write;
 
 use super::acpi;
+use super::apic;
 use super::pci;
 
 /// Virtio's vendor-specific PCI capability, the one that matters for ADR 0395.
@@ -144,6 +145,119 @@ fn reason(error: acpi::acpi_error) -> &'static str {
     }
 }
 
+fn apic_reason(error: apic::apic_error) -> &'static str {
+    match error {
+        apic::apic_error::unreachable => "unreachable",
+        apic::apic_error::identity_mismatch => "identity_mismatch",
+        apic::apic_error::unsupported => "unsupported",
+    }
+}
+
+/// Report the APIC register files and the routing this record would compute.
+///
+/// This reads and writes nothing: the local APIC is not enabled, no redirection
+/// entry is written, and the 8259 pair is left exactly as it is. It exists so
+/// the register logic is exercised against real firmware before the routing is
+/// turned on, which is the qualification ADR 0390 and 0391 both had to go
+/// through.
+fn report_apic(serial: &mut impl Write) {
+    let mut read = acpi::physical_reader();
+    let Ok(anchor) = acpi::find_anchor(&mut read) else {
+        let _ = writeln!(
+            serial,
+            r#"{{"schema":1,"event":"platform.apic.absent","level":"warn","reason":"no_anchor"}}"#
+        );
+        return;
+    };
+
+    let mut madt = None;
+    let walked = acpi::tables(&mut read, &anchor, |table| {
+        if table.signature == *b"APIC" {
+            madt = Some(*table);
+        }
+    });
+    if walked.is_err() {
+        let _ = writeln!(
+            serial,
+            r#"{{"schema":1,"event":"platform.apic.root_failed","level":"warn","reason":"{}"}}"#,
+            reason(walked.expect_err("checked above"))
+        );
+        return;
+    }
+    let Some(table) = madt else {
+        let _ = writeln!(
+            serial,
+            r#"{{"schema":1,"event":"platform.apic.no_madt","level":"warn"}}"#
+        );
+        return;
+    };
+    let Ok(found) = acpi::interrupt_topology(&mut read, &table) else {
+        let _ = writeln!(
+            serial,
+            r#"{{"schema":1,"event":"platform.apic.madt_failed","level":"warn"}}"#
+        );
+        return;
+    };
+
+    // The local APIC's identity is read before anything would be enabled,
+    // because its state at boot is not specified.
+    match apic::read_local_apic_hardware(found.local_apic_address) {
+        Some(identity) => {
+            let _ = writeln!(
+                serial,
+                r#"{{"schema":1,"event":"platform.apic.local","level":"info","id":{},"version":{},"base":{}}}"#,
+                identity.id, identity.version, found.local_apic_address
+            );
+        }
+        None => {
+            let _ = writeln!(
+                serial,
+                r#"{{"schema":1,"event":"platform.apic.local_unreachable","level":"warn","base":{}}}"#,
+                found.local_apic_address
+            );
+        }
+    }
+
+    for described in &found.ioapics[..usize::from(found.ioapic_count)] {
+        match apic::read_ioapic_identity_hardware(u64::from(described.address), described) {
+            Ok(identity) => {
+                let _ = writeln!(
+                    serial,
+                    r#"{{"schema":1,"event":"platform.apic.ioapic_identity","level":"info","id":{},"version":{},"global_base":{},"base":{}}}"#,
+                    described.id,
+                    identity.version,
+                    identity.global_interrupt_base,
+                    described.address
+                );
+            }
+            Err(error) => {
+                let _ = writeln!(
+                    serial,
+                    r#"{{"schema":1,"event":"platform.apic.ioapic_refused","level":"warn","id":{},"reason":"{}"}}"#,
+                    described.id,
+                    apic_reason(error)
+                );
+            }
+        }
+    }
+
+    // The routing as computed, which is what a later record would write. It is
+    // reported rather than applied: the 8259 pair stays as it is.
+    for entry in apic::computed_routing(&found) {
+        let _ = writeln!(
+            serial,
+            r#"{{"schema":1,"event":"platform.apic.redirection","level":"info","interrupt":{},"vector":{},"mode":"{}","masked":{}}}"#,
+            entry.interrupt,
+            entry.vector,
+            match entry.mode {
+                apic::delivery_mode::edge => "edge",
+                apic::delivery_mode::level => "level",
+            },
+            entry.masked
+        );
+    }
+}
+
 fn report_pci(serial: &mut impl Write) {
     let scan = pci::scan(|function| {
         let sized = function.sizing == pci::pci_sizing::measured;
@@ -205,11 +319,12 @@ fn report_pci(serial: &mut impl Write) {
 pub fn report(serial: &mut impl Write) {
     let _ = writeln!(
         serial,
-        r#"{{"schema":1,"event":"platform.probe.begin","level":"info","acpi":true,"pci":true}}"#
+        r#"{{"schema":1,"event":"platform.probe.begin","level":"info","acpi":true,"pci":true,"apic":true}}"#
     );
     let ran = super::with_external_interrupts_disabled(|| {
         report_acpi(serial);
         report_pci(serial);
+        report_apic(serial);
     });
     let _ = writeln!(
         serial,
