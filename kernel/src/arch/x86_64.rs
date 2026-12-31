@@ -621,6 +621,8 @@ mod virtio_blk;
 #[cfg(feature = "platform_probe")]
 mod virtio_console;
 #[cfg(feature = "platform_probe")]
+mod virtio_gpu;
+#[cfg(feature = "platform_probe")]
 mod virtio_net;
 #[cfg(feature = "platform_probe")]
 mod virtio_rng;
