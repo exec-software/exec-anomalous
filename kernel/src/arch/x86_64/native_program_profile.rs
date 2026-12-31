@@ -205,9 +205,14 @@ const event_prefix: &str = "kernel.native_manifest_test";
 const event_prefix: &str = "kernel.native_execution_test";
 #[cfg(all(
     feature = "native_setup_test",
-    not(feature = "native_setup_state_test")
+    not(any(feature = "native_setup_state_test", feature = "native_mixed_test"))
 ))]
 const event_prefix: &str = "kernel.native_setup_test";
+#[cfg(all(
+    feature = "native_mixed_test",
+    not(feature = "native_setup_state_test")
+))]
+const event_prefix: &str = "kernel.native_mixed_test";
 #[cfg(all(
     feature = "native_setup_state_test",
     not(any(
@@ -265,7 +270,7 @@ unsafe extern "C" {
 
 #[cfg(all(
     feature = "native_setup_test",
-    not(feature = "native_setup_state_test")
+    not(any(feature = "native_setup_state_test", feature = "native_mixed_test"))
 ))]
 unsafe extern "C" {
     #[link_name = "x86_64_native_setup_payload_start"]
@@ -273,6 +278,19 @@ unsafe extern "C" {
     #[link_name = "x86_64_native_setup_payload_end"]
     static x86_64_native_program_payload_end: u8;
     #[link_name = "x86_64_native_setup_user_fault_instruction"]
+    static x86_64_native_program_user_fault_instruction: u8;
+}
+
+#[cfg(all(
+    feature = "native_mixed_test",
+    not(feature = "native_setup_state_test")
+))]
+unsafe extern "C" {
+    #[link_name = "x86_64_native_mixed_payload_start"]
+    static x86_64_native_program_payload_start: u8;
+    #[link_name = "x86_64_native_mixed_payload_end"]
+    static x86_64_native_program_payload_end: u8;
+    #[link_name = "x86_64_native_mixed_user_fault_instruction"]
     static x86_64_native_program_user_fault_instruction: u8;
 }
 

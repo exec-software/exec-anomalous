@@ -16,7 +16,8 @@ const user_table_frames: u64 = 8;
 const network_device_line: usize = 5;
 const network_interrupt_start: usize = 8;
 const network_interrupt_end: usize = network_interrupt_start + 5;
-const greeting_start: usize = network_interrupt_end + 1;
+pub(super) const offline_boot_records: usize = network_interrupt_end + 1;
+const greeting_start: usize = offline_boot_records;
 const greeting_end: usize = greeting_start + 2;
 
 struct package_fixture {
@@ -121,7 +122,7 @@ const cases: [execution_fixture; 4] = [
     },
 ];
 
-fn hex(bytes: &[u8]) -> String {
+pub(super) fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
@@ -278,6 +279,25 @@ pub(super) fn verify_transcript(transcript: &str) -> Result<(), String> {
     verify_records(transcript, user_table_frames + 1).map(|_| ())
 }
 
+pub(super) fn verify_offline_boot(lines: &[&str]) -> Result<Vec<structured_record>, String> {
+    if lines.len() != offline_boot_records {
+        return Err("offline native execution boot record count changed".into());
+    }
+    network_device_smoke::verify_absent_device(lines[network_device_line])?;
+    network_device_smoke::verify_absent_interrupt_records(
+        &lines[network_interrupt_start..network_interrupt_end],
+    )?;
+    // Pass only the original boot records to the native manifest verifier.
+    let records = lines[..network_device_line]
+        .iter()
+        .chain(&lines[network_device_line + 1..network_interrupt_start])
+        .chain(&lines[network_interrupt_end..])
+        .map(|line| json_parser::new(line).parse_record())
+        .collect::<Result<Vec<_>, _>>()?;
+    native_manifest_smoke::verify_boot(&records)?;
+    Ok(records)
+}
+
 fn verify_records(transcript: &str, table_frames: u64) -> Result<run_evidence, String> {
     let lines = transcript.lines().collect::<Vec<_>>();
     if lines.len() != greeting_end + 1 + cases.len() + 1
@@ -291,32 +311,23 @@ fn verify_records(transcript: &str, table_frames: u64) -> Result<run_evidence, S
     if lines.iter().any(|line| line.trim() != *line) {
         return Err("native execution record includes unexpected surrounding text".into());
     }
-    network_device_smoke::verify_absent_device(lines[network_device_line])?;
-    network_device_smoke::verify_absent_interrupt_records(
-        &lines[network_interrupt_start..network_interrupt_end],
-    )?;
-    // The network evidence has its own positions and verifier. Pass the
-    // remaining boot records to the shared native manifest verifier.
-    let records = lines[..network_device_line]
+    let boot = verify_offline_boot(&lines[..greeting_start])?;
+    let records = lines[greeting_end..]
         .iter()
-        .chain(&lines[network_device_line + 1..network_interrupt_start])
-        .chain(&lines[network_interrupt_end..greeting_start])
-        .chain(&lines[greeting_end..])
         .map(|line| json_parser::new(line).parse_record())
         .collect::<Result<Vec<_>, _>>()?;
-    native_manifest_smoke::verify_boot(&records[..8])?;
-    let memory = &records[4];
+    let memory = &boot[4];
     let free_frames = required_number(memory, "kernel.memory.ready", "free_frames")?;
     if free_frames < data_frames + table_frames + 1 {
         return Err("native execution boot budget is too small".into());
     }
-    verify_ready(&records[8], free_frames, table_frames)?;
+    verify_ready(&records[0], free_frames, table_frames)?;
     let mut stack_high_water = 0;
     for (index, case) in cases.iter().enumerate() {
-        let touched = verify_scenario(&records[9 + index], index, case)?;
+        let touched = verify_scenario(&records[1 + index], index, case)?;
         stack_high_water = stack_high_water.max(touched);
     }
-    verify_passed(&records[9 + cases.len()])?;
+    verify_passed(&records[1 + cases.len()])?;
     Ok(run_evidence {
         free_frames,
         unavailable_frames: required_number(memory, "kernel.memory.ready", "unavailable_frames")?,
@@ -325,7 +336,7 @@ fn verify_records(transcript: &str, table_frames: u64) -> Result<run_evidence, S
     })
 }
 
-fn verify_numbers(
+pub(super) fn verify_numbers(
     record: &structured_record,
     event: &str,
     numbers: &[(&str, u64)],
