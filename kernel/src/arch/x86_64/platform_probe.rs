@@ -431,25 +431,19 @@ fn report_pci(serial: &mut impl Write) {
                     mc.device_config.is_some()
                 );
 
-                // For block, RNG, and console devices, exercise the full driver
-                // initialization path: allocate a virtqueue, program the
-                // queue addresses, enable the queue, and (for block) read
+                // For block, RNG, console, and network devices, exercise the full
+                // driver initialization path: allocate virtqueues, program the
+                // queue addresses, enable the queues, and (for block) read
                 // the device capacity. This validates the complete chain
                 // from PCI discovery through driver initialization.
                 //
                 // This code runs only on real hardware boots, not in tests.
                 #[cfg(not(test))]
                 {
-                    if is_block || is_rng || is_console {
+                    if is_block || is_rng || is_console || is_net {
                         let init_result = memory::with_frame_allocator(|frame_alloc| {
                             let page = crate::memory::physical::frame_size;
-                            let queue_descs = if is_block {
-                                32
-                            } else if is_console {
-                                16
-                            } else {
-                                16
-                            };
+                            let queue_descs = if is_block { 32 } else { 16 };
                             let window = crate::arch::x86_64::dma::dma_window::new(
                                 0x0010_0000,
                                 queue_descs * page,
@@ -480,6 +474,12 @@ fn report_pci(serial: &mut impl Write) {
                                     mc,
                                 );
                                 driver.map(|d| d.descriptor_count() as u64)
+                            } else if is_net {
+                                let driver = super::virtio_net::virtio_net_driver::initialize(
+                                    &mut device,
+                                    mc,
+                                );
+                                driver.map(|d| d.descriptor_count() as u64)
                             } else {
                                 // is_console
                                 let driver =
@@ -490,29 +490,36 @@ fn report_pci(serial: &mut impl Write) {
                                 driver.map(|d| d.descriptor_count() as u64)
                             }
                         });
-                        match (init_result, is_block, is_rng, is_console) {
-                            (Ok(Ok(capacity)), true, false, false) => {
+                        match (init_result, is_block, is_rng, is_console, is_net) {
+                            (Ok(Ok(capacity)), true, false, false, false) => {
                                 let _ = writeln!(
                                     serial,
                                     r#"{{"schema":1,"event":"platform.virtio.blk_init","level":"info","address":{},"capacity_sectors":{}}}"#,
                                     function.address, capacity
                                 );
                             }
-                            (Ok(Ok(desc_count)), false, true, false) => {
+                            (Ok(Ok(desc_count)), false, true, false, false) => {
                                 let _ = writeln!(
                                     serial,
                                     r#"{{"schema":1,"event":"platform.virtio.rng_init","level":"info","address":{},"descriptor_count":{}}}"#,
                                     function.address, desc_count
                                 );
                             }
-                            (Ok(Ok(desc_count)), false, false, true) => {
+                            (Ok(Ok(desc_count)), false, false, true, false) => {
                                 let _ = writeln!(
                                     serial,
                                     r#"{{"schema":1,"event":"platform.virtio.console_init","level":"info","address":{},"descriptor_count":{}}}"#,
                                     function.address, desc_count
                                 );
                             }
-                            (Ok(Err(e)), true, false, false) => {
+                            (Ok(Ok(desc_count)), false, false, false, true) => {
+                                let _ = writeln!(
+                                    serial,
+                                    r#"{{"schema":1,"event":"platform.virtio.net_init","level":"info","address":{},"descriptor_count":{}}}"#,
+                                    function.address, desc_count
+                                );
+                            }
+                            (Ok(Err(e)), true, false, false, false) => {
                                 let _ = writeln!(
                                     serial,
                                     r#"{{"schema":1,"event":"platform.virtio.blk_init","level":"warn","address":{},"reason":"{}"}}"#,
@@ -520,7 +527,7 @@ fn report_pci(serial: &mut impl Write) {
                                     e.reason()
                                 );
                             }
-                            (Ok(Err(e)), false, true, false) => {
+                            (Ok(Err(e)), false, true, false, false) => {
                                 let _ = writeln!(
                                     serial,
                                     r#"{{"schema":1,"event":"platform.virtio.rng_init","level":"warn","address":{},"reason":"{}"}}"#,
@@ -528,7 +535,7 @@ fn report_pci(serial: &mut impl Write) {
                                     e.reason()
                                 );
                             }
-                            (Ok(Err(e)), false, false, true) => {
+                            (Ok(Err(e)), false, false, true, false) => {
                                 let _ = writeln!(
                                     serial,
                                     r#"{{"schema":1,"event":"platform.virtio.console_init","level":"warn","address":{},"reason":"{}"}}"#,
@@ -536,24 +543,39 @@ fn report_pci(serial: &mut impl Write) {
                                     e.reason()
                                 );
                             }
-                            (Err(_), true, false, false) => {
+                            (Ok(Err(e)), false, false, false, true) => {
+                                let _ = writeln!(
+                                    serial,
+                                    r#"{{"schema":1,"event":"platform.virtio.net_init","level":"warn","address":{},"reason":"{}"}}"#,
+                                    function.address,
+                                    e.reason()
+                                );
+                            }
+                            (Err(_), true, false, false, false) => {
                                 let _ = writeln!(
                                     serial,
                                     r#"{{"schema":1,"event":"platform.virtio.blk_init","level":"warn","address":{},"reason":"allocator_busy"}}"#,
                                     function.address
                                 );
                             }
-                            (Err(_), false, true, false) => {
+                            (Err(_), false, true, false, false) => {
                                 let _ = writeln!(
                                     serial,
                                     r#"{{"schema":1,"event":"platform.virtio.rng_init","level":"warn","address":{},"reason":"allocator_busy"}}"#,
                                     function.address
                                 );
                             }
-                            (Err(_), false, false, true) => {
+                            (Err(_), false, false, true, false) => {
                                 let _ = writeln!(
                                     serial,
                                     r#"{{"schema":1,"event":"platform.virtio.console_init","level":"warn","address":{},"reason":"allocator_busy"}}"#,
+                                    function.address
+                                );
+                            }
+                            (Err(_), false, false, false, true) => {
+                                let _ = writeln!(
+                                    serial,
+                                    r#"{{"schema":1,"event":"platform.virtio.net_init","level":"warn","address":{},"reason":"allocator_busy"}}"#,
                                     function.address
                                 );
                             }
