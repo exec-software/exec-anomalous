@@ -509,6 +509,10 @@ mod physical_window;
 // feature (when tests need the allocator logic), or when tests need it directly.
 #[cfg(any(test, feature = "platform_probe"))]
 mod dma;
+// ADR 0395. Kernel-side virtio transport core: PCI capability parsing, BAR
+// mapping authority, and virtqueue allocation backed by the DMA allocator.
+#[cfg(any(test, feature = "platform_probe"))]
+mod virtio;
 mod prepared_launch;
 mod resident_plan;
 #[cfg(any(

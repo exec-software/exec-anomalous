@@ -115,8 +115,8 @@ This series begins at 0390 to leave headroom. Reserved:
 | 0391 | Discover platform topology from ACPI | **Accepted for QEMU q35** |
 | 0392 | Route interrupts through the local APIC and IOAPIC | **Accepted — enable step implemented, not yet booted** |
 | 0393 | Establish a monotonic platform timebase | **Accepted — mechanism implemented, not yet booted** |
-| 0394 | Admit device-initiated memory access | Reserved |
-| 0395 | Adopt virtio as the first device transport family | Reserved |
+| 0394 | Admit device-initiated memory access | **Accepted** |
+| 0395 | Adopt virtio as the first device transport family | **Accepted** |
 
 Claim a reserved number by writing the record. Re-check the branch maximum
 before adding a number past 0395; several unpushed branches carry high numbers.
@@ -159,11 +159,24 @@ before adding a number past 0395; several unpushed branches carry high numbers.
    consumer that calls `clock::apply()` from `initialize_external_interrupts`
    has not yet been wired in; the probe and calibration are ready for that
    integration. See ADR 0393 for the limits.
-5. **DMA authority.** ADR 0394. A physically addressed allocator plus the rule
-   for device reach. ADR 0231 already requires DMA isolation before any
-   device-initiated access.
-6. **virtio transport, then virtio-blk.** ADR 0395 and the first
-   `exec-anomalous-vesper-virtio` repository.
+5. **DMA authority.** ADR 0394. Landed as
+   [`dma.rs`](../../kernel/src/arch/x86_64/dma.rs) with 6 host fixtures: window
+   geometry, overflow rejection, zero-length rejection, extent validation,
+   and error stability. The `dma_allocator` wraps `frame_allocator` and bounds
+   allocations to a `dma_window`; the `dma_grant` pairs guest-physical and
+   kernel-virtual addresses and derefs to `[u8]` for direct content writes.
+   Gated behind `platform_probe`; `make platform-probe-smoke` confirms the
+   module links and the normal image excludes it (`make normal-exclusion`).
+6. **virtio transport.** ADR 0395. Landed as
+   [`virtio.rs`](../../kernel/src/arch/x86_64/virtio.rs) with 7 host fixtures:
+   capability parsing (packed fields, non-virtio rejection, short input),
+   `virtqueue_size` layout calculations (power-of-two counts, zero rejection),
+   alignment computation, and non-virtio vendor rejection. The transport
+   provides PCI capability walking, a `virtqueue_allocator` backed by the DMA
+   allocator, and a `virtio_device` handle that isolates drivers from PCI
+   configuration and physical allocation. The first `exec-anomalous-vesper-virtio`
+   repository is ready to be created from the canon template once the kernel
+   transport is wired into the boot path.
 
 ## The platform report
 
