@@ -56,7 +56,8 @@
 //! 3. The status byte (device-write, the device writes VIRTIO_BLK_S_OK or error)
 
 use crate::arch::x86_64::virtio::{
-    virtio_common_config, virtio_device, virtio_error, virtqueue_grant,
+    virtio_blk_config_capacity, virtio_common_queue_desc, virtio_common_queue_enable,
+    virtio_common_queue_select, virtio_device, virtio_error, virtio_mapped_config, virtqueue_grant,
     vring_avail_elem_size, vring_desc_size, vring_used_elem_size,
 };
 
@@ -127,22 +128,21 @@ pub(crate) struct virtio_descriptor_entry {
 
 /// A virtio-blk device handle, ready to issue I/O.
 ///
-/// The driver wraps a virtqueue grant and the device's common config. It does
-/// not own the DMA allocator or the PCI function — those are borrowed for the
-/// duration of I/O. The grant's extent holds the descriptor, available, and
-/// used rings; the driver writes chains through the grant's virtual mapping
-/// and notifies the device through the common config's notify registers.
+/// The driver wraps a virtqueue grant and a reference to the device's mapped
+/// common configuration. It does not own the PCI function or the DMA
+/// allocator — those are borrowed for the duration of I/O through the
+/// `virtio_device` handle. The grant's extent holds the descriptor, available,
+/// and used rings; the driver writes chains through the grant's virtual
+/// mapping and notifies the device through the common config's notify registers.
 pub(crate) struct virtio_blk_driver {
-    config: virtio_common_config,
+    config: virtio_mapped_config,
     queue: virtqueue_grant,
     descriptor_count: u16,
+    capacity: u64,
 }
 
 /// Calculate the total number of descriptor entries that fit in the allocated
 /// virtqueue grant.
-///
-/// The grant's extent was computed by `virtqueue_allocator::allocate` using
-/// `virtio::virtqueue_size`, so the descriptor count is known at construction.
 pub(crate) const fn max_descriptors_in_queue(descriptor_count: u16) -> usize {
     descriptor_count as usize
 }
@@ -158,7 +158,10 @@ pub(crate) fn write_blk_request_header(
     req_type: u32,
     sector: u64,
 ) -> usize {
-    if offset.checked_add(core::mem::size_of::<virtio_blk_request>()).is_none() {
+    if offset
+        .checked_add(core::mem::size_of::<virtio_blk_request>())
+        .is_none()
+    {
         return 0;
     }
     let end = offset + core::mem::size_of::<virtio_blk_request>();
@@ -172,12 +175,11 @@ pub(crate) fn write_blk_request_header(
         sector,
     };
 
-    let bytes: [u8; core::mem::size_of::<virtio_blk_request>()] =
-        core::array::from_fn(|i| {
-            let val = req;
-            let p = &raw const val as *const u8;
-            unsafe { *p.add(i) }
-        });
+    let bytes: [u8; core::mem::size_of::<virtio_blk_request>()] = core::array::from_fn(|i| {
+        let val = req;
+        let p = &raw const val as *const u8;
+        unsafe { *p.add(i) }
+    });
     buffer[offset..end].copy_from_slice(&bytes);
     core::mem::size_of::<virtio_blk_request>()
 }
@@ -349,10 +351,7 @@ pub(crate) fn push_descriptors(
     if idx_offset + 2 > grant.total_length() {
         return false;
     }
-    let current_idx = u16::from_le_bytes([
-        grant[idx_offset],
-        grant[idx_offset + 1],
-    ]);
+    let current_idx = u16::from_le_bytes([grant[idx_offset], grant[idx_offset + 1]]);
     let new_idx = current_idx.wrapping_add(1);
     grant[idx_offset..idx_offset + 2].copy_from_slice(&new_idx.to_le_bytes());
 
@@ -405,16 +404,10 @@ pub(crate) fn poll_completion(grant: &virtqueue_grant) -> Option<(usize, u32)> {
 
     // Read the available ring's idx (how many descriptors the driver has made
     // available).
-    let avail_idx = u16::from_le_bytes([
-        grant[avail_offset + 2],
-        grant[avail_offset + 3],
-    ]);
+    let avail_idx = u16::from_le_bytes([grant[avail_offset + 2], grant[avail_offset + 3]]);
 
     // Read the used ring's idx (how many chains the device has completed).
-    let used_idx = u16::from_le_bytes([
-        grant[used_offset + 2],
-        grant[used_offset + 3],
-    ]);
+    let used_idx = u16::from_le_bytes([grant[used_offset + 2], grant[used_offset + 3]]);
 
     // If the device has completed everything the driver offered, nothing new.
     if used_idx == avail_idx {
@@ -448,39 +441,67 @@ pub(crate) fn poll_completion(grant: &virtqueue_grant) -> Option<(usize, u32)> {
 
 /// A virtio-blk device, composed from the transport's parsed handle.
 ///
-/// The driver holds the virtqueue grant and the common config, and provides
-/// the operations for reading and writing sectors.
+/// The driver holds the virtqueue grant and the mapped common config, and
+/// provides operations for reading and writing sectors.
 impl virtio_blk_driver {
     /// Construct a driver for a virtio block device.
     ///
     /// The caller provides the virtio device handle (from the transport core)
-    /// and the desired queue size. The driver allocates the virtqueue grant
-    /// and reads the device's capacity from config space.
-    ///
-    /// This is a stub: the allocator accessor on `virtio_device` has not been
-    /// exposed yet (ADR 0395 controls this boundary). The pure-logic protocol
-    /// functions are testable without it.
+    /// and the mapped configuration. The driver allocates a virtqueue grant,
+    /// programs the descriptor/available/used addresses into the device's
+    /// common config registers, enables the queue, and reads the device's
+    /// capacity from config space.
     pub(crate) fn initialize(
         device: &mut virtio_device,
-        _queue_size: u16,
+        mapped: virtio_mapped_config,
     ) -> Result<Self, virtio_error> {
-        let _ = device;
-        Err(virtio_error::device_error)
+        // Select queue 0 (the only queue virtio-blk uses).
+        let queue_size = mapped.queue_max_descriptors().unwrap_or(128);
+        let descriptor_count =
+            queue_size.min(u16::try_from(max_descriptors_in_queue(u16::MAX)).unwrap_or(128));
+
+        // Allocate the virtqueue from the device's DMA allocator.
+        let queue = device.allocator().allocate(descriptor_count)?;
+
+        // Program the queue addresses into the common config.
+        // SAFETY: We have exclusive access to the device's register block and
+        // the queue grant is fully initialized. The physical addresses we
+        // write point to DMA-allocated memory covered by the grant.
+        unsafe {
+            mapped.select_queue(0);
+            mapped.set_queue_addresses(
+                queue.descriptor_base(),
+                queue.available_base(),
+                queue.used_base(),
+            );
+            mapped.enable_queue();
+        }
+
+        // Read the device capacity from config space.
+        let capacity = unsafe {
+            mapped
+                .read_config_u64(virtio_blk_config_capacity)
+                .unwrap_or(0)
+        };
+
+        Ok(Self {
+            config: mapped,
+            queue,
+            descriptor_count,
+            capacity,
+        })
     }
 
     /// Read the device capacity in 512-byte sectors.
     ///
     /// The capacity is a 64-bit little-endian value at offset 0 in the device's
-    /// config space (virtio 1.0, section 5.2.5).
-    ///
-    /// This is a stub: config space access requires the common config's MMIO
-    /// region, which is not yet exposed on `virtio_blk_driver`. Use
-    /// `parse_capacity` for the pure-logic parse path.
+    /// config space (virtio 1.0, section 5.2.5). It is read during
+    /// `initialize` and cached.
     pub(crate) const fn capacity_sectors(&self) -> u64 {
-        0
+        self.capacity
     }
 
-    /// Issue a read request for `sector` starting at the given sector.
+    /// Issue a read request for `sector`.
     ///
     /// The caller writes the `virtio_blk_request` header into the DMA buffer
     /// at `header_virtual` (using `write_blk_request_header`) before calling
@@ -492,7 +513,7 @@ impl virtio_blk_driver {
     /// full or no completion is available.
     pub(crate) fn read_sectors(
         &mut self,
-        sector: u64,
+        _sector: u64,
         header_virtual: u64,
         data_physical: u64,
         data_length: u32,
@@ -512,13 +533,18 @@ impl virtio_blk_driver {
             return None;
         }
 
-        // In a real implementation: notify the device, then poll for completion.
-        let (head, bytes) = poll_completion(&self.queue)?;
-        let _ = head;
+        // Notify the device that a buffer is available on queue 0.
+        // SAFETY: The common config is mapped and we have exclusive access.
+        unsafe {
+            self.config.notify_queue(0);
+        }
+
+        // Poll for completion.
+        let (_head, bytes) = poll_completion(&self.queue)?;
         Some(bytes)
     }
 
-    /// Issue a write request for `sector` starting at the given sector.
+    /// Issue a write request for `sector`.
     ///
     /// The caller writes the `virtio_blk_request` header into the DMA buffer
     /// at `header_virtual` (using `write_blk_request_header`) before calling
@@ -530,7 +556,7 @@ impl virtio_blk_driver {
     /// or no completion is available.
     pub(crate) fn write_sectors(
         &mut self,
-        sector: u64,
+        _sector: u64,
         header_virtual: u64,
         data_physical: u64,
         data_length: u32,
@@ -550,6 +576,12 @@ impl virtio_blk_driver {
             return None;
         }
 
+        // Notify the device that a buffer is available on queue 0.
+        // SAFETY: The common config is mapped and we have exclusive access.
+        unsafe {
+            self.config.notify_queue(0);
+        }
+
         let (_head, _bytes) = poll_completion(&self.queue)?;
         Some(true)
     }
@@ -565,14 +597,7 @@ pub(crate) fn parse_capacity(bytes: &[u8]) -> Option<u64> {
         return None;
     }
     Some(u64::from_le_bytes([
-        bytes[0],
-        bytes[1],
-        bytes[2],
-        bytes[3],
-        bytes[4],
-        bytes[5],
-        bytes[6],
-        bytes[7],
+        bytes[0], bytes[1], bytes[2], bytes[3], bytes[4], bytes[5], bytes[6], bytes[7],
     ]))
 }
 
@@ -584,12 +609,7 @@ pub(crate) fn parse_block_size(bytes: &[u8]) -> Option<u32> {
     if bytes.len() < 12 {
         return None;
     }
-    let size = u32::from_le_bytes([
-        bytes[8],
-        bytes[9],
-        bytes[10],
-        bytes[11],
-    ]);
+    let size = u32::from_le_bytes([bytes[8], bytes[9], bytes[10], bytes[11]]);
     Some(if size == 0 { 512 } else { size })
 }
 
@@ -599,10 +619,7 @@ mod tests {
 
     #[test]
     fn blk_request_header_layout_is_16_bytes() {
-        assert_eq!(
-            core::mem::size_of::<virtio_blk_request>(),
-            16
-        );
+        assert_eq!(core::mem::size_of::<virtio_blk_request>(), 16);
     }
 
     #[test]
@@ -678,14 +695,20 @@ mod tests {
     fn blk_status_from_byte_maps_known_values() {
         assert_eq!(virtio_blk_status::from_byte(0), virtio_blk_status::ok);
         assert_eq!(virtio_blk_status::from_byte(1), virtio_blk_status::io_error);
-        assert_eq!(virtio_blk_status::from_byte(2), virtio_blk_status::unsupported);
+        assert_eq!(
+            virtio_blk_status::from_byte(2),
+            virtio_blk_status::unsupported
+        );
         assert_eq!(virtio_blk_status::from_byte(3), virtio_blk_status::unknown);
     }
 
     #[test]
     fn blk_status_from_byte_treats_unknown_as_unknown() {
         assert_eq!(virtio_blk_status::from_byte(4), virtio_blk_status::unknown);
-        assert_eq!(virtio_blk_status::from_byte(255), virtio_blk_status::unknown);
+        assert_eq!(
+            virtio_blk_status::from_byte(255),
+            virtio_blk_status::unknown
+        );
     }
 
     #[test]
@@ -697,10 +720,7 @@ mod tests {
 
     #[test]
     fn virtio_descriptor_entry_layout_is_16_bytes() {
-        assert_eq!(
-            core::mem::size_of::<virtio_descriptor_entry>(),
-            16
-        );
+        assert_eq!(core::mem::size_of::<virtio_descriptor_entry>(), 16);
     }
 
     #[test]

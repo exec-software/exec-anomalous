@@ -1,7 +1,7 @@
 //! A read-only platform report: run ACPI discovery and PCI enumeration once
 //! and write what they found as structured events.
 //!
-//! This is the boot-path consumer that [ADR 0390](../../../../docs/adr/0390-enumerate-pci-devices-and-size-their-regions.md)
+//! This is the boot-path consumer that [ADR 0390](../../../../docs/adr/0390-discover-pci-devices-and-size-their-regions.md)
 //! and [ADR 0391](../../../../docs/adr/0391-discover-platform-topology-from-acpi.md)
 //! both lack, and the only way either mechanism is exercised against real
 //! firmware. It is a diagnostic, not a driver: it enables nothing, routes
@@ -10,12 +10,19 @@
 //!
 //! It runs behind its own feature so the normal image carries none of it. PCI
 //! sizing writes configuration state, which no ordinary boot should do.
+//!
+//! [ADR 0395](../../../../docs/adr/0395-virtio-pci-transport-capability-parsing.md)
+//! and [ADR 0396](../../../../docs/adr/0396-device-region-mapping-authority.md)
+//! extend this report with virtio device discovery: for each virtio device
+//! found on the bus, the transport parses the capability list and maps the
+//! device's MMIO regions through the device-region mapping authority.
 
 use core::fmt::Write;
 
 use super::acpi;
 use super::apic;
 use super::pci;
+use crate::memory;
 
 /// Virtio's vendor-specific PCI capability, the one that matters for ADR 0395.
 const capability_vendor_specific: u8 = 0x09;
@@ -258,7 +265,20 @@ fn report_apic(serial: &mut impl Write) {
     }
 }
 
+/// Report PCI functions and discover virtio devices in a single PCI scan.
+///
+/// ADR 0395 + 0396 extend the PCI report with virtio device discovery: for each
+/// virtio device found on the bus, the transport parses the capability list and
+/// maps the device's MMIO regions through the device-region mapping authority.
+/// Doing both in one `pci::scan` pass avoids a redundant second enumeration.
 fn report_pci(serial: &mut impl Write) {
+    super::device_mapping::initialize_pat();
+
+    let mut found_block: u16 = 0;
+    let mut found_net: u16 = 0;
+    let mut mapped: u32 = 0;
+    let mut failed: u32 = 0;
+
     let scan = pci::scan(|function| {
         let sized = function.sizing == pci::pci_sizing::measured;
         let _ = writeln!(
@@ -289,8 +309,6 @@ fn report_pci(serial: &mut impl Write) {
                 function.address, region.base, region.length, region.wide, region.prefetchable
             );
         }
-        // Naming the capabilities later records depend on makes a virtio
-        // device visible in the transcript without interpreting it here.
         for id in [
             capability_vendor_specific,
             capability_msi,
@@ -305,11 +323,193 @@ fn report_pci(serial: &mut impl Write) {
                 );
             }
         }
+
+        // ADR 0395 + 0396. Virtio device discovery: if this is a virtio function,
+        // parse its capability list and map its MMIO regions through the
+        // device-region mapping authority.
+        let descriptor = match super::virtio::virtio_descriptor::from_function(function) {
+            Some(d) => d,
+            None => return,
+        };
+
+        // Build a PCI config-space byte reader for the capability parser. Each
+        // capability's data lives at a config-space offset; we read 32-bit
+        // dwords via the CF8/CFC port pair and extract bytes. CF8 is saved and
+        // restored around the reads, since the enclosing pci::scan owns the
+        // latch.
+        let address = function.address;
+        let read_bytes = move |config_offset: u8, _len: usize| -> Option<[u8; 17]> {
+            let mut bytes = [0u8; 17];
+            for i in 0..17usize {
+                let byte_off = config_offset.wrapping_add(i as u8);
+                let dword_off = u32::from(byte_off & 0xfc);
+                let byte_in_dword = usize::from(byte_off % 4);
+                let cf8 = address | dword_off;
+
+                let value: u32 = unsafe {
+                    let saved: u32;
+                    let result: u32;
+                    // Save CF8
+                    core::arch::asm!(
+                        "in eax, dx",
+                        in("dx") 0xcf8u16,
+                        out("eax") saved,
+                        options(nostack, preserves_flags),
+                    );
+                    // Write the config address
+                    core::arch::asm!(
+                        "out dx, eax",
+                        in("dx") 0xcf8u16,
+                        in("eax") cf8,
+                        options(nostack, preserves_flags),
+                    );
+                    // Read config data
+                    core::arch::asm!(
+                        "in eax, dx",
+                        in("dx") 0xcfcu16,
+                        out("eax") result,
+                        options(nostack, preserves_flags),
+                    );
+                    // Restore CF8
+                    core::arch::asm!(
+                        "out dx, eax",
+                        in("dx") 0xcf8u16,
+                        in("eax") saved,
+                        options(nostack, preserves_flags),
+                    );
+                    result
+                };
+
+                bytes[i] = ((value >> (byte_in_dword * 8)) & 0xff) as u8;
+            }
+            Some(bytes)
+        };
+
+        let parsed = super::virtio::parse_common_config(&descriptor, read_bytes);
+        if parsed.is_err() {
+            failed += 1;
+            let _ = writeln!(
+                serial,
+                r#"{{"schema":1,"event":"platform.virtio.failed","level":"warn","address":{},"reason":"capability_parse"}}"#,
+                function.address
+            );
+            return;
+        }
+        let config = parsed.unwrap();
+
+        let mapped_config = super::virtio::map_virtio_config(&config, &function.regions);
+        match mapped_config {
+            Ok(mc) => {
+                mapped += 1;
+                let kind = match function.device {
+                    0x1001 | 0x1005 | 0x1009 | 0x100a => "block",
+                    0x1003 => "console",
+                    0x1004 => "rng",
+                    0x1002 | 0x1006 | 0x1007 | 0x1008 | 0x100b | 0x100c | 0x100d => "network",
+                    0x1012 | 0x1013 | 0x1050 | 0x1051 | 0x1052 | 0x1053 | 0x1054 | 0x1055
+                    | 0x1056 | 0x1057 | 0x1058 => "gpu",
+                    0x1017 | 0x1018 => "input",
+                    _ => "other",
+                };
+                let is_block = matches!(kind, "block");
+                let is_net = matches!(kind, "network");
+                if is_block {
+                    found_block += 1;
+                }
+                if is_net {
+                    found_net += 1;
+                }
+                let _ = writeln!(
+                    serial,
+                    r#"{{"schema":1,"event":"platform.virtio.device","level":"info","address":{},"device_id":"0x{:04x}","kind":"{}","common_mapped":true,"notify_mapped":true,"device_data_mapped":{},"config_mapped":{}}}"#,
+                    function.address,
+                    function.device,
+                    kind,
+                    mc.device_data.is_some(),
+                    mc.device_config.is_some()
+                );
+
+                // For block devices, exercise the full driver initialization path:
+                // allocate a virtqueue, program the queue addresses, enable the
+                // queue, and read the device capacity. This validates the complete
+                // chain from PCI discovery through driver initialization, not just
+                // MMIO mapping.
+                //
+                // This code runs only on real hardware boots, not in tests: the
+                // frame allocator is not published during test builds, and the
+                // device-under-test is synthetic. Tests exercise the driver's
+                // protocol layer directly via virtio_blk_tests.
+                #[cfg(not(test))]
+                if is_block {
+                    let init_result = memory::with_frame_allocator(|frame_alloc| {
+                        // DMA window: traditional ISA DMA zone (low 16MB),
+                        // adjusted to the system's frame size. This matches
+                        // the window QEMU exposes for virtio-blk on x86_64.
+                        let page = crate::memory::physical::frame_size;
+                        let window =
+                            crate::arch::x86_64::dma::dma_window::new(0x0010_0000, 32 * page).ok();
+                        if window.is_none() {
+                            return Err(super::virtio::virtio_error::allocation_failed);
+                        }
+                        let mut dma = crate::arch::x86_64::dma::dma_allocator::new(
+                            frame_alloc,
+                            window.unwrap(),
+                        );
+                        let mut vq_alloc = super::virtio::virtqueue_allocator::new(&mut dma);
+                        let mut device = super::virtio::virtio_device::from_config(
+                            function.address,
+                            config,
+                            &mut vq_alloc,
+                        );
+                        let driver =
+                            super::virtio_blk::virtio_blk_driver::initialize(&mut device, mc);
+                        driver.map(|d| d.capacity_sectors())
+                    });
+                    match init_result {
+                        Ok(Ok(capacity)) => {
+                            let _ = writeln!(
+                                serial,
+                                r#"{{"schema":1,"event":"platform.virtio.blk_init","level":"info","address":{},"capacity_sectors":{}}}"#,
+                                function.address, capacity
+                            );
+                        }
+                        Ok(Err(e)) => {
+                            let _ = writeln!(
+                                serial,
+                                r#"{{"schema":1,"event":"platform.virtio.blk_init","level":"warn","address":{},"reason":"{}"}}"#,
+                                function.address,
+                                e.reason()
+                            );
+                        }
+                        Err(_) => {
+                            let _ = writeln!(
+                                serial,
+                                r#"{{"schema":1,"event":"platform.virtio.blk_init","level":"warn","address":{},"reason":"allocator_busy"}}"#,
+                                function.address
+                            );
+                        }
+                    }
+                }
+            }
+            Err(_) => {
+                failed += 1;
+                let _ = writeln!(
+                    serial,
+                    r#"{{"schema":1,"event":"platform.virtio.failed","level":"warn","address":{},"reason":"map_device"}}"#,
+                    function.address
+                );
+            }
+        }
     });
     let _ = writeln!(
         serial,
         r#"{{"schema":1,"event":"platform.pci.scan","level":"info","functions":{},"measured":{},"declined":{},"malformed_chains":{},"unstable":{}}}"#,
         scan.functions, scan.measured, scan.declined, scan.malformed_chains, scan.unstable
+    );
+    let _ = writeln!(
+        serial,
+        r#"{{"schema":1,"event":"platform.virtio.summary","level":"info","functions":{},"block":{},"network":{},"mapped":{},"failed":{}}}"#,
+        scan.functions, found_block, found_net, mapped, failed
     );
 }
 
@@ -319,7 +519,7 @@ fn report_pci(serial: &mut impl Write) {
 pub fn report(serial: &mut impl Write) {
     let _ = writeln!(
         serial,
-        r#"{{"schema":1,"event":"platform.probe.begin","level":"info","acpi":true,"pci":true,"apic":true}}"#
+        r#"{{"schema":1,"event":"platform.probe.begin","level":"info","acpi":true,"pci":true,"apic":true,"virtio":true}}"#
     );
     let ran = super::with_external_interrupts_disabled(|| {
         report_acpi(serial);

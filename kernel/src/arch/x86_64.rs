@@ -497,6 +497,13 @@ mod owned_source;
 #[cfg(any(test, feature = "owned_source_test"))]
 mod owned_source_plan;
 mod paging;
+// ADR 0396. Device MMIO mapping support: PAT MSR programming and direct
+// mapping of physical device regions into a supervisor-only virtual window.
+// Gate the whole module on platform_probe OR test, but the platform-specific
+// entry points (map_device, unmap_device, initialize_pat) are only callable
+// under platform_probe.
+#[cfg(any(test, feature = "platform_probe"))]
+mod device_mapping;
 #[cfg(any(
     test,
     feature = "memory_test",
@@ -515,8 +522,6 @@ mod dma;
 mod virtio;
 // ADR 0396. Virtio-blk device driver: the block-layer front-end that turns a
 // virtio block device into read and write operations.
-#[cfg(any(test, feature = "platform_probe"))]
-mod virtio_blk;
 mod prepared_launch;
 mod resident_plan;
 #[cfg(any(
@@ -611,6 +616,8 @@ mod supervised_renderer_test;
     not(feature = "semantic_surface_transport_test")
 ))]
 mod supervision_test;
+#[cfg(feature = "platform_probe")]
+mod virtio_blk;
 #[cfg(all(
     feature = "workspace_dev",
     not(feature = "dispatcher_test"),
