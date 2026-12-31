@@ -505,6 +505,10 @@ mod paging;
 ))]
 mod physical_access;
 mod physical_window;
+// ADR 0394. Kernel-private DMA allocation. Compiled under the `platform_probe`
+// feature (when tests need the allocator logic), or when tests need it directly.
+#[cfg(any(test, feature = "platform_probe"))]
+mod dma;
 mod prepared_launch;
 mod resident_plan;
 #[cfg(any(
