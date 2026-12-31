@@ -513,6 +513,10 @@ mod dma;
 // mapping authority, and virtqueue allocation backed by the DMA allocator.
 #[cfg(any(test, feature = "platform_probe"))]
 mod virtio;
+// ADR 0396. Virtio-blk device driver: the block-layer front-end that turns a
+// virtio block device into read and write operations.
+#[cfg(any(test, feature = "platform_probe"))]
+mod virtio_blk;
 mod prepared_launch;
 mod resident_plan;
 #[cfg(any(

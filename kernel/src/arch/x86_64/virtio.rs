@@ -136,7 +136,7 @@ impl virtqueue_grant {
     pub(crate) const fn descriptor_count(&self) -> u16 {
         self.descriptor_count
     }
-    pub(crate) fn total_length(&self) -> usize {
+    pub(crate) const fn total_length(&self) -> usize {
         self.grant.length()
     }
 }
