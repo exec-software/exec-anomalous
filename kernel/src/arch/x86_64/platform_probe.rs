@@ -412,6 +412,7 @@ fn report_pci(serial: &mut impl Write) {
                     _ => "other",
                 };
                 let is_block = matches!(kind, "block");
+                let is_rng = matches!(kind, "rng");
                 let is_net = matches!(kind, "network");
                 if is_block {
                     found_block += 1;
@@ -429,64 +430,97 @@ fn report_pci(serial: &mut impl Write) {
                     mc.device_config.is_some()
                 );
 
-                // For block devices, exercise the full driver initialization path:
-                // allocate a virtqueue, program the queue addresses, enable the
-                // queue, and read the device capacity. This validates the complete
-                // chain from PCI discovery through driver initialization, not just
-                // MMIO mapping.
+                // For block and RNG devices, exercise the full driver
+                // initialization path: allocate a virtqueue, program the
+                // queue addresses, enable the queue, and (for block) read
+                // the device capacity. This validates the complete chain
+                // from PCI discovery through driver initialization.
                 //
-                // This code runs only on real hardware boots, not in tests: the
-                // frame allocator is not published during test builds, and the
-                // device-under-test is synthetic. Tests exercise the driver's
-                // protocol layer directly via virtio_blk_tests.
+                // This code runs only on real hardware boots, not in tests.
                 #[cfg(not(test))]
-                if is_block {
-                    let init_result = memory::with_frame_allocator(|frame_alloc| {
-                        // DMA window: traditional ISA DMA zone (low 16MB),
-                        // adjusted to the system's frame size. This matches
-                        // the window QEMU exposes for virtio-blk on x86_64.
-                        let page = crate::memory::physical::frame_size;
-                        let window =
-                            crate::arch::x86_64::dma::dma_window::new(0x0010_0000, 32 * page).ok();
-                        if window.is_none() {
-                            return Err(super::virtio::virtio_error::allocation_failed);
-                        }
-                        let mut dma = crate::arch::x86_64::dma::dma_allocator::new(
-                            frame_alloc,
-                            window.unwrap(),
-                        );
-                        let mut vq_alloc = super::virtio::virtqueue_allocator::new(&mut dma);
-                        let mut device = super::virtio::virtio_device::from_config(
-                            function.address,
-                            config,
-                            &mut vq_alloc,
-                        );
-                        let driver =
-                            super::virtio_blk::virtio_blk_driver::initialize(&mut device, mc);
-                        driver.map(|d| d.capacity_sectors())
-                    });
-                    match init_result {
-                        Ok(Ok(capacity)) => {
-                            let _ = writeln!(
-                                serial,
-                                r#"{{"schema":1,"event":"platform.virtio.blk_init","level":"info","address":{},"capacity_sectors":{}}}"#,
-                                function.address, capacity
+                {
+                    if is_block || is_rng {
+                        let init_result = memory::with_frame_allocator(|frame_alloc| {
+                            let page = crate::memory::physical::frame_size;
+                            let queue_descs = if is_block { 32 } else { 16 };
+                            let window = crate::arch::x86_64::dma::dma_window::new(
+                                0x0010_0000,
+                                queue_descs * page,
+                            )
+                            .ok();
+                            if window.is_none() {
+                                return Err(super::virtio::virtio_error::allocation_failed);
+                            }
+                            let mut dma = crate::arch::x86_64::dma::dma_allocator::new(
+                                frame_alloc,
+                                window.unwrap(),
                             );
-                        }
-                        Ok(Err(e)) => {
-                            let _ = writeln!(
-                                serial,
-                                r#"{{"schema":1,"event":"platform.virtio.blk_init","level":"warn","address":{},"reason":"{}"}}"#,
+                            let mut vq_alloc = super::virtio::virtqueue_allocator::new(&mut dma);
+                            let mut device = super::virtio::virtio_device::from_config(
                                 function.address,
-                                e.reason()
+                                config,
+                                &mut vq_alloc,
                             );
-                        }
-                        Err(_) => {
-                            let _ = writeln!(
-                                serial,
-                                r#"{{"schema":1,"event":"platform.virtio.blk_init","level":"warn","address":{},"reason":"allocator_busy"}}"#,
-                                function.address
-                            );
+                            if is_block {
+                                let driver = super::virtio_blk::virtio_blk_driver::initialize(
+                                    &mut device,
+                                    mc,
+                                );
+                                driver.map(|d| d.capacity_sectors())
+                            } else {
+                                let driver = super::virtio_rng::virtio_rng_driver::initialize(
+                                    &mut device,
+                                    mc,
+                                );
+                                driver.map(|d| d.descriptor_count() as u64)
+                            }
+                        });
+                        match (init_result, is_block, is_rng) {
+                            (Ok(Ok(capacity)), true, _) => {
+                                let _ = writeln!(
+                                    serial,
+                                    r#"{{"schema":1,"event":"platform.virtio.blk_init","level":"info","address":{},"capacity_sectors":{}}}"#,
+                                    function.address, capacity
+                                );
+                            }
+                            (Ok(Ok(desc_count)), false, true) => {
+                                let _ = writeln!(
+                                    serial,
+                                    r#"{{"schema":1,"event":"platform.virtio.rng_init","level":"info","address":{},"descriptor_count":{}}}"#,
+                                    function.address, desc_count
+                                );
+                            }
+                            (Ok(Err(e)), true, _) => {
+                                let _ = writeln!(
+                                    serial,
+                                    r#"{{"schema":1,"event":"platform.virtio.blk_init","level":"warn","address":{},"reason":"{}"}}"#,
+                                    function.address,
+                                    e.reason()
+                                );
+                            }
+                            (Ok(Err(e)), false, true) => {
+                                let _ = writeln!(
+                                    serial,
+                                    r#"{{"schema":1,"event":"platform.virtio.rng_init","level":"warn","address":{},"reason":"{}"}}"#,
+                                    function.address,
+                                    e.reason()
+                                );
+                            }
+                            (Err(_), true, _) => {
+                                let _ = writeln!(
+                                    serial,
+                                    r#"{{"schema":1,"event":"platform.virtio.blk_init","level":"warn","address":{},"reason":"allocator_busy"}}"#,
+                                    function.address
+                                );
+                            }
+                            (Err(_), false, true) => {
+                                let _ = writeln!(
+                                    serial,
+                                    r#"{{"schema":1,"event":"platform.virtio.rng_init","level":"warn","address":{},"reason":"allocator_busy"}}"#,
+                                    function.address
+                                );
+                            }
+                            _ => {}
                         }
                     }
                 }

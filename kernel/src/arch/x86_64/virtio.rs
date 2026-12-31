@@ -88,6 +88,22 @@ pub(crate) const virtio_common_queue_status: usize = 0x2c;
 /// Virtio-blk device configuration space offsets (virtio 1.0, section 5.2.6).
 pub(crate) const virtio_blk_config_capacity: usize = 0x00;
 
+/// Virtio descriptor flags (virtio 1.0, section 2.6.3).
+/// These are shared across all virtio drivers.
+pub(crate) const vring_desc_flags_next: u16 = 0x01;
+pub(crate) const vring_desc_flags_write: u16 = 0x02;
+pub(crate) const vring_desc_flags_len: u16 = 0x04;
+
+/// A virtio descriptor entry (virtio 1.0, struct vring_desc).
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) struct vring_desc_entry {
+    pub addr: u64,
+    pub len: u32,
+    pub flags: u16,
+    pub next: u16,
+}
+
 /// Queue status values (virtio 1.0, section 4.2.4).
 pub(crate) const virtio_queue_status_ok: u16 = 0x0000;
 pub(crate) const virtio_queue_status_need_reset: u16 = 0x0001;
