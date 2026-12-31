@@ -640,6 +640,7 @@ mod acpi;
 // fixtures run under `cargo test -p kernel --lib`; the module reports and
 // computes, and enables nothing on its own.
 mod apic;
+mod clock;
 
 // The boot-path consumer for both, behind its own feature.
 #[cfg(all(feature = "platform_probe", not(test)))]

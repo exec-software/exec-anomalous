@@ -122,6 +122,33 @@ impl configuration_allocation {
     }
 }
 
+/// What the HPET table says about the high-precision event timer.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct hpet_info {
+    /// Physical base address of the HPET register file.
+    pub base: u64,
+    /// HPET period in femtoseconds; the counter frequency is 1e15 / period.
+    pub period: u32,
+}
+
+/// An HPET with no register file is absent, so the probe answers none.
+impl Default for hpet_info {
+    fn default() -> Self {
+        Self { base: 0, period: 0 }
+    }
+}
+
+impl hpet_info {
+    /// The HPET counter frequency in hertz, derived from the firmware-reported
+    /// period in femtoseconds. Zero period means the firmware reported nothing.
+    pub fn frequency(&self) -> Option<u64> {
+        if self.period == 0 {
+            return None;
+        }
+        Some(u64::from(1_000_000_000_000_000u64) / u64::from(self.period))
+    }
+}
+
 /// What the MADT says about interrupt delivery.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(super) struct interrupt_topology {
@@ -571,6 +598,41 @@ pub(super) fn configuration_space(
     }
     found.count = count as u8;
     Ok(found)
+}
+
+/// Summarize the HPET table: the register-file base and the counter period.
+///
+/// The HPET table is 56 bytes of fixed structure after the 36-byte header.
+/// Only the fields this record needs are decoded: the 8-byte base address at
+/// offset 44 and the 4-byte period at offset 48. The rest is firmware
+/// metadata — the UID, the OEM fields — that the kernel has no use for.
+///
+/// A table that is present but too short fails as malformed; an absent HPET
+/// is reported as a zero-base info, the same form the parser yields for an
+/// unreadable region. The caller checks `frequency()` to distinguish them.
+pub(super) fn hpet(read: reader, table: &acpi_table) -> Result<hpet_info, acpi_error> {
+    if table.signature != *b"HPET" {
+        return Err(acpi_error::malformed);
+    }
+    const hpet_fixed_offset: u32 = sdt_header_length + 4;
+    // The HPET register-file base address and the counter period live at
+    // table offsets 44 and 48. Within `body`, which starts at hpet_fixed_offset,
+    // they are at bytes 4 and 8 respectively.
+    const hpet_base_body_offset: usize = 4;
+    const hpet_period_body_offset: usize = 8;
+    if table.length < hpet_fixed_offset + hpet_period_body_offset as u32 + 4 {
+        return Err(acpi_error::malformed);
+    }
+    let mut body = [0u8; 56];
+    fetch(
+        read,
+        table.address + u64::from(hpet_fixed_offset),
+        &mut body,
+    )?;
+    let mut info = hpet_info::default();
+    info.base = quad(&body, hpet_base_body_offset);
+    info.period = dword(&body, hpet_period_body_offset);
+    Ok(info)
 }
 
 #[cfg(not(test))]

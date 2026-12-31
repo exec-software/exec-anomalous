@@ -113,8 +113,8 @@ This series begins at 0390 to leave headroom. Reserved:
 | --- | --- | --- |
 | 0390 | Enumerate PCI devices and size their regions | **Accepted for QEMU q35** |
 | 0391 | Discover platform topology from ACPI | **Accepted for QEMU q35** |
-| 0392 | Route interrupts through the local APIC and IOAPIC | **Proposed — read-only qualified** |
-| 0393 | Establish a monotonic platform timebase | Reserved |
+| 0392 | Route interrupts through the local APIC and IOAPIC | **Accepted — enable step implemented, not yet booted** |
+| 0393 | Establish a monotonic platform timebase | **Proposed — read-only qualified** |
 | 0394 | Admit device-initiated memory access | Reserved |
 | 0395 | Adopt virtio as the first device transport family | Reserved |
 
@@ -142,9 +142,14 @@ before adding a number past 0395; several unpushed branches carry high numbers.
    cannot be shared; switching ADR 0390 over to it is a change to that record,
    not this one.
 3. **APIC and IOAPIC.** ADR 0392. Needed before any PCI interrupt can land.
-   Retires the PIC to a masked fallback. The register logic and its read-only
-   report are written and qualified against QEMU q35; the routing is computed
-   and reported, not applied. Enabling it is the remaining step.
+   Retires the PIC to a masked fallback. The register logic, its read-only
+   report, and the enable step — `apic::apply_routing` writing the computed
+   redirection entries and masking the PIC — are written and qualified against
+   QEMU q35 with 18 host fixtures. The enable step compiles for
+   `x86_64-unknown-none` and is gated behind `feature = "apic_routing"`; it
+   has not been carried through the boot path or run on real firmware. Landed
+   as [`apic.rs`](../../kernel/src/arch/x86_64/apic.rs) with 3 additional fixtures
+   for `write_redirection_entry`. See ADR 0392 for the limits.
 4. **Timebase.** ADR 0393. HPET for calibration, TSC deadline for scheduling.
    The 100 Hz PIT bounds every timing proof in the tree today.
 5. **DMA authority.** ADR 0394. A physically addressed allocator plus the rule

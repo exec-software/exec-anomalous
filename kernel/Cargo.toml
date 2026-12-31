@@ -28,6 +28,12 @@ interrupt_test = ["smoke_test"]
 # A read-only ACPI and PCI report (ADRs 0390, 0391). Sizing writes PCI
 # configuration state, so the normal image never carries this.
 platform_probe = ["smoke_test"]
+# Turn on the IOAPIC routing that ADR 0392 qualifies (ADRs 0390, 0391). When
+# the firmware reports a usable IOAPIC and local APIC, this replaces the
+# 8259's delivery of IRQ0 and IRQ1 with IOAPIC redirection entries. The 8259
+# pair stays programmed and masked on the lines it no longer owns.
+apic_routing = ["platform_probe"]
+timebase = ["platform_probe"]
 scheduler_test = ["smoke_test"]
 dispatcher_test = ["scheduler_test"]
 owned_dispatcher_test = ["dispatcher_test"]
