@@ -505,7 +505,10 @@ def run(root: Path, name: str, args: list[str]) -> int:
         cwd = root.resolve() / component
         if cwd.is_symlink() or not cwd.is_dir():
             raise ValueError(f"Expected a component directory at {cwd}")
-        if (root / ".gitmodules").is_file() and not (cwd / "version").is_file():
+        # Oculus ships VERSION while Eidolon still ships version.
+        if (root / ".gitmodules").is_file() and not any(
+            (cwd / marker).is_file() for marker in ("VERSION", "version")
+        ):
             raise ValueError(f"Missing {component} sources. Run ./setup.sh --components")
         if component == "oculus":
             _oculus(cwd, action)
