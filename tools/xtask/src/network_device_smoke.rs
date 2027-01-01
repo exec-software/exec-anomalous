@@ -17,6 +17,73 @@ pub(super) const event: &str = "kernel.network_device";
 /// The record it writes about speaking to the device it kept.
 pub(super) const speech_event: &str = "kernel.network_device.speech";
 
+pub(super) const absent_device: &str = r#"{"schema":1,"event":"kernel.network_device","level":"info","opened":false,"refusal":"absent","mac":"00:00:00:00:00:00","buffers":0,"kept":false}"#;
+const absent_armed: &str = r#"{"schema":1,"event":"kernel.network_device.armed","level":"info","published":false,"line":255,"unmasked":false,"serviced":0,"unreadable":0,"last_signal":0,"pin_asserted":false,"still_unmasked":false}"#;
+const absent_question: &str = r#"{"schema":1,"event":"kernel.network_device.question","level":"info","asked":false,"why_unasked":"no_address_of_ours","frames":0,"answered":false,"holder_matches_what_we_knew":false,"polls":0}"#;
+const absent_renewal: &str = r#"{"schema":1,"event":"kernel.network_device.renewal","level":"info","lease_seconds":0,"lease_named":false,"moment_is_known":false,"moment":0,"asked":false,"to_a_known_server":false,"refusal":"no_address_of_ours","acknowledged":false,"granted_again_for":0,"polls":0,"renewals":0}"#;
+const absent_clock: &str = r#"{"schema":1,"event":"kernel.network_device.clock","level":"info","reading_available":true,"refused_before_arming":false,"refusals":0,"grants":2,"before":0,"after":1,"advanced":true,"reads":1,"ticks_a_second":99}"#;
+const absent_expiry: &str = r#"{"schema":1,"event":"kernel.network_device.expiry","level":"info","reading_available":true,"held_with_a_time":true,"waiting_before":1,"unknown_time_before":0,"longest_wait_before":0,"swept_early":0,"waited_ticks":101,"reads":1,"swept":1,"waiting_after":0,"longest_wait_after":0,"waits_for":100}"#;
+
+#[cfg(test)]
+pub(super) const absent_interrupt_records: [&str; 5] = [
+    absent_armed,
+    absent_question,
+    absent_clock,
+    absent_expiry,
+    absent_renewal,
+];
+
+pub(super) fn verify_absent_device(line: &str) -> Result<(), String> {
+    let expected = json_parser::new(absent_device).parse_record()?;
+    if json_parser::new(line).parse_record()? != expected {
+        return Err("expected the kernel to report no network device".into());
+    }
+    Ok(())
+}
+
+pub(super) fn verify_absent_interrupt_records(lines: &[&str]) -> Result<(), String> {
+    let [armed, question, clock, expiry, renewal] = lines else {
+        return Err("expected five network interrupt diagnostics".into());
+    };
+    for (line, expected) in [
+        (armed, absent_armed),
+        (question, absent_question),
+        (renewal, absent_renewal),
+    ] {
+        if json_parser::new(line).parse_record()? != json_parser::new(expected).parse_record()? {
+            return Err("unexpected network activity without a device".into());
+        }
+    }
+    let mut clock = json_parser::new(clock).parse_record()?;
+    let mut expiry = json_parser::new(expiry).parse_record()?;
+    let expected_clock = json_parser::new(absent_clock).parse_record()?;
+    let expected_expiry = json_parser::new(absent_expiry).parse_record()?;
+    let clock_reads = crate::required_number(&clock, clock_event, "reads")?;
+    let grants = crate::required_number(&clock, clock_event, "grants")?;
+    let before = crate::required_number(&clock, clock_event, "before")?;
+    let after = crate::required_number(&clock, clock_event, "after")?;
+    let expiry_reads = crate::required_number(&expiry, expiry_event, "reads")?;
+    let waited = crate::required_number(&expiry, expiry_event, "waited_ticks")?;
+    if clock_reads == 0
+        || clock_reads.checked_add(1) != Some(grants)
+        || after <= before
+        || expiry_reads == 0
+        || waited <= 100
+    {
+        return Err("invalid clock and expiry evidence without a device".into());
+    }
+    for field in ["reads", "grants", "before", "after"] {
+        clock.insert(field.into(), expected_clock[field].clone());
+    }
+    for field in ["reads", "waited_ticks"] {
+        expiry.insert(field.into(), expected_expiry[field].clone());
+    }
+    if clock != expected_clock || expiry != expected_expiry {
+        return Err("unexpected network clock diagnostics without a device".into());
+    }
+    Ok(())
+}
+
 /// Check the line, and say what it proves.
 pub(super) fn verify_transcript(transcript: &str) -> Result<(), String> {
     let mut seen = None;

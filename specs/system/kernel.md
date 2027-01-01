@@ -73,7 +73,8 @@ from `0x600000000000`.
 
 For large and expanded programs require respectively the global absolute
 marker `anomalous_ny_vessel_large` or `anomalous_ny_vessel_expanded`
-equal to one. Reject both together or either on a compact program.
+equal to one for general registers or two for x87/SSE2. Reject other
+values, both markers together or either on a compact program.
 The RW load describes exactly state and arena with no file data. Require
 the aligned eight-byte mode cell in the first state page. Require all
 code continuations within the carried RX bytes. Map all code pages RX,
@@ -85,6 +86,21 @@ expanded entry and 65536 otherwise. Enforce each entry's own file limit
 even in a mixed catalog. The input limit stays 65536 in all cases.
 Include `"layout":"large"` or `"layout":"expanded"` on the corresponding
 console ready record. Omit the field for a compact program.
+
+### Console CPU ownership
+
+[ADR 0377](../../docs/adr/0377-own-console-floating-point-state.md)
+selects one CPU profile for a whole post-boot catalog. Compact executables
+and version-one bindings retain CR0.TS exclusion and the original ready
+record. Reject mixed CPU profiles at catalog creation.
+
+For version two, use `ny_console_fp_loader_test` and add
+`"cpu_profile":"x87_sse2"` to `kernel.console_loader.ready` only
+after CPU admission and verified restoration. The legacy CPU owner
+supplies a clean per-task image, captures and restores every returning
+gate and verifies bootstrap state restoration and image erasure at
+completion. Preserve the exact console grant and interrupt exclusions.
+The serial sender cannot select a different CPU profile.
 
 ### Per-launch input
 

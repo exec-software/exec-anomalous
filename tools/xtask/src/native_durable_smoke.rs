@@ -240,11 +240,11 @@ fn verify_records(
         );
     }
     let phases: &[u64] = if first_phase == 0 { &[0, 1] } else { &[2] };
-    let lines = transcript
+    let mut lines = transcript
         .lines()
         .filter(|v| !v.trim().is_empty())
         .collect::<Vec<_>>();
-    let expected_len = 23
+    let expected_len = 29
         + phases
             .iter()
             .map(|phase| if *phase == 0 { 23 } else { 19 })
@@ -254,6 +254,7 @@ fn verify_records(
             "durable transcript requires exactly {expected_len} ordered records"
         ));
     }
+    verify_disk_boot_network_records(&mut lines)?;
     native_application_smoke::verify_records(&lines[..21].join("\n"))?;
     let memory = json_parser::new(lines[4]).parse_record()?;
     let memory = memory_evidence {
@@ -577,6 +578,7 @@ pub(super) fn command(
     memory: &str,
 ) -> Result<Command, String> {
     let mut command = command_with_disks(image, disk, memory)?;
+    command.args(["-nic", "none"]);
     firmware_file(&mut command, "opt/anomalous-durable", input)?;
     Ok(command)
 }
@@ -650,15 +652,16 @@ fn verify_failed_media_boot(status: ExitStatus, transcript: &str) -> Result<(), 
     if status.code() != Some(35) || !transcript.ends_with('\n') {
         return Err("bad media did not terminate with guest failure35".into());
     }
-    let lines = transcript
+    let mut lines = transcript
         .lines()
         .filter(|v| !v.trim().is_empty())
         .collect::<Vec<_>>();
     // Failure occurs before buffered baseline evidence is emitted: eight boot
-    // readiness records and exactly the attributed unarmed service fault.
-    if lines.len() != 9 {
+    // readiness records, six network records and the attributed service fault.
+    if lines.len() != 15 {
         return Err("bad-media failure transcript length changed".into());
     }
+    verify_disk_boot_network_records(&mut lines)?;
     let last = json_parser::new(lines[8]).parse_record()?;
     if last.len() != 4 {
         return Err("bad-media failure has extra fields".into());
@@ -725,6 +728,17 @@ fn verify_failed_media_boot(status: ExitStatus, transcript: &str) -> Result<(), 
         let record = json_parser::new(line).parse_record()?;
         require_control_header(&record, event, fields)?;
     }
+    Ok(())
+}
+
+fn verify_disk_boot_network_records(lines: &mut Vec<&str>) -> Result<(), String> {
+    // The callers have established an exact combined record count. Bind the
+    // extra evidence to its boot position before handing the remaining
+    // records to the existing native application/lifecycle verifier.
+    network_device_smoke::verify_absent_device(lines[5])?;
+    network_device_smoke::verify_absent_interrupt_records(&lines[8..13])?;
+    lines.drain(8..13);
+    lines.remove(5);
     Ok(())
 }
 
@@ -1029,7 +1043,8 @@ mod tests {
     }
 
     fn valid_transcript(first_phase: u64) -> String {
-        let mut lines = vec![native_application_smoke::tests::valid_transcript()];
+        let baseline = native_application_smoke::tests::valid_transcript();
+        let mut lines = disk_boot_fixture(baseline.lines().collect());
         let phases: &[u64] = if first_phase == 0 { &[0, 1] } else { &[2] };
         for &phase in phases {
             lines.push(event(
@@ -1097,6 +1112,18 @@ mod tests {
         format!("{}\n", lines.join("\n"))
     }
 
+    fn disk_boot_fixture(lines: Vec<&str>) -> Vec<String> {
+        let mut lines = lines.into_iter().map(str::to_owned).collect::<Vec<_>>();
+        lines.insert(5, network_device_smoke::absent_device.into());
+        lines.splice(
+            8..8,
+            network_device_smoke::absent_interrupt_records
+                .iter()
+                .map(|line| (*line).into()),
+        );
+        lines
+    }
+
     fn render(record: &structured_record) -> String {
         format!(
             "{{{}}}",
@@ -1121,7 +1148,7 @@ mod tests {
         for phase in [0, 2] {
             let text = valid_transcript(phase);
             verify_transcript_with_challenge(&text, phase, challenge).unwrap();
-            assert_eq!(text.lines().count(), if phase == 0 { 65 } else { 42 });
+            assert_eq!(text.lines().count(), if phase == 0 { 71 } else { 48 });
             for wrong in [&b""[..], &b"host chose different text"[..], &b"bad\n"[..]] {
                 assert!(verify_transcript_with_challenge(&text, phase, wrong).is_err());
             }
@@ -1130,7 +1157,7 @@ mod tests {
                     .is_err()
             );
             let lines = text.lines().collect::<Vec<_>>();
-            for index in 21..lines.len() {
+            for index in 5..lines.len() {
                 let mut missing = lines.clone();
                 missing.remove(index);
                 assert!(
@@ -1180,7 +1207,7 @@ mod tests {
         for phase in [0, 2] {
             let text = valid_transcript(phase);
             let lines = text.lines().map(str::to_owned).collect::<Vec<_>>();
-            for index in 21..lines.len() {
+            for index in 27..lines.len() {
                 let record = json_parser::new(&lines[index]).parse_record().unwrap();
                 for (field, value) in &record {
                     for replacement in [
@@ -1239,6 +1266,26 @@ mod tests {
                     .is_err()
                 );
             }
+        }
+    }
+
+    #[test]
+    fn durable_rejects_changed_network_boot_evidence() {
+        let text = valid_transcript(0);
+        for (previous, changed) in [
+            (r#""kept":false"#, r#""kept":true"#),
+            (r#""published":false"#, r#""published":true"#),
+            (
+                r#""why_unasked":"no_address_of_ours""#,
+                r#""why_unasked":"none""#,
+            ),
+            (r#""grants":2"#, r#""grants":1"#),
+            (r#""waited_ticks":101"#, r#""waited_ticks":100"#),
+            (r#""renewals":0"#, r#""renewals":1"#),
+        ] {
+            let altered = text.replacen(previous, changed, 1);
+            assert_ne!(altered, text);
+            assert!(verify_transcript_with_challenge(&altered, 0, challenge).is_err());
         }
     }
 
@@ -1362,11 +1409,7 @@ mod tests {
         assert!(fixture(0, b"bad\x7f").is_err());
         assert!(fixture(0, &[b'a'; 31]).is_ok());
         let baseline = native_application_smoke::tests::valid_transcript();
-        let mut lines = baseline
-            .lines()
-            .take(8)
-            .map(str::to_owned)
-            .collect::<Vec<_>>();
+        let mut lines = disk_boot_fixture(baseline.lines().take(8).collect());
         lines.push(r#"{"schema":1,"event":"kernel.native_application_test.failed","level":"fatal","reason":"durable_unexpected_user_fault"}"#.into());
         let failed = lines.join("\n") + "\n";
         verify_failed_media_boot(ExitStatus::from_raw(35 << 8), &failed).unwrap();
@@ -1376,7 +1419,7 @@ mod tests {
         assert!(
             verify_failed_media_boot(
                 ExitStatus::from_raw(35 << 8),
-                &(failed.clone() + &lines[8] + "\n")
+                &(failed.clone() + &lines[14] + "\n")
             )
             .is_err()
         );

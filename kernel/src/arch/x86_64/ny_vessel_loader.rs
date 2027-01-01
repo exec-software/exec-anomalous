@@ -38,9 +38,24 @@ pub(super) fn run(
         approved,
         max_file_bytes,
     } = validate_catalog(catalog)?;
+    // Exercise admission and restoration before promising a CPU profile.
+    // No state remains active while receiving untrusted transport bytes.
+    #[cfg(feature = "ny_console_fp_loader_test")]
+    let profile_field = {
+        let mut cpu = console_cpu::new();
+        // SAFETY: This preflight runs exclusively on the bootstrap processor
+        // with IF and NMI masked. No user state is selected or published.
+        unsafe { cpu.prepare()? };
+        if !unsafe { cpu.finish() } {
+            return Err("console_loader_cpu_preflight");
+        }
+        r#","cpu_profile":"x87_sse2""#
+    };
+    #[cfg(not(feature = "ny_console_fp_loader_test"))]
+    let profile_field = "";
     writeln!(
         serial,
-        r#"{{"schema":1,"event":"kernel.console_loader.ready","level":"info","transport":"com1","approved":{approved},"max_programs":8,"max_file_bytes":{max_file_bytes}}}"#
+        r#"{{"schema":1,"event":"kernel.console_loader.ready","level":"info","transport":"com1","approved":{approved},"max_programs":8,"max_file_bytes":{max_file_bytes}{profile_field}}}"#
     ).map_err(|_| "console_loader_report")?;
     // Use the full serial frame budget even for the largest ELF. Each
     // part has one bounded allowance shared across all of its bytes.

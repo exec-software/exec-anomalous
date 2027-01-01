@@ -79,7 +79,7 @@ UNITS = {
         "44549a01a96cf31002b748dff0b03fac72ae0a89", "v1-rc.1", True
     ),
     "vessels/native-manifest-loader": unit(
-        "1fc6a32ebce4b62f7aa52ff25dbd7f1af2baa5d5", "v1-rc.1", True
+        "943451f9394f31ef99c7234974c1238acf9ff26a", "v1-rc.1", True
     ),
     "vessels/native-program-client": unit(
         "e5d655a4556219d58a011ada773bd21ad3902840", "v1-rc.1", True

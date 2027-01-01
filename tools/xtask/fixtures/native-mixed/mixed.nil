@@ -1,0 +1,26 @@
+# NIL Textual Module
+module root
+
+# declaration_line 3
+function probe__math__answer(value: i64) -> i64:
+    STORE_LOCAL  value  ; line 3
+    LOAD_LOCAL   value  ; line 3
+    CAST         i64  ; line 3
+    STORE_LOCAL  value  ; line 3
+    LOAD_LOCAL   value  ; line 4
+    PUSH_CONST   2  ; line 4
+    ADD          i64  ; line 4
+    CAST         i64  ; line 4
+    RET           ; line 4
+end function
+
+@ai_context("Return the answer from the admitted helper")
+# declaration_line 6
+function main -> i32:
+    PUSH_CONST   40  ; line 7
+    CALL         probe__math__answer 1  ; line 7
+    CAST         i32  ; line 7
+    CAST         i32  ; line 7
+    RET           ; line 7
+end function
+
