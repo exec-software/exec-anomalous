@@ -954,9 +954,11 @@ important state depends only on color, depth, animation, or pixels.
   [Continued input](adr/0382-read-after-a-short-windows-write.md)
   reaches the same program within that capacity.
   [Stream mode](adr/0383-stream-windows-console-input.md) accepts live
-  input until EOF without a delivery count at launch. Next, start a
-  fresh program after a stream ends in the same boot. Check that the
-  new program inherits no input, reduced capacity or console state.
+  input until EOF without a delivery count at launch. A
+  [fresh program](adr/0384-relaunch-after-windows-stream-eof.md)
+  can now start in the same boot after the stream retires. Next, let
+  the second application consume a stream of its own. Verify independent
+  delivery counts, read limits and EOF handling for both programs.
 - Terminate IA-32 execution plus 32-bit Win32 ABI pointer widths, handles,
   and calling conventions in a user-space compatibility veil that translates
   into x86-64 native rites.

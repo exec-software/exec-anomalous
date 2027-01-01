@@ -112,7 +112,7 @@ UNITS = {
     # Higher rolling version of each side: main advanced Darwin to v1-rc.4,
     # this branch advanced the Windows tools to v1-rc.10.
     "tools/darwin": unit("6185e6610318c714295665de7a0156e5f7b68fb4", "v1-rc.4", True),
-    "tools/windows-x64": unit("0fd9593327e2de4690392a9296e5e77105c33065", "v1-rc.14", True),
+    "tools/windows-x64": unit("e172997efb690b29bed67e327a7a466a1326f0d3", "v1-rc.15", True),
     "tools/lambda-gestures": unit("d317ab4ac425f46c51895a621ac4b0097bbf21a7", "v1-rc.2", True),
     "assets/frames": unit("c82f5c85d08633f5013644f3d11c851b36763cfe", "v1-rc.1", True),
     "grimoire/darwin": unit("3e47ff532c6ad67051f893396bb52493d9c2045f", "v1-rc.8", True),

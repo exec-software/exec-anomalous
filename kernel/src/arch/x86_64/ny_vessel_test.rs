@@ -1270,12 +1270,14 @@ fn run_with_allocator(
     // A pair adds exactly one speaking run. Nothing from its request
     // determines which carrier, file or input the next peer will use.
     #[cfg(feature = "ny_selectable_peer_test")]
-    if matches!(opening.mode, session::pair | session::failover) {
+    let (first_launch, final_launch) = opening.mode.launches();
+    #[cfg(feature = "ny_selectable_peer_test")]
+    if let Some(first_launch) = first_launch {
         let (next_screen, run) = run_once(
             allocator,
             kernel_cr3,
             &mut header,
-            opening.mode,
+            first_launch,
             vessel_mode::speaking,
             screen,
             &mut serial,
@@ -1293,11 +1295,6 @@ fn run_with_allocator(
         header = announce_launch(&mut serial, next.profile)?;
     }
 
-    #[cfg(feature = "ny_selectable_peer_test")]
-    let final_launch = match opening.mode {
-        session::recover | session::stream => opening.mode,
-        _ => session::single,
-    };
     // Fresh state, mappings and channel on every launch, including the
     // three runs that execute exactly the same Ny linking branch.
     for mode in [

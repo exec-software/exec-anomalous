@@ -383,6 +383,7 @@ Anomalous. [ADR 0000](0000-adr-process.md) defines the process and statuses.
 - [0381 — Return a short Windows write](0381-return-a-short-windows-write.md) — Commit only the accepted prefix and check the next read capacity.
 - [0382 — Read after a short Windows write](0382-read-after-a-short-windows-write.md) — Deliver fresh input within the committed count and check the final read before EOF.
 - [0383 — Stream Windows console input](0383-stream-windows-console-input.md) — Check each committed write before accepting another input until EOF.
+- [0384 — Relaunch after Windows stream EOF](0384-relaunch-after-windows-stream-eof.md) — Retire the stream and accept one fresh selection after a checked release.
 
 ### Decision numbers in earlier branches
 

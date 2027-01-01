@@ -252,6 +252,8 @@ def targets() -> dict[str, str]:
         "windows-x64-short-write-smoke": "Check successful partial Windows writes, EOF and relaunch",
         "windows-x64-stream": "Run ROT13 on the selectable disk and read more lines until EOF",
         "windows-x64-stream-smoke": "Check continuous ROT13 input, EOF and rejected lines",
+        "windows-x64-stream-relaunch": "Launch GetKey or a fresh ROT13 after stream EOF in one boot",
+        "windows-x64-stream-relaunch-smoke": "Check stream retirement and fresh Windows input in one boot",
         "windows-x64-short-continue": "Read another chunk after a partial ROT13 write and relaunch",
         "windows-x64-short-continue-smoke": "Check live input within a reduced Windows read capacity",
         "windows-x64-recover": "Reject a mismatched Windows image and run a fresh selection in the same boot",
@@ -1049,6 +1051,7 @@ def run(root: Path, name: str, args: list[str]) -> int:
         elif name in (
             "windows-x64-selectable-launch",
             "windows-x64-stream",
+            "windows-x64-stream-relaunch",
             "windows-x64-pair",
             "windows-x64-recover",
             "windows-x64-failover",
@@ -1065,17 +1068,21 @@ def run(root: Path, name: str, args: list[str]) -> int:
                     and text.isprintable()
                 )
 
-            if name in ("windows-x64-recover", "windows-x64-failover"):
+            if name in (
+                "windows-x64-recover",
+                "windows-x64-failover",
+                "windows-x64-stream-relaunch",
+            ):
                 mode = name.removeprefix("windows-x64-")
-                first = "FIRST_TEXT" if mode == "failover" else "getkey|rot13"
+                first = "getkey|rot13" if mode == "recover" else "FIRST_TEXT"
                 usage = f"IMAGE_DIR GETKEY_EXE ROT13_EXE {first} getkey|rot13|live TEXT"
                 valid = (
                     len(args) == 6
                     and all(args[:3])
                     and (
-                        valid_input("live", args[3])
-                        if mode == "failover"
-                        else args[3] in ("getkey", "rot13")
+                        args[3] in ("getkey", "rot13")
+                        if mode == "recover"
+                        else valid_input("live", args[3])
                     )
                     and valid_input(args[4], args[5])
                 )
@@ -1219,6 +1226,7 @@ def run(root: Path, name: str, args: list[str]) -> int:
             "windows-x64-short-write-smoke",
             "windows-x64-short-continue-smoke",
             "windows-x64-stream-smoke",
+            "windows-x64-stream-relaunch-smoke",
         ):
             work.command("tools/windows-x64/selectable.sh", name.removeprefix("windows-x64-"))
         elif name.startswith(

@@ -676,6 +676,10 @@ not a fallback.
   permits repeated live deliveries to one ROT13 task. Validate and
   report each read and write before reusing its observation slots.
   Keep cumulative counts and check the final read on EOF.
+  [ADR 0384](../../docs/adr/0384-relaunch-after-windows-stream-eof.md)
+  allows one fresh selection after a successful stream and verified
+  release. A late refusal prevents relaunch. Start the replacement
+  with its own channel, input sequence, buffer and read capacity.
   General image admission and dynamic library loading remain open.
 
 Credit Apple and the Darwin contributors, the Android Open Source Project, and

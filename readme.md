@@ -257,14 +257,7 @@ it. Searches and changes to the view preserve the file's identity and history.
   [C example](docs/optional-runtime.md#multiple-writes-from-c) splits
   that greeting across three calls. The Ny service handles each trap.
   General macOS applications remain unsupported.
-- The [Windows x64 test](https://github.com/exec-software/exec-anomalous-tools-windows-x64/blob/main/README.md#run-getkey) runs
-  LTR Data's released `getkey.exe` in a separate user task. Its console
-  echo and exit status match Wine for all 95 printable ASCII characters.
-  [Build the loader once](https://github.com/exec-software/exec-anomalous-tools-windows-x64/blob/main/README.md#build-once-and-launch-a-separate-file)
-  and supply the executable after boot. A Ny task reads the complete
-  file and resolves five imports. The guest accepts one pinned release.
-  General Windows application loading remains open.
-- The [Windows x64 test](https://github.com/exec-software/exec-anomalous-tools-windows-x64/blob/922a25c42ecd379f3921da2ad6846f41ed09176c/README.md#choose-a-program-after-boot)
+- The [Windows x64 test](https://github.com/exec-software/exec-anomalous-tools-windows-x64/blob/e172997efb690b29bed67e327a7a466a1326f0d3/README.md#choose-a-program-after-boot)
   boots [one disk](docs/djinn.md#choose-either-windows-program-on-one-disk)
   for two LTR Data utilities. Choose a program after boot and supply
   the original executable. A Ny task [checks the file and resolves five imports](docs/adr/0303-share-windows-image-placement.md).
@@ -284,7 +277,9 @@ it. Searches and changes to the view preserve the file's identity and history.
   read. It can [process another chunk](docs/djinn.md#read-after-a-short-write)
   within that limit before exiting normally on EOF. In
   [stream mode](docs/djinn.md#stream-rot13-until-eof), one ROT13 process
-  handles successive lines until the sender closes input.
+  handles successive lines until the sender closes input. The guest can
+  [start another program](docs/djinn.md#launch-another-program-after-stream-eof)
+  after the stream ends, with fresh input and console state.
   [Separate compiled clients](docs/adr/0302-close-windows-console-handles-independently.md)
   test closing stdout and stderr independently and reporting invalid
   handles. General Windows application loading remains open.

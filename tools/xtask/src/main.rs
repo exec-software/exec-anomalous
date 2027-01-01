@@ -2426,15 +2426,36 @@ fn run() -> Result<(), String> {
             let transcript = proof_input::transcript(path).map_err(|error| error.to_string())?;
             return ny_vessel_smoke::verify_transcript(&transcript);
         }
-        Some("verify-ny-stream-transcript") => {
+        Some(
+            command @ ("verify-ny-stream-transcript" | "verify-ny-stream-relaunch-transcript"),
+        ) => {
             let mut arguments = env::args_os().skip(2);
-            let usage = "verify-ny-stream-transcript requires SERIAL INPUT_FILE";
+            let relaunch = command == "verify-ny-stream-relaunch-transcript";
+            let usage = if relaunch {
+                "verify-ny-stream-relaunch-transcript requires SERIAL INPUT_FILE MODE TEXT REPLY"
+            } else {
+                "verify-ny-stream-transcript requires SERIAL INPUT_FILE"
+            };
             let path = arguments.next().map(PathBuf::from).ok_or(usage)?;
             let inputs = arguments.next().map(PathBuf::from).ok_or(usage)?;
-            reject_extra_arguments(arguments)?;
+            let fields = arguments.collect::<Vec<_>>();
+            let replacement = match (relaunch, fields.as_slice()) {
+                (false, []) => None,
+                (true, [mode, text, reply]) => Some([
+                    mode.to_str().ok_or(usage)?,
+                    text.to_str().ok_or(usage)?,
+                    reply.to_str().ok_or(usage)?,
+                ]),
+                _ => return Err(usage.into()),
+            };
             let transcript = proof_input::transcript(path).map_err(|error| error.to_string())?;
             let inputs = proof_input::transcript(inputs).map_err(|error| error.to_string())?;
-            return ny_vessel_smoke::verify_stream_transcript(&transcript, &inputs);
+            return match replacement {
+                Some(next) => {
+                    ny_vessel_smoke::verify_stream_relaunch_transcript(&transcript, &inputs, next)
+                }
+                None => ny_vessel_smoke::verify_stream_transcript(&transcript, &inputs),
+            };
         }
         Some("verify-ny-failover-transcript") => {
             let mut arguments = env::args_os().skip(2);

@@ -56,6 +56,7 @@ def _required_units(root: Path, name: str) -> tuple[str, ...]:
         "windows-x64-short-write-smoke",
         "windows-x64-short-continue-smoke",
         "windows-x64-stream-smoke",
+        "windows-x64-stream-relaunch-smoke",
         "windows-x64-rot13",
         "windows-x64-rot13-image",
         "windows-x64-rot13-live",

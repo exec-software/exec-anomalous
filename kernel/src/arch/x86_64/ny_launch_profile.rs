@@ -51,6 +51,20 @@ pub(super) enum session {
     recover,
     failover,
     stream,
+    stream_relaunch,
+}
+
+#[cfg(any(test, feature = "ny_selectable_peer_test"))]
+impl session {
+    /// Only the opening selection can add a speaking run. The next
+    /// selection always starts a fresh, ordinary final launch.
+    pub(super) const fn launches(self) -> (Option<Self>, Self) {
+        match self {
+            Self::pair | Self::failover => (Some(self), Self::single),
+            Self::stream_relaunch => (Some(Self::stream), Self::single),
+            Self::single | Self::recover | Self::stream => (None, self),
+        }
+    }
 }
 
 #[cfg(any(test, feature = "ny_selectable_peer_test"))]
@@ -76,6 +90,7 @@ impl selection {
             (Self::first, b"NYR1") => session::recover,
             (Self::first, b"NYF1") if frame[4] == 2 => session::failover,
             (Self::first, b"NYL1") if frame[4] == 2 => session::stream,
+            (Self::first, b"NYT1") if frame[4] == 2 => session::stream_relaunch,
             _ => return Err("ny_plan_selection_invalid"),
         };
         let selected = match frame[4] {
@@ -103,6 +118,7 @@ mod tests {
             (selection::first, b"NYR1", session::recover),
             (selection::first, b"NYF1", session::failover),
             (selection::first, b"NYL1", session::stream),
+            (selection::first, b"NYT1", session::stream_relaunch),
             (selection::retry, b"NYN1", session::single),
         ] {
             for id in 0..=u8::MAX {
@@ -117,10 +133,12 @@ mod tests {
                 });
                 assert_eq!(remaining, b"NYI1");
                 let expected = match id {
-                    1 if !matches!(mode, session::failover | session::stream) => Ok(request {
-                        profile: profile::standard,
-                        mode,
-                    }),
+                    1 if matches!(mode, session::single | session::pair | session::recover) => {
+                        Ok(request {
+                            profile: profile::standard,
+                            mode,
+                        })
+                    }
                     2 => Ok(request {
                         profile: profile::filter,
                         mode,
@@ -141,6 +159,21 @@ mod tests {
             (profile::filter.label(), profile::filter.writable_pages()),
             ("rot13", 4)
         );
+    }
+
+    #[test]
+    fn only_the_first_launch_can_inherit_stream_or_failure_policy() {
+        use session::*;
+        for mode in [single, recover, stream] {
+            assert_eq!(mode.launches(), (None, mode));
+        }
+        for (mode, first) in [
+            (pair, pair),
+            (failover, failover),
+            (stream_relaunch, stream),
+        ] {
+            assert_eq!(mode.launches(), (Some(first), single));
+        }
     }
 
     #[test]
@@ -165,6 +198,7 @@ mod tests {
                 b"NYR2\x01",
                 b"NYF2\x02",
                 b"NYL2\x02",
+                b"NYT2\x02",
             ] {
                 rejected(invalid);
             }
@@ -177,6 +211,7 @@ mod tests {
                     rejected(b"NYR1\x01");
                     rejected(b"NYF1\x02");
                     rejected(b"NYL1\x02");
+                    rejected(b"NYT1\x02");
                     rejected(b"NYP1\x01");
                     rejected(b"NYS1\x02");
                     b"NYN1\x02"

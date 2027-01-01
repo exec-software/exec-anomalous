@@ -42,7 +42,7 @@ LTR Data's [ROT13 utility](../Development/2026-12-28%20Windows%20x64%20text%20fi
 runs in a second opt-in image. It can now [display the first result](../../docs/adr/0301-accept-windows-input-after-a-write.md)
 before the user enters a second line. The first input takes 1–16 printable
 ASCII bytes and sets the next read's capacity. The [buffered command](../../docs/adr/0300-repeat-windows-console-input.md)
-still takes 1–32 bytes. The host checks each write, EOF and exit. [Run the filter](https://github.com/exec-software/exec-anomalous-tools-windows-x64/blob/0fd9593327e2de4690392a9296e5e77105c33065/README.md#run-rot13).
+still takes 1–32 bytes. The host checks each write, EOF and exit. [Run the filter](https://github.com/exec-software/exec-anomalous-tools-windows-x64/blob/e172997efb690b29bed67e327a7a466a1326f0d3/README.md#run-rot13).
 
 The publisher's x64 `getkey.exe` now runs as a separate user task.
 All 95 printable inputs matched Wine for echo and exit status. The
@@ -89,6 +89,9 @@ The [stream test](../Development/2026-12-30%20Windows%20x64%20streaming%20input.
 ran one ROT13 process through 4,097 writes and a final EOF under KVM.
 [Run a stream](../../docs/djinn.md#stream-rot13-until-eof) with printable
 ASCII chunks up to the preceding write count.
+The [stream relaunch test](../Development/2026-12-31%20Windows%20x64%20stream%20relaunch.md)
+checks GetKey and a fresh ROT13 process after EOF in the same boot.
+[Run the examples](../../docs/djinn.md#launch-another-program-after-stream-eof).
 Recovery from a processor exception remains open.
 
 ## Current Android checkpoint — Bionic rechecks the initial thread

@@ -238,13 +238,9 @@ fn verify_live_transcript(transcript: &str) -> Result<(), String> {
 }
 
 pub(super) fn verify_transcript(transcript: &str) -> Result<(), String> {
-    let mut lines = transcript.lines().collect::<Vec<_>>();
-    let absent = lines
-        .get(5)
-        .ok_or("Ny vessel omitted the network device record")?;
-    network_device_smoke::verify_absent_device(absent)?;
-    lines.remove(5);
-    verify_records(&lines.join("\n"), expected_peer::native, &[], false)
+    // Replay accepts a complete legacy boot prefix. Let the shared
+    // verifier consume a current probe once and reject any duplicate.
+    verify_records(transcript, expected_peer::native, &[], false)
 }
 
 /// The caller supplies the injected byte and expected exit independently.
@@ -364,7 +360,7 @@ pub(super) fn verify_live_filter_peer_transcript(
 
 /// The driver records exactly the delivered lines, including the first.
 /// An empty answer ends the exchange without adding an input or a write.
-pub(super) fn verify_stream_transcript(transcript: &str, inputs: &str) -> Result<(), String> {
+fn stream_peer(inputs: &str) -> Result<expected_peer<'_>, String> {
     if !inputs.ends_with('\n') {
         return Err("expected at least one LF-terminated stream input".into());
     }
@@ -376,8 +372,25 @@ pub(super) fn verify_stream_transcript(transcript: &str, inputs: &str) -> Result
         limit = chunk.len();
         deliveries += 1;
     }
-    let expected = expected_peer::stream { inputs, deliveries };
+    Ok(expected_peer::stream { inputs, deliveries })
+}
+
+pub(super) fn verify_stream_transcript(transcript: &str, inputs: &str) -> Result<(), String> {
+    let expected = stream_peer(inputs)?;
     verify_records(transcript, expected, expected.image_records(), true)
+}
+
+pub(super) fn verify_stream_relaunch_transcript(
+    transcript: &str,
+    inputs: &str,
+    replacement: [&str; 3],
+) -> Result<(), String> {
+    verify_replacement(
+        transcript,
+        stream_peer(inputs)?,
+        replacement,
+        speaking_run::ordinary,
+    )
 }
 
 fn filter_hex(text: &str) -> String {
@@ -726,8 +739,14 @@ fn verify_session(
     image_records: &[&str],
     start: session_start<'_>,
 ) -> Result<(), String> {
-    // Archived peer and vessel captures can predate the device probe.
-    let body = no_device_boot::replay(transcript, false)?;
+    // Stream relaunch was introduced after device reporting. Only
+    // older profiles have valid captures without the device record.
+    let body = match start {
+        session_start::paired(expected_peer::stream { .. }, _) => {
+            std::borrow::Cow::Owned(no_device_boot::verify(transcript, false)?)
+        }
+        _ => no_device_boot::replay(transcript, false)?,
+    };
     verify_lifecycle(&body, expected, image_records, start)
 }
 
@@ -797,7 +816,11 @@ fn verify_lifecycle(
         image_records,
         prompt,
         initial_frames,
-        if matches!(first_run, speaking_run::ordinary) {
+        // A stream ends normally, but its replacement still uses a
+        // reviewed selectable template with a fixed image length.
+        if matches!(first_run, speaking_run::ordinary)
+            && !matches!(first, Some(expected_peer::stream { .. }))
+        {
             speaking_run::ordinary
         } else {
             speaking_run::replacement
@@ -1522,21 +1545,22 @@ mod tests {
     fn verify_native_fixture(records: &[&str], separator: &str) -> Result<(), String> {
         let mut records = records.to_vec();
         records.insert(5, network_device_smoke::absent_device);
-        verify_transcript(&records.join(separator))
+        verify_transcript(&(records.join(separator) + separator))
     }
 
     #[test]
-    fn rejects_an_absent_or_changed_network_record() {
-        let original = fixture();
-        assert!(verify_transcript(&original.join("\n")).is_err());
-        let mut misplaced = original.clone();
+    fn rejects_a_misplaced_or_changed_network_record() {
+        let mut misplaced = fixture();
         misplaced.insert(6, network_device_smoke::absent_device);
-        assert!(verify_transcript(&misplaced.join("\n")).is_err());
-        let mut changed = original;
+        let mut changed = fixture();
         let opened =
             network_device_smoke::absent_device.replace("\"opened\":false", "\"opened\":true");
         changed.insert(5, &opened);
-        assert!(verify_transcript(&changed.join("\n")).is_err());
+        for records in [misplaced, changed] {
+            let transcript = records.join("\n") + "\n";
+            assert!(verify_live_transcript(&transcript).is_err());
+            assert!(verify_transcript(&transcript).is_err());
+        }
     }
 
     #[test]
@@ -1546,7 +1570,7 @@ mod tests {
         verify_transcript(&old).unwrap();
         assert!(verify_live_transcript(&old).is_err());
 
-        let probe = r#"{"schema":1,"event":"kernel.network_device","level":"info","opened":false,"refusal":"absent","mac":"00:00:00:00:00:00","buffers":0,"kept":false}"#;
+        let probe = network_device_smoke::absent_device;
         records.insert(5, probe);
         for ending in ["\n", "\r\n"] {
             let current = records.join(ending) + ending;
@@ -2673,6 +2697,96 @@ mod tests {
             assert!(verify_stream_transcript(&log, &format!("{inputs}t\n")).is_err());
             assert!(verify_stream_transcript(&log, &inputs.replace('A', "Z")).is_err());
             assert!(verify_stream_transcript(&log, &inputs[..inputs.len() - 1]).is_err());
+        }
+    }
+
+    #[test]
+    fn stream_relaunch_checks_both_retirements_and_resets_the_read_capacity() {
+        // The first process ended with a one-byte read limit after its
+        // 257th write. The next process can read a full chunk immediately.
+        let (stream, inputs) = stream_fixture(257);
+        let mut opening: Vec<_> = stream.lines().collect();
+        opening.truncate(opening.len() - 30);
+        let ready = opening[9];
+        opening.insert(5, network_device_smoke::absent_device);
+        let mut key = serial_fixture();
+        key.splice(
+            8..8,
+            [accepted_stream, prepared_stream, section_permissions],
+        );
+        let first = filter_write(2, 1, 0, 16);
+        let second = filter_write(4, 2, 16, 32);
+        let buffered = filter_fixture(&first, None);
+        let mut live = filter_fixture(&first, Some(&second));
+        live.insert(12, r#"{"schema":1,"event":"kernel.ny_vessel.peer.waiting","level":"info","sequence":2,"delivery_sequence":1,"capacity":16,"output_hex":"4e4f505152535455565758595a414243"}"#);
+        for (replacement, profile, args) in [
+            (&key, selected_key, ["getkey", "A", ""]),
+            (
+                &buffered,
+                selected_filter,
+                ["rot13", "ABCDEFGHIJKLMNOP", ""],
+            ),
+            (
+                &live,
+                selected_filter,
+                ["live", "ABCDEFGHIJKLMNOP", "QRSTUVWXYZ123456"],
+            ),
+        ] {
+            let mut rows = opening.clone();
+            let handoff = rows.len();
+            rows.extend([next_prompt, profile, ready]);
+            rows.extend_from_slice(&replacement[8..replacement.len() - 1]);
+            rows.push(if args[2].is_empty() {
+                r#"{"schema":1,"event":"kernel.ny_vessel.passed","level":"info","runs":7,"peer_tasks":2,"calls":548,"commits":542,"console_writes":265,"deliveries":260,"yields":2,"ny_failures":1,"patches":1,"issued_by":"ny","terminal":true,"denials":6,"revocations":1,"link_deliveries":1}"#
+            } else {
+                r#"{"schema":1,"event":"kernel.ny_vessel.passed","level":"info","runs":7,"peer_tasks":2,"calls":550,"commits":544,"console_writes":266,"deliveries":261,"yields":2,"ny_failures":1,"patches":1,"issued_by":"ny","terminal":true,"denials":6,"revocations":1,"link_deliveries":1}"#
+            });
+            let text = rows.join("\r\n") + "\r\n";
+            let verify = |text: &str| verify_stream_relaunch_transcript(text, &inputs, args);
+            verify(&text).unwrap();
+            let mut missing_probe = rows.clone();
+            missing_probe.remove(5);
+            assert!(verify(&(missing_probe.join("\n") + "\n")).is_err());
+            assert!(verify(text.trim_end()).is_err());
+            assert!(verify(&stream).is_err());
+            assert!(verify_stream_transcript(&text, &inputs).is_err());
+            let missing_last = inputs.strip_suffix("t\n").unwrap();
+            assert!(verify_stream_relaunch_transcript(&text, missing_last, args).is_err());
+            assert!(
+                verify_stream_relaunch_transcript(&text, &inputs, ["getkey", "Z", ""]).is_err()
+            );
+            for i in handoff - 3..=handoff + 2 {
+                let mut changed = rows.clone();
+                changed.remove(i);
+                assert!(verify(&(changed.join("\n") + "\n")).is_err(), "missing {i}");
+                let mut changed = rows.clone();
+                changed.swap(i, i + 1);
+                assert!(
+                    verify(&(changed.join("\n") + "\n")).is_err(),
+                    "reordered {i}"
+                );
+            }
+            let opening = opening.join("\n");
+            let tail = rows[handoff..].join("\n") + "\n";
+            for (from, to) in [
+                ("NYN1", "NYT1"),
+                ("8168", "6726"),
+                (r#""delivery_sequence":1}"#, r#""delivery_sequence":258}"#),
+                (r#""channel_retired":true"#, r#""channel_retired":false"#),
+                (r#""peer_tasks":2"#, r#""peer_tasks":1"#),
+                (r#""deliveries":26"#, r#""deliveries":16"#),
+            ] {
+                let changed = tail.replacen(from, to, 1);
+                assert_ne!(tail, changed);
+                assert!(
+                    verify(&format!("{opening}\n{changed}")).is_err(),
+                    "accepted {to}"
+                );
+            }
+            if args[0] == "live" {
+                let inherited = tail.replace(r#""capacity":16"#, r#""capacity":1"#);
+                assert!(verify(&format!("{opening}\n{inherited}")).is_err());
+            }
         }
     }
 

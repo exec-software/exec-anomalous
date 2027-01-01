@@ -61,9 +61,11 @@ class target_tests(unittest.TestCase):
             "windows-x64-short-write-smoke",
             "windows-x64-short-continue-smoke",
             "windows-x64-stream-smoke",
+            "windows-x64-stream-relaunch-smoke",
             "windows-x64-selectable-image",
             "windows-x64-selectable-launch",
             "windows-x64-stream",
+            "windows-x64-stream-relaunch",
             "windows-x64-selectable-smoke",
             "windows-x64-getkey-inspect",
             "windows-x64-getkey-launch",
@@ -603,6 +605,42 @@ class target_tests(unittest.TestCase):
             (*paths, "A" * 17),
             (*paths, "AB", "CD"),
         ):
+            self.process.reset_mock()
+            self.assertEqual(self.invoke(name, *args), 2)
+            self.process.assert_not_called()
+
+    def test_windows_stream_relaunch_checks_each_program_independently(self):
+        name = "windows-x64-stream-relaunch"
+        script = "tools/windows-x64/selectable.sh"
+        self.assertEqual(self.invoke(name + "-smoke", "extra"), 2)
+        self.process.assert_not_called()
+        self.assertEqual(self.invoke(name + "-smoke"), 0)
+        self.assertEqual(self.commands(), [(script, "stream-relaunch-smoke")])
+        paths = ("one disk", "GetKey x64.exe", "Publisher's $HOME/*.exe")
+        good = (*paths, "Hello, ", "getkey", "Z")
+        for args in (
+            good,
+            (*paths, " ", "rot13", "A" * 32),
+            (*paths, "x" * 16, "live", "--select"),
+        ):
+            self.process.reset_mock()
+            self.assertEqual(self.invoke(name, *args), 0)
+            self.assertEqual(self.commands(), [(script, "stream-relaunch", *args)])
+        invalid = [(), good[:-1], (*good, "extra")]
+        for index in range(len(good)):
+            invalid.append((*good[:index], "", *good[index + 1 :]))
+        for first in ("A" * 17, "ä", "B\t", "C\n"):
+            invalid.append((*paths, first, "getkey", "Z"))
+        for mode, text in (
+            ("getkey", "AB"),
+            ("live", "a" * 17),
+            ("rot13", "x" * 33),
+            ("getkey", "\r"),
+            ("live", "ø"),
+            ("stream", "A"),
+        ):
+            invalid.append((*paths, "A", mode, text))
+        for args in invalid:
             self.process.reset_mock()
             self.assertEqual(self.invoke(name, *args), 2)
             self.process.assert_not_called()
