@@ -62,6 +62,7 @@ mod owned_source_smoke;
 mod owned_tls_smoke;
 mod owned_workspace;
 mod owned_workspace_cpu;
+mod pcie_smoke;
 mod program_manifest;
 mod shared_veil_smoke;
 mod source_execute_artifact;
@@ -7004,6 +7005,7 @@ fn inspect_normal_feature_exclusion(
         "platform.hpet.",
         "platform.virtio.",
         "platform.probe.",
+        "platform.pcie.",
     ] {
         if bytes
             .windows(marker.len())
@@ -7955,6 +7957,7 @@ fn run_qemu_platform_probe_smoke(image: &Path) -> Result<(), String> {
         }
         run_qemu_with_transcript(command, smoke_timeout, |status, transcript| {
             verify_smoke_output(status, transcript, &required)?;
+            pcie_smoke::verify(transcript, fixture)?;
             verify_probe_devices(transcript, fixture)
         })
         .map_err(|reason| format!("platform fixture {fixture:?}: {reason}"))?;

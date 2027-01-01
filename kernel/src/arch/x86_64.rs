@@ -672,6 +672,8 @@ mod apic;
 // also compiles the separate deadline experiment. Both keep the PIT.
 #[cfg(any(test, feature = "platform_probe"))]
 mod clock;
+#[cfg(any(test, feature = "platform_probe"))]
+mod pcie;
 
 // Feature-only consumer of the firmware and device descriptions.
 #[cfg(all(feature = "platform_probe", not(test)))]

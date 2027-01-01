@@ -4,8 +4,8 @@
 //! The diagnostic reads firmware tables and device metadata. The temporary
 //! AHCI mapping is removed before reporting (ADR 0397). No device is
 //! activated by discovery and no interrupt route changes. The distinct
-//! dma_recovery_test image can also exercise an explicitly granted empty
-//! secondary controller after discovery (ADR 0400).
+//! dma_recovery_test image can exercise an explicitly granted secondary
+//! controller with no media or a disposable disk (ADRs 0400 and 0401).
 //!
 //! It runs behind its own feature so the normal image carries none of it. PCI
 //! sizing writes configuration state, which no ordinary boot should do.
@@ -26,7 +26,7 @@ const capability_msi: u8 = 0x05;
 const capability_msi_x: u8 = 0x11;
 const capability_express: u8 = 0x10;
 
-fn report_acpi(serial: &mut impl Write) {
+fn report_acpi(serial: &mut impl Write) -> Option<acpi::configuration_space> {
     let mut read = acpi::physical_reader();
     let anchor = match acpi::find_anchor(&mut read) {
         Ok(anchor) => anchor,
@@ -36,7 +36,7 @@ fn report_acpi(serial: &mut impl Write) {
                 r#"{{"schema":1,"event":"platform.acpi.absent","level":"warn","reason":"{}"}}"#,
                 reason(error)
             );
-            return;
+            return None;
         }
     };
     let _ = writeln!(
@@ -50,6 +50,8 @@ fn report_acpi(serial: &mut impl Write) {
     let mut count = 0u16;
     let mut madt = None;
     let mut mcfg = None;
+    let mut duplicate_mcfg = false;
+    let mut configuration = None;
     let mut hpet = None;
     let mut duplicate_hpet = false;
     let rejected = acpi::tables(&mut read, &anchor, |table| {
@@ -57,7 +59,7 @@ fn report_acpi(serial: &mut impl Write) {
         if table.signature == *b"APIC" {
             madt = Some(*table);
         } else if table.signature == *b"MCFG" {
-            mcfg = Some(*table);
+            duplicate_mcfg |= mcfg.replace(*table).is_some();
         } else if table.signature == *b"HPET" {
             duplicate_hpet |= hpet.replace(*table).is_some();
         }
@@ -75,7 +77,7 @@ fn report_acpi(serial: &mut impl Write) {
                 r#"{{"schema":1,"event":"platform.acpi.root_failed","level":"warn","reason":"{}"}}"#,
                 reason(error)
             );
-            return;
+            return None;
         }
     }
 
@@ -120,6 +122,9 @@ fn report_acpi(serial: &mut impl Write) {
     if let Some(table) = mcfg {
         match acpi::configuration_space(&mut read, &table) {
             Ok(found) => {
+                if !duplicate_mcfg && rejected == Ok(0) {
+                    configuration = Some(found);
+                }
                 for entry in &found.allocations[..usize::from(found.count)] {
                     let _ = writeln!(
                         serial,
@@ -154,6 +159,7 @@ fn report_acpi(serial: &mut impl Write) {
             r#"{{"schema":1,"event":"platform.hpet.absent","level":"info"}}"#
         );
     }
+    configuration
 }
 
 fn report_hpet_refusal(serial: &mut impl Write, reason: &str) {
@@ -316,7 +322,7 @@ fn report_apic(serial: &mut impl Write) {
 ///
 /// Driver activation requires a separate owner that can negotiate features,
 /// retain DMA grants and reset the device. This report does none of those.
-fn report_pci(serial: &mut impl Write) {
+fn report_pci(serial: &mut impl Write, space: Option<&acpi::configuration_space>) {
     let mut found_block: u16 = 0;
     let mut found_net: u16 = 0;
     let mut discovered: u32 = 0;
@@ -371,6 +377,7 @@ fn report_pci(serial: &mut impl Write) {
             }
         }
 
+        super::pcie::report(serial, function, space);
         if let Some(result) = super::ahci::probe(function) {
             match result {
                 Ok(ports) => {
@@ -459,8 +466,8 @@ pub fn report(serial: &mut impl Write) {
         r#"{{"schema":1,"event":"platform.probe.begin","level":"info","acpi":true,"pci":true,"apic":true,"virtio":true,"ahci":true}}"#
     );
     let ran = super::with_external_interrupts_disabled(|| {
-        report_acpi(serial);
-        report_pci(serial);
+        let space = report_acpi(serial);
+        report_pci(serial, space.as_ref());
         report_apic(serial);
     });
     let _ = writeln!(
