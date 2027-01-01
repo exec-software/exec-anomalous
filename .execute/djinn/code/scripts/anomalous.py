@@ -17,6 +17,7 @@ def _required_units(root: Path, name: str) -> tuple[str, ...]:
     if name == "ci":
         return ("oculus", "eidolon")
     if name in (
+        "radeon-owner-smoke",
         "uniscreen-image",
         "uniscreen-run",
         "uniscreen-smoke",
@@ -32,6 +33,8 @@ def _required_units(root: Path, name: str) -> tuple[str, ...]:
         if not isinstance(members, list) or not all(isinstance(m, str) for m in members):
             raise ValueError("expected a workspace.members list in Cargo.toml")
         mounts = (m for m in members if m.startswith(("crates/", "vessels/")))
+        if name == "radeon-owner-smoke":
+            return ("vesper/radeon", *mounts)
         return ("oculus", "vesper/radeon", "vesper/edid", "vessels/atoma", *mounts)
     if name in system._radeon_fixtures:
         return ("vesper/radeon",)

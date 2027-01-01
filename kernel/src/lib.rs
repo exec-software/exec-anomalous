@@ -215,6 +215,11 @@ pub unsafe extern "C" fn kernel_main(
         memory.accounting.table_owned
     );
 
+    // ADR 0417. Exercise only the in-memory endpoint on this BSP before
+    // interrupt delivery. No device or mapping is borrowed from the host.
+    #[cfg(all(feature = "radeon_owner_test", target_os = "none"))]
+    arch::report_radeon_owner(&mut serial);
+
     // Bringing the network device up runs here rather than earlier because
     // installing a queue needs frames, and the allocator has only just been
     // published. Interrupts are still masked and this is still the only

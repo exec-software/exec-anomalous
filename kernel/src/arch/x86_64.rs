@@ -735,6 +735,11 @@ mod workspace_runtime;
 #[cfg(test)]
 mod display_pci;
 
+#[cfg(any(test, all(feature = "radeon_owner_test", target_os = "none")))]
+mod pci_aperture;
+#[cfg(all(feature = "radeon_owner_test", target_os = "none"))]
+pub(crate) use pci_aperture::report as report_radeon_owner;
+
 // Read-only base address and capability decode for one identified device
 // function. Compiled for its host tests here; a driver selects it by feature.
 // The probe calls part of this; the rest answers to the host tests.

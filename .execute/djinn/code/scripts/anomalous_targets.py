@@ -52,6 +52,7 @@ def _xtask_commands() -> dict[str, str]:
             "shell-vessel",
             "memory",
             "interrupt",
+            "radeon-owner",
             "network-device",
             "input-wait",
             "display-vessel",
@@ -544,6 +545,7 @@ _owned_features = (
     "owned_tls_test,owned_source_test",
 )
 _kernel_tests = (
+    "radeon_owner_test",
     "circle_test",
     "control_test",
     "rite_test",
@@ -593,6 +595,7 @@ _kernel_tests = (
     "owned_workspace_cpu_test",
 )
 _kernel_lints = (
+    "radeon_owner_test",
     "desktop_dev",
     "workspace_dev",
     "workspace_gpu_queue",
@@ -1050,6 +1053,9 @@ def run(root: Path, name: str, args: list[str]) -> int:
     work = _workspace(root)
     try:
         if name in _xtasks:
+            if name == "radeon-owner-smoke" and args:
+                print(f"{name} takes no arguments", file=sys.stderr)
+                return 2
             work.xtask(_xtasks[name], *args)
         elif name not in targets():
             print(f"Unknown Anomalous target: {name}", file=sys.stderr)

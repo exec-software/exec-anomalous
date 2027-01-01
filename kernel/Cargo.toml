@@ -17,6 +17,8 @@ bench = false
 [features]
 default = []
 smoke_test = []
+# ADR 0417. One simulated PCI endpoint and an exact, scalar Ny build.
+radeon_owner_test = ["smoke_test"]
 fault_test = ["smoke_test"]
 circle_test = ["smoke_test"]
 control_test = ["smoke_test"]
