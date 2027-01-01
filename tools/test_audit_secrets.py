@@ -5,6 +5,7 @@
 """Small, offline tests for the audit helper; Gitleaks itself is not required."""
 
 import contextlib
+import hashlib
 import importlib.util
 import io
 import json
@@ -125,6 +126,181 @@ class AuditTests(unittest.TestCase):
         self.git("update-index", "--add", "--cacheinfo", f"160000,{revision},nested")
         (self.repository / "nested").mkdir()
         with self.assertRaises(ValueError):
+            audit.snapshot(self.repository, self.exported)
+
+    def add_reviewed_gitlinks(self):
+        pins = audit.PINNED_GITLINKS.copy()
+        for name, revision in pins.items():
+            (self.repository / name).mkdir(parents=True)
+            self.git("update-index", "--add", "--cacheinfo", f"160000,{revision},{name}")
+        modules = self.repository / ".gitmodules"
+        modules.write_text("".join(
+            f'[submodule "{name}"]\n\tpath = {name}\n'
+            f'\turl = https://github.com/exec-software/exec-anomalous-{name.replace("/", "-")}.git\n'
+            for name in pins
+        ))
+        self.git("add", ".gitmodules")
+        return pins
+
+    def test_empty_reviewed_gitlinks_are_scanned_as_index_records(self):
+        pins = self.add_reviewed_gitlinks()
+        ordinary = self.repository / "grimoire/readme.md"
+        ordinary.write_text("ordinary source\n")
+
+        def scan(scanner, mode, target, config, reports):
+            if mode == "dir":
+                records = {item["file"]: item for item in json.loads((reports / "files.json").read_text())}
+                for name, revision in pins.items():
+                    expected = f"160000 {revision} 0\t{name}\n".encode()
+                    self.assertEqual((target / name).read_bytes(), expected)
+                    self.assertEqual(records[name], {
+                        "file": name, "state": "uninitialized-gitlink", "commit": revision,
+                        "bytes": len(expected), "sha256": hashlib.sha256(expected).hexdigest(),
+                    })
+                for path in (ordinary, self.repository / ".gitmodules", self.script):
+                    self.assertEqual((target / path.relative_to(self.repository)).read_bytes(), path.read_bytes())
+            return 0, 0
+
+        status, output, scans = self.main(scan)
+        self.assertEqual(status, 0)
+        self.assertEqual(json.loads(output)["gitlink_pins"], 5)
+        self.assertEqual([call.args[1] for call in scans.call_args_list], ["dir", "git", "staged"])
+
+    def test_untracked_name_resembling_an_index_record_is_scanned_verbatim(self):
+        name = "160000 " + "a" * 40 + " 0\tfile\nname"
+        (self.repository / name).write_text("ordinary source\n")
+        audit.snapshot(self.repository, self.exported)
+        self.assertEqual((self.exported / name).read_text(), "ordinary source\n")
+
+    def test_gitlinks_reject_missing_replaced_and_populated_directories(self):
+        self.add_reviewed_gitlinks()
+        path = self.repository / "grimoire/matrix"
+        path.rmdir()
+        with self.assertRaises(ValueError):
+            audit.snapshot(self.repository, self.exported)
+        path.write_text("unexpected contents")
+        with self.assertRaises(ValueError):
+            audit.snapshot(self.repository, self.exported)
+        path.unlink()
+        path.mkdir()
+        for child in ("file", ".git", ".ignored"):
+            with self.subTest(child=child):
+                (path / child).touch()
+                with self.assertRaises(ValueError):
+                    audit.snapshot(self.repository, self.exported)
+                (path / child).unlink()
+
+    def test_gitlinks_reject_symlinked_directory_and_parent(self):
+        self.add_reviewed_gitlinks()
+        path = self.repository / "grimoire/effigy"
+        outside = self.root / "outside"
+        path.rename(outside)
+        path.symlink_to(outside, target_is_directory=True)
+        with self.assertRaises(ValueError):
+            audit.snapshot(self.repository, self.exported)
+        path.unlink()
+        outside.rename(path)
+        path.parent.rename(outside)
+        path.parent.symlink_to(outside, target_is_directory=True)
+        with self.assertRaises(ValueError):
+            audit.snapshot(self.repository, self.exported)
+
+    def test_gitlinks_require_the_tracked_submodule_declaration_in_the_snapshot(self):
+        self.add_reviewed_gitlinks()
+        modules = self.repository / ".gitmodules"
+        modules.unlink()
+        with self.assertRaisesRegex(ValueError, "missing tracked"):
+            audit.snapshot(self.repository, self.exported)
+        self.git("restore", ".gitmodules")
+        self.git("update-index", "--force-remove", ".gitmodules")
+        with self.assertRaisesRegex(ValueError, "missing tracked"):
+            audit.snapshot(self.repository, self.exported)
+
+    def test_gitlinks_reject_changed_or_extra_declarations(self):
+        self.add_reviewed_gitlinks()
+        modules = self.repository / ".gitmodules"
+        original = modules.read_text()
+        for value in (original.replace("github.com", "example.invalid"),
+                      original + "[submodule \"other\"]\npath = other\n"):
+            modules.write_text(value)
+            with self.assertRaisesRegex(ValueError, "unexpected submodule declaration"):
+                audit.snapshot(self.repository, self.exported)
+
+    def test_gitlinks_reject_wrong_revision_path_and_missing_pin(self):
+        pins = self.add_reviewed_gitlinks()
+        path = "grimoire/matrix"
+        self.git("update-index", "--add", "--cacheinfo", f"160000,{pins['grimoire/effigy']},{path}")
+        with self.assertRaisesRegex(ValueError, "unreviewed"):
+            audit.snapshot(self.repository, self.exported)
+        self.git("update-index", "--force-remove", path)
+        with self.assertRaisesRegex(ValueError, "missing reviewed"):
+            audit.snapshot(self.repository, self.exported)
+        self.git("update-index", "--add", "--cacheinfo", f"160000,{pins[path]},grimoire/other")
+        (self.repository / "grimoire/other").mkdir()
+        with self.assertRaisesRegex(ValueError, "unreviewed"):
+            audit.snapshot(self.repository, self.exported)
+
+    def test_gitlinks_reject_nonzero_index_stage_even_at_reviewed_pin(self):
+        pins = self.add_reviewed_gitlinks()
+        name = "grimoire/effigy"
+        self.git("update-index", "--force-remove", name)
+        subprocess.run(
+            ["git", "-C", str(self.repository), "update-index", "--index-info"],
+            input=f"160000 {pins[name]} 2\t{name}\n".encode(), check=True,
+        )
+        with self.assertRaisesRegex(ValueError, "unreviewed"):
+            audit.snapshot(self.repository, self.exported)
+
+    def mount_fixture(self, name):
+        checkout = self.repository / name
+        self.git("clone", "--quiet", "--local", str(self.repository), str(checkout))
+        revision = self.git("rev-parse", "HEAD").decode().strip()
+        self.git("update-index", "--add", "--cacheinfo", f"160000,{revision},{name}")
+        pins = patch.dict(audit.PINNED_GITLINKS, {name: revision})
+        pins.start()
+        self.addCleanup(pins.stop)
+        return checkout
+
+    def test_public_snapshot_requires_only_the_three_public_checkouts(self):
+        self.add_reviewed_gitlinks()
+        with self.assertRaisesRegex(ValueError, "public CI"):
+            audit.snapshot(self.repository, self.exported, public_ci=True)
+        for name in audit.PUBLIC_SOURCES:
+            self.mount_fixture(name)
+        records = audit.snapshot(self.repository, self.exported, public_ci=True)
+        self.assertEqual(sum("commit" in item for item in records), 5)
+        for name in audit.PUBLIC_SOURCES:
+            self.assertEqual((self.exported / name / "tools/audit_secrets.py").read_bytes(),
+                             self.script.read_bytes())
+            self.assertEqual((self.exported / name / ".gitlink").read_bytes(),
+                             self.git("ls-files", "--stage", "--", name))
+        self.mount_fixture("grimoire/matrix")
+        with self.assertRaisesRegex(ValueError, "public CI"):
+            audit.snapshot(self.repository, self.exported, public_ci=True)
+
+    def test_mounted_sources_reject_drift_in_worktree_index_and_head(self):
+        self.add_reviewed_gitlinks()
+        unit = self.mount_fixture("vesper/edid")
+        probe = unit / "local"
+        probe.write_text("fixture")
+        with self.assertRaisesRegex(ValueError, "dirty checkout"):
+            audit.snapshot(self.repository, self.exported)
+        self.git("-C", str(unit), "add", "local")
+        with self.assertRaisesRegex(ValueError, "dirty checkout"):
+            audit.snapshot(self.repository, self.exported)
+        self.git("-C", str(unit), "commit", "--quiet", "-m", "different")
+        with self.assertRaisesRegex(ValueError, "unexpected checkout"):
+            audit.snapshot(self.repository, self.exported)
+
+    def test_nested_links_and_reserved_paths_fail_closed(self):
+        self.add_reviewed_gitlinks()
+        with self.assertRaisesRegex(ValueError, "nested submodule"):
+            audit.snapshot(self.repository, self.exported, child=True)
+        (self.repository / ".gitlink").write_text("reserved")
+        self.git("add", ".gitlink")
+        self.git("commit", "--quiet", "-m", "reserved child path", "--", ".gitlink")
+        self.mount_fixture("vesper/edid")
+        with self.assertRaisesRegex(ValueError, "reserved audit path"):
             audit.snapshot(self.repository, self.exported)
 
     def test_unexpected_missing_entry_and_unsafe_paths_fail_closed(self):

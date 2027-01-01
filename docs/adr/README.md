@@ -211,3 +211,4 @@ Anomalous. [ADR 0000](0000-adr-process.md) defines the process and statuses.
 - [0396 — Device-region mapping](0396-device-region-mapping-authority.md) — See 0397 for the inherited PAT policy.
 - [0397 — Storage and Virtio discovery](0397-probe-storage-and-virtio-without-activation.md) — QEMU q35 diagnostic with no queue activation or disk commands.
 - [0398 — HPET capabilities](0398-read-hpet-capabilities-before-calibration.md) — Read-only timer identity, period and bounded calibration fixtures.
+- [0399 — Audit the pinned platform sources](0399-audit-the-pinned-platform-sources.md) — Proposed public CI scope for the five-component tree.
