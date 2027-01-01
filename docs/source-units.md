@@ -14,10 +14,20 @@ default branch leaves that selection unchanged.
 
 The [inventory](../tools/source_units.py) records each version and commit.
 [Repository URLs](../.gitmodules) follow the [package hierarchy](package-layout.md).
-Djinn pins use [rolling releases](adr/0174-adopt-the-rolling-version-scheme.md),
-starting with `v1-rc.1` for the extracted projects. Cargo keeps its own
-package version. For example, `crates/abi` still builds as `anomalous-abi`
-version `0.1.0` using the shared root lockfile.
+Djinn pins use [rolling releases](adr/0174-adopt-the-rolling-version-scheme.md):
+one whole number per unit, `v1` through `v10000`, incremented per release and
+never carrying a candidate suffix — see
+[ADR 0386](adr/0386-a-version-is-only-a-number.md). Anomalous's own
+[VERSION](../VERSION) is made of these pins, so updating a unit means
+incrementing the unit and incrementing Anomalous. Units extracted before that
+record still read `v1-rc.N`, which stays correct while their own files say the
+same; new units do not. Each of those rolls to the first version plus the
+revisions counted since it — `v1-rc.13` becomes `v14`, by
+[ADR 0387](adr/0387-the-number-a-candidate-becomes.md) — which `rolls_to()` and
+`RENUMBERING` in the inventory derive, so Djinn can report what each unit is
+tracked as becoming without a second table to maintain. Cargo keeps its own
+package version: `crates/abi` still builds as `anomalous-abi` version `0.1.0`
+using the shared root lockfile.
 
 ## Covenant
 

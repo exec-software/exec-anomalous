@@ -792,7 +792,7 @@ mod virtqueue_rings;
 mod virtqueue_notify;
 // The sum every internet header carries.
 #[cfg_attr(not(test), allow(dead_code))]
-mod internet_checksum;
+pub(crate) mod internet_checksum;
 // Asking the segment for an address instead of assuming one.
 #[cfg_attr(not(test), allow(dead_code))]
 mod dynamic_address;

@@ -418,7 +418,7 @@ uses instruction-relative addressing within the existing fixed workspace.
 
 Both desks share the theme, backdrop, motion, Ember tide colour and
 phase. **Q** returns to the shell. Type `desktop` to start another
-service with the last [verified Canvas](adr/0378-remember-the-applied-uniscreen-canvas.md).
+service with the last [verified Canvas](adr/0388-remember-the-applied-uniscreen-canvas.md).
 Other desk state starts fresh. A moving background resumes from the
 last explicit edit. Preview, Cancel and idle animation never save a frame.
 

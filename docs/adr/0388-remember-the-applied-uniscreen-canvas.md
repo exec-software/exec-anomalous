@@ -1,4 +1,4 @@
-# ADR 0378 — Remember the applied Uniscreen Canvas
+# ADR 0388 — Remember the applied Uniscreen Canvas
 
 Accepted 2026-12-31 for the x86-64 development desktop.
 
@@ -8,7 +8,10 @@ Accepted 2026-12-31 for the x86-64 development desktop.
 the same shader for a draft as it does for the applied Canvas. Following
 the renderer would retain cancelled previews and continuously save
 animation ticks. The workspace has a private display channel and no
-writable settings store. Relaunch creates a new service. The QEMU
+writable settings store. [ADR 0385](0385-a-medium-the-guest-never-formats.md)
+keeps sector writes out of the ordinary kernel. The paired settings
+records remain available for a future storage service. Relaunch creates
+a new workspace service. The QEMU
 development image runs on a snapshot disk.
 
 ## Decision

@@ -1,6 +1,6 @@
 # ADR 0174: Adopt the rolling version scheme
 
-- Status: Accepted
+- Status: Accepted; the candidate form superseded by [ADR 0386](0386-a-version-is-only-a-number.md)
 - Date: 2026-12-23
 - Supersedes: the versioning clause of
   [ADR 0172](0172-adopt-the-gigarepo-layout-and-the-grimoire-term.md)
@@ -41,6 +41,11 @@ A unit's version is **one rolling whole number**:
 vN              a qualified release           v1, v5, v66
 vN-rc.M         a candidate for that release  v67-rc.1
 ```
+
+> **The candidate form is superseded by
+> [ADR 0386](0386-a-version-is-only-a-number.md).** There is no `vN-rc.M`: a
+> unit is at a number or it has rolled to the next one. Everything else in this
+> decision stands.
 
 `N` only ever increases, and it advances **per qualified release** — not per
 commit and not per merge. There is no major, minor or patch component.

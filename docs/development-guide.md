@@ -746,7 +746,7 @@ on the last Iris frame and checks that the resized layout survives.
 Only applied Canvas changes survive a `desktop` relaunch. Use the
 [Canvas profile check](optional-runtime.md#remember-canvas-settings)
 to exercise a cold boot and an interrupted Apply. For the protocol and
-its scope, see [ADR 0378](adr/0378-remember-the-applied-uniscreen-canvas.md).
+its scope, see [ADR 0388](adr/0388-remember-the-applied-uniscreen-canvas.md).
 
 The resize test compares Geometry's pixels after undo and redo, exercises
 both grips on both desks, and checks the minimum, the far edge, stage
