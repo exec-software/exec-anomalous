@@ -82,8 +82,10 @@ mod scheduler;
 mod semantic_surface;
 #[cfg(any(test, feature = "input_wait_test"))]
 mod session_input;
+mod settings_slots;
 mod shell;
 mod sigil;
+mod stored_settings;
 mod supervision;
 mod task;
 mod time;
