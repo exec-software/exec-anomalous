@@ -375,7 +375,8 @@ pub fn draw_interrupt_failure() {
 /// # Safety
 ///
 /// `info` must name the unique writable framebuffer supplied by Threshold. Its
-/// complete pitch-by-height extent must be disjoint from low and kernel memory.
+/// complete pitch-by-height extent must be disjoint from low memory, the
+/// kernel and conflicting descriptors in the copied firmware memory map.
 pub unsafe fn draw_memory_failure_surface(info: framebuffer_info) {
     // SAFETY: The caller provides the complete unique framebuffer contract.
     unsafe { draw_failure_surface(info, "MEMORY HANDOFF REJECTED") };

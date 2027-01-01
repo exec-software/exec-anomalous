@@ -487,6 +487,13 @@ inputs for the guest tests, including `./djinn run -- android-linker-smoke`.
 images up to the [4 MiB kernel file limit](specs/system/boot.md#bios-kernel-transfer).
 It also checks that corrupted and oversized images stop before kernel entry.
 
+`./djinn run -- threshold-aperture-smoke` checks the inherited framebuffer against
+QEMU’s standard VGA aperture. A second display makes the match ambiguous.
+A disposable loader that points the framebuffer at usable RAM must stop the
+kernel with a VGA text diagnostic and leave the sampled RAM unchanged.
+[ADR 0415](docs/adr/0415-verify-inherited-framebuffer-placement.md) describes
+why these checks cannot establish physical Radeon scanout ownership.
+
 With the native renderer baseline fixtures provisioned,
 `./djinn run -- native-renderer-residency-smoke` boots a separate Antimatter image
 at the [3 MiB native resident limit](docs/adr/0200-expand-native-kernel-residency.md)
