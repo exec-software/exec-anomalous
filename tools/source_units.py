@@ -71,7 +71,7 @@ UNITS = {
     "vessels/elf-loader": unit("a891fcabe9988ae05ca7ae8a7d5923c3f15b05d6", "v1-rc.1", True),
     "vessels/linux-client": unit("8e75097a45b4eeb433ef765753fa0e228c682412", "v1-rc.1", True),
     "vessels/linux-veil": unit("a1d82609b302eb46dcc8fc2ab564d923222e4738", "v1-rc.8", True),
-    "vessels/native-client": unit("3d269dfcba391c6c1f457d717ffc4c48b6d11f31", "v1-rc.1", True),
+    "vessels/native-client": unit("464b7196b9f618794da39245f71d72eae8678714", "v1-rc.1", True),
     "vessels/native-document-client": unit(
         "b3e4ebcc8545f3c0490c1f6f687d93109ef0bd19", "v1-rc.1", True
     ),

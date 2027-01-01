@@ -62,6 +62,7 @@ mod native_program_smoke;
 mod native_relaunch_artifact;
 mod native_relaunch_smoke;
 mod native_repeated_smoke;
+mod native_rpc_smoke;
 mod native_runtime_artifact;
 mod native_runtime_smoke;
 mod native_setup_bridge_smoke;
@@ -856,6 +857,7 @@ const all_kernel_features: &[&str] = &[
     native_editor_workspace::feature,
     ny_object_smoke::feature,
     native_application_smoke::feature,
+    native_rpc_smoke::feature,
     native_runtime_smoke::feature,
     native_manifest_smoke::feature,
     native_execution_smoke::feature,
@@ -3514,6 +3516,27 @@ fn run() -> Result<(), String> {
             let transcript = proof_input::transcript(path).map_err(|error| error.to_string())?;
             native_application_smoke::verify_transcript(&transcript)
         }
+        Some("native-rpc-inspect") => {
+            reject_extra_arguments(arguments)?;
+            let root = repository_root()?;
+            native_application_artifact::package_rpc_image(&root, &root.join("build")).map(|_| ())
+        }
+        Some("native-rpc-image") => {
+            reject_extra_arguments(arguments)?;
+            native_rpc_smoke::build().map(|_| ())
+        }
+        Some("native-rpc-smoke") => {
+            reject_extra_arguments(arguments)?;
+            native_rpc_smoke::smoke()
+        }
+        Some("verify-native-rpc-transcript") => {
+            let path = arguments
+                .next()
+                .ok_or("verify-native-rpc-transcript requires one log path")?;
+            reject_extra_arguments(arguments)?;
+            let transcript = proof_input::transcript(path).map_err(|error| error.to_string())?;
+            native_rpc_smoke::verify_transcript(&transcript)
+        }
         Some("ny-object-inspect") => {
             reject_extra_arguments(arguments)?;
             let root = repository_root()?;
@@ -4242,6 +4265,11 @@ fn build_semantic_presentation_image(
 
 fn build_feature_dependencies<'a>(features: &[&'a str]) -> Vec<&'a str> {
     let mut expanded = features.to_vec();
+    if expanded.contains(&native_rpc_smoke::feature)
+        && !expanded.contains(&native_application_smoke::feature)
+    {
+        expanded.push(native_application_smoke::feature);
+    }
     // The standalone selections use dependency order, including when
     // callers supply only the most specific feature.
     for (child, parent) in [
@@ -4622,7 +4650,11 @@ fn build_image_for_service(
     } else {
         None
     };
-    let native_payload = if native_application_smoke::selected(kernel_features) {
+    let native_payload = if native_rpc_smoke::selected(kernel_features) {
+        Some(native_application_artifact::package_rpc_image(
+            &root, &build,
+        )?)
+    } else if native_application_smoke::selected(kernel_features) {
         Some(native_application_artifact::package_image(&root, &build)?)
     } else {
         None
@@ -5038,6 +5070,8 @@ fn build_image_for_service(
         "native-program-test.img"
     } else if native_runtime_smoke::selected(kernel_features) {
         "native-runtime-test.img"
+    } else if native_rpc_smoke::selected(kernel_features) {
+        "native-rpc-test.img"
     } else if native_application_smoke::selected(kernel_features) {
         "native-application-test.img"
     } else if kernel_features == ny_vessel_artifact::console::loader_features
@@ -17846,6 +17880,10 @@ Usage:\n\
   cargo xtask native-application-image build the native application service proof image\n\
   cargo xtask native-application-smoke prove task-owned channels, input and cleanup\n\
   cargo xtask verify-native-application-transcript <log> validate native service evidence\n\
+  cargo xtask native-rpc-inspect inspect the bounded native request/reply artifact\n\
+  cargo xtask native-rpc-image build the opt-in native request/reply image\n\
+  cargo xtask native-rpc-smoke verify native request/reply and retirement\n\
+  cargo xtask verify-native-rpc-transcript <log> validate native request/reply evidence\n\
   cargo xtask ny-object-inspect qualify the pinned Ny object and freestanding startup\n\
   cargo xtask ny-object-image build the bounded Ny userspace proof image\n\
   cargo xtask ny-object-smoke prove Ny startup, computation, faults and cleanup\n\
@@ -22090,6 +22128,7 @@ mod tests {
             native_editor_workspace::feature,
             ny_object_smoke::feature,
             native_application_smoke::feature,
+            native_rpc_smoke::feature,
             native_runtime_smoke::feature,
             native_manifest_smoke::feature,
             native_execution_smoke::feature,
