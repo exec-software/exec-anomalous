@@ -277,7 +277,14 @@ it. Searches and changes to the view preserve the file's identity and history.
   the guest can reject a file, release its pages and accept a replacement
   before any application runs. A [failed read](docs/djinn.md#launch-another-program-after-a-failed-read)
   can also end ROT13 with exit code 1 and leave the guest ready to run
-  GetKey or a new ROT13 instance.
+  GetKey or a new ROT13 instance. The [failed write test](docs/djinn.md#launch-another-program-after-a-failed-write)
+  preserves the first output and records exactly which bytes the next
+  write attempted before the program exited. A [short write](docs/djinn.md#return-a-short-write)
+  commits only a prefix. ROT13 uses the returned count for its next
+  read. It can [process another chunk](docs/djinn.md#read-after-a-short-write)
+  within that limit before exiting normally on EOF. In
+  [stream mode](docs/djinn.md#stream-rot13-until-eof), one ROT13 process
+  handles successive lines until the sender closes input.
   [Separate compiled clients](docs/adr/0302-close-windows-console-handles-independently.md)
   test closing stdout and stderr independently and reporting invalid
   handles. General Windows application loading remains open.
@@ -315,7 +322,14 @@ provides 32 KiB for code and constants, 8 KiB of zeroed state and a
 16 KiB arena. The [expanded map](docs/adr/0372-expand-the-reviewed-console-map.md)
 adds `--expanded` with 128 KiB of code and constants, 640 KiB of state,
 a 256 KiB arena and a 64 KiB stack. Only the post-boot loader accepts
-these two options. All three layouts can share one catalog.
+these two options. All three general-register layouts can share one catalog.
+
+To run a C or C++ program with floating-point arguments and results, compile
+with Dimension's `--x87-sse2` option and use the large or expanded layout.
+The same loader command selects the [eager CPU profile](docs/adr/0377-own-console-floating-point-state.md)
+from the approved files. Keep floating-point programs together on a
+separate disk. The launcher checks the kernel's CPU profile before sending
+a program. This pre-alpha profile excludes AVX and threading.
 
 Put `--input FILE` immediately before an ELF in Dimension to supply that
 launch with a [private snapshot](docs/adr/0296-bind-a-snapshot-to-one-console-launch.md)

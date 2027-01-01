@@ -60,6 +60,17 @@ const setup_profile: artifact_profile = artifact_profile {
     vessel_feature: Some("native_setup"),
 };
 
+const mixed_profile: artifact_profile = artifact_profile {
+    directory: "native-mixed",
+    tag: "native_mixed_v1",
+    symbol_prefix: "x86_64_native_mixed",
+    section: ".rodata.native_mixed",
+    code_limit: native_mixed_smoke::code_pages as usize * 4096,
+    arena_bytes: native_mixed_smoke::arena_bytes,
+    stack_bytes: native_mixed_smoke::stack_bytes,
+    vessel_feature: Some("native_mixed"),
+};
+
 const setup_state_profile: artifact_profile = artifact_profile {
     directory: "native-setup-state",
     tag: "native_setup_state_v1",
@@ -319,6 +330,10 @@ pub(super) fn package_execution_image(root: &Path, build: &Path) -> Result<artif
 
 pub(super) fn package_setup_image(root: &Path, build: &Path) -> Result<artifact, String> {
     package_profile(root, build, setup_profile)
+}
+
+pub(super) fn package_mixed_image(root: &Path, build: &Path) -> Result<artifact, String> {
+    package_profile(root, build, mixed_profile)
 }
 
 pub(super) fn package_setup_state_image(root: &Path, build: &Path) -> Result<artifact, String> {
