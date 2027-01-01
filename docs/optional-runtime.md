@@ -489,13 +489,41 @@ Pointer has two clipped corners. Drag through the exposed upper-right
 or lower-left triangle to reach the surface behind it. Its lower-right
 grip still resizes the card.
 
-The guest keeps **two named views per app** until you return to the
-shell. Use up to 20 letters A–Z, digits and spaces. Names within an
-app must be distinct regardless of case. To try it, save a wider card
-as `nova`, restore **Default view**, then search for `nova` and press
-**Enter**. [Desks](#remember-desk-layouts) can restore the resulting
-arrangement on relaunch. The names and unused views expire with the
-session. Existing two-desk records still work.
+### Workbench strip
+
+Use the row just below the UNIBAR to switch layouts on the current
+desk. The tabs above switch between live desks. Each of the two built-in
+apps can keep one project view and up to two child views. Each view
+captures both cards, including their instruments, sizes and arrangement.
+
+Try this on a fresh Workspace desk.
+
+1. Click **New workbench**, type `Atlas` and press **Enter**. This saves
+   the current layout as the project view.
+2. Press **R**, type `input pointer` and press **Enter**. Pointer replaces
+   the selected card. Click **+** beside Atlas and save this child view
+   as `Inspect`.
+3. Click **Atlas** to return to the original layout, then **Inspect** to
+   bring back Pointer. The underline marks a matching saved layout.
+   Resizing a card changes the live desk and leaves both saved views intact.
+4. Press **R** and search for `workspace inspect` to find the child or
+   `project atlas` to find the root. **Enter** recalls the result.
+   If you have saved the other app's project, its name at the far right
+   of the strip also opens it on this desk.
+
+| Task | Control |
+| --- | --- |
+| Recall a saved layout from the desk | **Ctrl+0** selects the project. **Ctrl+1** and **Ctrl+2** select the children in strip order. An assigned global shortcut takes precedence. |
+| Save or update the project | Use **New workbench** or the pencil beside the project name. **Ctrl+Enter** on the desk or on an application row in Reactor opens the project editor. |
+| Replace a child | Use the pencil beside its row in Reactor or select the saved result and press **Ctrl+Enter**. **Enter** saves the name and the current desk arrangement together. |
+| Remove a saved layout | In its editor, choose **Remove saved layout** or press **Delete**, then confirm with **Y** or **Remove**. **Esc** cancels. |
+
+Names accept up to 20 letters A–Z, digits and spaces. Two children
+of the same app need distinct names, ignoring case. Children can exist
+before you name a project. Removing a project leaves them available.
+Removing the first child moves the second into its place. Neither action
+changes the live cards. See [Remember Reactor views](#remember-reactor-views)
+to keep the library across QEMU boots.
 
 ### Built-in canvas shader
 
@@ -553,7 +581,7 @@ with its divider where you left it. Undo history and shortcuts start fresh.
 
 To restore both desks across QEMU boots, build the queue image above and
 choose a dedicated file for the [pair](adr/0400-restore-two-uniscreen-desks.md).
-Use either profile by itself or both together.
+Choose separate paths for Desks, Canvas and Views. Each works on its own.
 
 ```sh
 state="${XDG_STATE_HOME:-$HOME/.local/state}/anomalous"
@@ -571,6 +599,38 @@ round trip with temporary files. Append the queue host and its usual
 renderer flags to stop the GPU on release and verify CPU replay. The
 linked host accepts the same four unsigned decimal words, separated by
 commas, in `ANOMALOUS_RADEON_DESKS`.
+
+### Remember Reactor views
+
+Press **Q** and type `desktop` at the shell to relaunch. The supervisor
+retains the [saved projects and child views](adr/0403-remember-reactor-views.md)
+for this boot. Loading the library leaves both live desks in place.
+Use **R** to search for a saved name or choose it on the
+[workbench strip](#workbench-strip).
+
+To keep these names and arrangements across QEMU boots, give the
+launcher a dedicated Views path. The following example keeps all three
+profiles. Omit the Desks and Canvas options to restore only the library.
+
+```sh
+./djinn run -- uniscreen-queue-image
+state="${XDG_STATE_HOME:-$HOME/.local/state}/anomalous"
+python3 -I -B scripts/uniscreen-queue.py run \
+  --views-profile "$state/Views" --desks-profile "$state/Desks" \
+  --canvas-profile "$state/Canvas"
+```
+
+Close QEMU normally and reopen with the same path. The launcher saves a
+changed library in a private 196-byte file after a confirmed presentation.
+A missing or malformed file starts with an empty library. The launcher
+refuses to overwrite an unrecognized file or one another session changed.
+A forced exit can lose changes from this boot.
+
+Run `python3 -I -B scripts/uniscreen-queue.py views-check` to save and
+replace a mixed view, relaunch the service, then recall it after a cold
+boot. The check uses temporary profiles. For the linked Radeon host,
+`ANOMALOUS_RADEON_VIEWS` accepts the 24 decimal words from a
+`workspace.views_applied` record, separated by commas.
 
 ## Hosted Radeon renderer
 

@@ -134,18 +134,26 @@ To [preview a colour and frame](docs/adr/0376-preview-ember-tide-within-the-work
 search for `tune` in the palette. **Up** and **Down** cycle through
 Copper, Lagoon and Iris. Press **Space** to play or pause, or drag the
 timeline to stop on a frame. **Enter** applies the preview. **Escape**
-keeps your existing backdrop. Type `desktop` at the shell to relaunch
-with the applied Canvas and both desk arrangements. To keep them across
-QEMU boots, use [Canvas](docs/optional-runtime.md#remember-canvas-settings)
-and [Desks](docs/optional-runtime.md#remember-desk-layouts) profiles.
-Each profile can be used independently.
+keeps your existing backdrop.
 
 Press **R** for the [Reactor toolbox](docs/optional-runtime.md#reactor-toolbox).
 Click **Input** under **Applications** to explore its views and tools.
-Choose **Default view** to put Pointer and Keyboard on the current desk,
+Drag the app onto a free desk to place Pointer and Keyboard together,
 or type `pointer` and press **Enter** to place just Pointer. **Ctrl+Z**
 undoes the placement. Choose **Input** under **Desks** to switch tabs.
-Each app can keep two named custom views until the desktop service exits.
+
+Use the [workbench strip](docs/optional-runtime.md#workbench-strip) below
+the UNIBAR to save and recall layouts on the current desk. Click
+**New workbench** and save a project as `Atlas`. Rearrange the cards,
+then click **+** and name the child view `Inspect`. Click either name
+to recall it. Each built-in app can keep one project and two children.
+
+Type `desktop` at the shell to relaunch with your Canvas, both live
+desks and saved views. To keep them across QEMU boots, choose separate
+[Canvas](docs/optional-runtime.md#remember-canvas-settings),
+[Desks](docs/optional-runtime.md#remember-desk-layouts) and
+[Views](docs/optional-runtime.md#remember-reactor-views) profiles.
+Each works independently.
 
 [Oculus](https://github.com/exec-software/exec-anomalous-grimoire-oculus/blob/main/readme.md#boot-the-uniscreen-in-anomalous) composites
 the desktop on the CPU by default. **Settings → Display** shows the

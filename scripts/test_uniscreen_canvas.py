@@ -155,19 +155,28 @@ class uniscreen_canvas_test(unittest.TestCase):
                 patch.object(bridge, "exec_anomalous_uniscreen_queue_boot",
                              return_value=nullcontext(vm)) as boot, redirect_stdout(io.StringIO()):
             self.assertEqual(bridge.main(), 0)
-            boot.assert_called_once_with(None, interactive=True, canvas_profile=self.profile, desks_profile=None)
+            boot.assert_called_once_with(None, interactive=True, canvas_profile=self.profile,
+                                         desks_profile=None, views_profile=None)
             boot.reset_mock()
             command[2:] = ["--desks-profile", str(self.profile)]
             self.assertEqual(bridge.main(), 0)
-            boot.assert_called_once_with(None, interactive=True, canvas_profile=None, desks_profile=self.profile)
+            boot.assert_called_once_with(None, interactive=True, canvas_profile=None,
+                                         desks_profile=self.profile, views_profile=None)
+            boot.reset_mock()
+            command[2:] = ["--views-profile", str(self.profile)]
+            self.assertEqual(bridge.main(), 0)
+            boot.assert_called_once_with(None, interactive=True, canvas_profile=None,
+                                         desks_profile=None, views_profile=self.profile)
             boot.reset_mock()
             command[2:] = []
             self.assertEqual(bridge.main(), 0)
-            boot.assert_called_once_with(None, interactive=True, canvas_profile=None, desks_profile=None)
-            command[1:] = ["smoke", "--canvas-profile", str(self.profile)]
-            with redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as error:
-                bridge.main()
-            self.assertEqual(error.exception.code, 2)
+            boot.assert_called_once_with(None, interactive=True, canvas_profile=None,
+                                         desks_profile=None, views_profile=None)
+            for profile in ("--canvas-profile", "--desks-profile", "--views-profile"):
+                command[1:] = ["smoke", profile, str(self.profile)]
+                with redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as error:
+                    bridge.main()
+                self.assertEqual(error.exception.code, 2)
 
 
 
@@ -278,6 +287,128 @@ class uniscreen_desks_test(unittest.TestCase):
                 with bridge.exec_anomalous_uniscreen_queue_boot(
                         None, canvas_profile=self.canvas, desks_profile=self.canvas):
                     self.fail("one destination was accepted for different formats")
+
+
+def views_event(sequence, words):
+    body = b",".join(str(value).encode() for value in words)
+    return (b'{"schema":1,"event":"workspace.views_applied","level":"info",'
+            b'"sequence":%d,"views":[%s]}\r\n' % (sequence, body))
+
+
+class uniscreen_views_test(unittest.TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.profile = Path(directory.name) / "Views"
+        self.log = self.profile.with_name("serial.log")
+        # Two full-length names with equal first banks. The same names
+        # are legal in a different application. Exercise a long COM1 line.
+        bank = sum(38 << (6 * pos) for pos in range(10))
+        self.views = (*held[:2], bank, bank, *desks[2:], bank, bank - 1) * 2 + (*held[:2], bank, bank) * 2
+        self.empty = (0,) * 24
+
+    def test_canonical_names_and_compact_pairs_per_application(self):
+        valid = bridge.exec_anomalous_uniscreen_views_valid
+        self.assertTrue(valid(self.views))
+        self.assertTrue(valid(self.empty))
+        self.assertTrue(valid(self.views[:4] + self.empty[4:]))
+        self.assertTrue(valid(self.empty[:8] + self.views[8:]))
+        self.assertTrue(valid(self.empty[:16] + self.views[16:20] + self.empty[20:]))
+        self.assertTrue(valid(self.empty[:20] + self.views[20:]))
+        self.assertTrue(valid((*desks[:2], 1 | 27 << 6 | 29 << 12, 0) + self.empty[4:]))
+        self.assertFalse(valid(self.views[:-1]))
+        self.assertFalse(valid(self.views + (0,)))
+        for offset in (0, 8):
+            for pair in (self.empty[:4] + self.views[4:8], self.views[:4] * 2,
+                         (0, 0, 1, 0) + self.empty[:4], (*desks[:2], 0, 0) + self.empty[:4]):
+                self.assertFalse(valid(self.views[:offset] + pair + self.views[offset + 8:]))
+        for offset in range(0, 24, 4):
+            for index, value in ((0, 0), (1, 0), (0, 1 << 58), (1, 1 << 40),
+                                 (2, 1 << 60), (3, 1 << 60), (2, 28), (2, 39), (2, 63),
+                                 (2, 0), (2, 1), (3, 1 << 6), (2, 27 | 1 << 6),
+                                 (3, 1 | 27 << 6), (3, 27 | 27 << 6 | 1 << 12)):
+                words = list(self.views)
+                words[offset + index] = value
+                with self.subTest(offset=offset, index=index, value=value):
+                    self.assertFalse(valid(words))
+
+    def test_views_follow_the_optional_canvas_and_desk_records(self):
+        latest = bridge.exec_anomalous_uniscreen_views_latest
+        event = views_event(2, self.views)
+        self.assertGreater(len(event), 256)
+        for canvas in (b"", applied(2, tide)):
+            for pair in (b"", desk_event(2, desks)):
+                self.log.write_bytes(frame(2) + canvas + pair + event)
+                self.assertEqual(latest(self.log), self.views)
+                self.assertEqual(bridge.exec_anomalous_uniscreen_profiles_latest(self.log),
+                                 (tide if canvas else None, desks if pair else None))
+        for invalid in (event, frame(1) + event, frame(2) + event[:-1], frame(2) + b"x" * 640 + event,
+                        frame(2) + b"gap\n" + event, frame(2) + desk_event(1, desks) + event,
+                        frame(2) + desk_event(2, desks) * 2 + event,
+                        frame(2) + desk_event(2, desks) + applied(2, tide) + event,
+                        frame(2) + event.replace(b'"views":[', b'"views":[0'),
+                        frame(2) + event.replace(b'"views":[', b'"views":[],"views":['),
+                        frame(2) + views_event(2, self.views[:-1]),
+                        frame(2) + views_event(2, (0, *self.views[1:])),
+                        frame(2**64) + views_event(2**64, self.views),
+                        frame(2) + event + b'{"reason":"watchdog"}\r\n'):
+            with self.subTest(invalid=invalid):
+                self.log.write_bytes(invalid)
+                self.assertIsNone(latest(self.log))
+        gone = views_event(2, self.empty)
+        self.log.write_bytes(frame(2) + event + gone)
+        self.assertEqual(latest(self.log), self.views)
+        self.log.write_bytes(frame(2) + event + frame(2) + gone)
+        self.assertEqual(latest(self.log), self.empty)
+
+    def test_views_reject_unrecognized_and_stale_files_and_save_a_verified_clear(self):
+        load = bridge.exec_anomalous_uniscreen_views_load
+        save = bridge.exec_anomalous_uniscreen_profiles_save
+        record = bridge.views_struct.pack(b"UVW1", *self.views)
+        self.assertEqual(len(record), 196)
+        self.log.write_bytes(frame(1) + views_event(1, self.empty))
+        for damaged in (b"", record[:-1], record + b"x", b"UVW2" + record[4:],
+                        record[:4] + bytes(8) + record[12:]):
+            self.profile.write_bytes(damaged)
+            self.assertIsNone(load(self.profile))
+            with self.assertRaisesRegex(RuntimeError, "unrecognized"):
+                save(None, None, self.log, views_profile=self.profile)
+            self.assertEqual(self.profile.read_bytes(), damaged)
+        self.profile.write_bytes(record)
+        with self.assertRaisesRegex(RuntimeError, "changed"):
+            save(None, None, self.log, views_profile=self.profile)
+        self.assertEqual(load(self.profile), self.views)
+        save(None, None, self.log, views_profile=self.profile, views=self.views)
+        self.assertEqual(self.profile.read_bytes(), b"UVW1" + bytes(192))
+        self.assertEqual(load(self.profile), self.empty)
+        self.assertFalse(list(self.profile.parent.glob(".views-*")))
+
+    def test_views_use_a_distinct_sealed_seed_and_only_save_on_clean_close(self):
+        vm = Mock(log=self.log)
+        self.log.write_bytes(frame(1) + views_event(1, self.views))
+        boot_guest = bridge.exec_anomalous_uniscreen_queue_boot
+        with patch.object(bridge.uniscreen, "boot", return_value=nullcontext(vm)) as boot:
+            for status in (1, 0):
+                vm.process.poll.return_value = status
+                with boot_guest(None, views_profile=self.profile):
+                    self.assertEqual(boot.call_args.kwargs["pass_fds"], ())
+                self.assertEqual(self.profile.exists(), status == 0)
+            before = self.profile.stat()
+            self.assertEqual(stat.S_IMODE(before.st_mode), 0o600)
+            with boot_guest(42, views_profile=self.profile):
+                args, options = boot.call_args
+                scene, library = options["pass_fds"]
+                self.assertEqual(scene, 42)
+                self.assertNotIn(str(self.profile), str(args))
+                self.assertIn(f"name=opt/anomalous/uniscreen-views,file=/proc/self/fd/{library}", args)
+                self.assertEqual(os.pread(library, 197, 0), self.profile.read_bytes())
+                with self.assertRaises(OSError):
+                    os.pwrite(library, b"x", 0)
+            self.assertTrue(os.path.samestat(before, self.profile.stat()))
+            for other in ("desks_profile", "canvas_profile"):
+                with self.assertRaisesRegex(ValueError, "distinct"):
+                    with boot_guest(None, views_profile=self.profile, **{other: self.profile}):
+                        self.fail("duplicated profile destination")
 
 
 if __name__ == "__main__":

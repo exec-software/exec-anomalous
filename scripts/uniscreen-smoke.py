@@ -504,13 +504,17 @@ def exec_anomalous_uniscreen_check_card_motion(vm):
     settled("cards-settled", first_card, (533, 195, 0x403D3A))
 
 
-# This full-width strip stays clear of the UNIBAR, cards, and pointer
-# in both the ordinary and the resized queue traces. Pin phase zero so
-# two backends accidentally drawing the old field cannot agree to pass.
+# Sample below the UNIBAR and workbench strip and above both sets of cards.
+# These bounds apply to the shader, tuning preview and motion checks.
+# The reference guest rendered this area before the workbench was added.
+tide_strip = slice(56 * 3072, 176 * 3072)
+
+
+# Pin phase zero so two backends drawing the wrong field cannot agree to pass.
 def exec_anomalous_uniscreen_tide_pixels(pixels, *, light=False):
-    expected = ("98782dba1d0a557a8672c7472a62f4023d07d56e2c959d0da82d762df0e021c8" if light else
-                "9891b0e2aca2c4bb5b2edf2f949a2dc6284f7387a082d3ed6460e5aec4786b69")
-    if sha256(pixels[50 * 3072:176 * 3072]).hexdigest() != expected:
+    expected = ("3792801b52be0a07b7a291f0393f245578929af1fd778807ce3557a3b3916631" if light else
+                "2bcb09bbe83f89b2aff3fd7ba04d6eead8060fffc05a6bf167388becdb90a7e1")
+    if sha256(pixels[tide_strip]).hexdigest() != expected:
         raise RuntimeError("wrong Ember tide backdrop or palette")
 
 
@@ -534,8 +538,7 @@ def exec_anomalous_uniscreen_check_tide(vm):
     vm.count = vm.presented()
     vm.frame(4)
     after = vm.screen("tide-drift")
-    strip = slice(50 * 3072, 176 * 3072)
-    if sum(a != b for a, b in zip(before[strip], after[strip])) < 10000:
+    if sum(a != b for a, b in zip(before[tide_strip], after[tide_strip])) < 10000:
         raise RuntimeError("Ember tide did not animate")
     if before[:32 * 3072] != after[:32 * 3072]:
         raise RuntimeError("shader motion changed the UNIBAR")
@@ -557,12 +560,12 @@ def exec_anomalous_uniscreen_check_tide(vm):
     vm.frame(2)
     vm.key("m", frames=0)
     held = vm.screen("tide-paused", quiet=True)
-    if held[strip] == first[strip]:
+    if held[tide_strip] == first[tide_strip]:
         raise RuntimeError("pausing Ember tide reset its phase")
     vm.key("t")
     vm.screen("tide-paused-light", quiet=True)
     vm.key("t")
-    if vm.screen("tide-paused-dark", quiet=True)[strip] != held[strip]:
+    if vm.screen("tide-paused-dark", quiet=True)[tide_strip] != held[tide_strip]:
         raise RuntimeError("switching themes changed the paused phase")
     vm.key("q", frames=0)
     vm.wait('"reason":"task_exit"')
@@ -573,14 +576,14 @@ def exec_anomalous_uniscreen_check_tide(vm):
 # A successful Apply must retain the actual shader frame from the preview.
 def exec_anomalous_uniscreen_tune_pixels(pixels, name):
     expected = {
-        "lagoon": "726508ceeea3d9d91e4b52bad77062281db4617a92a539e862583e35656412d4",
-        "iris": "33e99453aa0272b8bd05486b3da85f1efdb42a6c194c5e148407238a5150bfa8",
-        "iris-last": "6ffca079d9e0ea6b9ec57e4f57783dae1531f5cb1863741a1fb8f1da2f3005b2",
-        "lagoon-144": "6262f9cba4dc619141f2324c6084464d28e09ba4b097023eba3c8047bbdce95d",
-        "lagoon-light": "a4d386a55f0ca87a26260e0025909eed92c42e352af9b5dbaf27c90112f566af",
-        "iris-light": "691e357ab2a4152480929cff3f37ffbef092b8122637702d2c43e21d56135773",
+        "lagoon": "87b4fffaa57ad6b2306e74a54ccfc8a6d08c845952a83bd61c640f24fe5e47fd",
+        "iris": "c30b791c56a3f9829a0e4baa299a8dcad35dbe7839ecb6a6754da8f43a5a9b00",
+        "iris-last": "3b45b028c4644974eed7d7f44d09d19e2d39a0250f7776062baffb9abe840fda",
+        "lagoon-144": "5cdd7bd1601a48363e989df963f76132221a262388b6b03f06b9555b2f99afc6",
+        "lagoon-light": "e259099f0fdab283545206aa2ce2b416a2d1574fcb56f56c42b9e1bc3359969c",
+        "iris-light": "3253d6084fc9372183d3340e6d58626de226be0b8aac701b4ee3b37e84c574ae",
     }
-    if sha256(pixels[50 * 3072:176 * 3072]).hexdigest() != expected[name]:
+    if sha256(pixels[tide_strip]).hexdigest() != expected[name]:
         raise RuntimeError(f"unexpected Ember tide preview or applied frame for {name}")
 
 
@@ -628,8 +631,7 @@ def exec_anomalous_uniscreen_check_tune(vm):
     scrubbed = check("scrub", "lagoon-144")
     vm.key("shift", "right", frames=2)
     stepped = vm.screen("tune-step")
-    region = slice(50 * 3072, 176 * 3072)
-    if stepped[region] in (lagoon[region], scrubbed[region]):
+    if stepped[tide_strip] in (lagoon[tide_strip], scrubbed[tide_strip]):
         raise RuntimeError("phase adjustment failed to move the preview")
     vm.key("shift", "left", frames=2)
     check("step-back", "lagoon-144")
@@ -646,7 +648,7 @@ def exec_anomalous_uniscreen_check_tune(vm):
     active = vm.screen("tune-play")
     vm.count = vm.presented()
     vm.frame(3)
-    if vm.screen("tune-playing")[region] == active[region]:
+    if vm.screen("tune-playing")[tide_strip] == active[tide_strip]:
         raise RuntimeError("preview playback did not advance")
     vm.key("esc", frames=0)
     vm.screen("tune-stop", (213, 499, 0xC24D3A), quiet=True)
@@ -1364,7 +1366,7 @@ def exec_anomalous_uniscreen_check_hover(vm):
     vm.button(True)
     vm.key("esc")
     vm.button(False)
-    vm.screen("hover-cancelled", first_card, (1003, 33, 0x342723))
+    vm.screen("hover-cancelled", first_card, (1003, 33, 0x262321))
     vm.motion(120, -94)
     vm.motion(16, 0)
     vm.frame()
@@ -1381,7 +1383,7 @@ def exec_anomalous_uniscreen_check_hover(vm):
     vm.button(True)
     vm.motion(0, 45)
     vm.button(False)
-    vm.screen("hover-released", first_card, (868, 155, 0xE8E5E0), (972, 33, 0x362723))
+    vm.screen("hover-released", first_card, (868, 155, 0xE8E5E0), (972, 33, 0x262321))
     vm.motion(120, -120)
     vm.motion(16, -19)
     vm.frame()
