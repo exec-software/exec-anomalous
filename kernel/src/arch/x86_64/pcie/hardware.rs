@@ -21,6 +21,8 @@ fn inspect_page(
             probe_error::unmap_failed => "unmap_failed",
         })??;
     if configuration()? != base
+        || pci::read_config(f.address, 4) as u16 != snapshot.command
+        || pci::read_config(f.address, 0x2c) != snapshot.subsystem
         || pci::read_config(f.address, 0) != (u32::from(f.device) << 16 | u32::from(f.vendor))
     {
         return Err("unstable");

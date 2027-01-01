@@ -17,7 +17,7 @@ type result<T> = Result<T, &'static str>;
 type reader<'a> = &'a dyn Fn(u32) -> Option<u32>;
 
 /// The MCFG base describes bus zero. Do not subtract the start bus.
-/// The current mechanism-one owner enumerates segment zero, bus zero only.
+/// The conventional scan spans segment zero. ECAM admission is narrower.
 fn page(space: &acpi::configuration_space, address: u32, host: u32, decode: u64) -> result<u64> {
     if space.truncated || space.count != 1 || address & !0xff00 != pci::selector {
         return Err("ecam_profile");
@@ -49,6 +49,11 @@ struct vectors {
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 struct observation {
+    // Preserve the actual links. Identical header counts alone cannot
+    // establish two matching observations of a function.
+    extended_words: [[u32; 32]; 2],
+    command: u16,
+    subsystem: u32,
     headers: u8,
     apertures: [Option<aperture>; pci::max_regions],
     msix: Option<vectors>,
@@ -138,6 +143,16 @@ fn rebar(
         {
             return Err("rebar_assignment");
         }
+        // Every accepted extent has already passed checked end arithmetic.
+        for (previous, item) in out.apertures.iter().enumerate() {
+            if let Some(other) = item {
+                let base = f.regions[previous].base;
+                let end = base + (1u64 << (20 + other.programmed_encoding));
+                if base < r.base + size && r.base < end {
+                    return Err("rebar_overlap");
+                }
+            }
+        }
         out.apertures[index] = Some(aperture {
             supported_sizes,
             programmed_encoding,
@@ -169,6 +184,7 @@ fn extended(f: &pci::pci_function, read: reader<'_>, out: &mut observation) -> r
         if id == rebar_id && (version != 1 || resizable.replace(at).is_some()) {
             return Err("rebar_header");
         }
+        out.extended_words[count / 32][count % 32] = header;
         seen[count] = at;
         out.headers += 1;
         at = header >> 20;
@@ -223,16 +239,21 @@ fn msix(f: &pci::pci_function, read: reader<'_>, at: u32) -> result<vectors> {
 }
 
 fn sample(f: &pci::pci_function, read: reader<'_>) -> result<observation> {
+    let command = word(read, 4)?;
     if f.header & 0x7f != 0
         || f.chain != pci::pci_chain::complete
         || word(read, 0)? != (u32::from(f.device) << 16 | u32::from(f.vendor))
         || word(read, 8)? != f.class
         || (word(read, 12)? >> 16) as u8 != f.header
-        || word(read, 4)? & (1 << 20) == 0
+        || command & (1 << 20) == 0
     {
         return Err("identity");
     }
-    let mut out = observation::default();
+    let mut out = observation {
+        command: command as u16,
+        subsystem: word(read, 0x2c)?,
+        ..observation::default()
+    };
     let mut express = false;
     let mut next = word(read, 0x34)? as u8;
     for cap in &f.capabilities[..usize::from(f.capability_count)] {

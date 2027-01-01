@@ -241,3 +241,32 @@ fn a_display_can_report_rebar_without_authorizing_an_unmeasured_msix_table() {
     assert!(state.msix.is_none() && state.msix_unmeasured);
     assert_eq!(state.apertures[0].unwrap().programmed_encoding, 16);
 }
+
+#[test]
+fn one_function_cannot_publish_aliases_or_substitute_a_second_observation() {
+    let mut d = device::new();
+    d.words[66] = 0x1040;
+    d.words[67] = 0x1fe << 4;
+    d.words[68] = 0x802;
+    d.words[6] = 12;
+    d.words[7] = 16;
+    d.f.regions[2] = d.f.regions[0];
+    assert_eq!(d.sample(), Err("rebar_overlap"));
+    let mut d = device::new();
+    d.words[64] |= 0x120 << 20;
+    d.words[72] = 0x10001;
+    for offset in [4, 0x2c, 0x120] {
+        let seen = Cell::new(false);
+        assert_eq!(
+            inspect(&d.f, &|at| {
+                let value = d.words[at as usize / 4];
+                if at == offset && seen.replace(true) {
+                    Some(value ^ 2)
+                } else {
+                    Some(value)
+                }
+            }),
+            Err("unstable")
+        );
+    }
+}
