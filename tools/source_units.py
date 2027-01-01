@@ -91,7 +91,7 @@ UNITS = {
         "0f3c378689a6c57c35558df549af2d7d44f646f1", "v1-rc.1", True
     ),
     "vessels/ny-probe": unit("afb3c58decf8d1e297b2774e51fcf168cbaafa6d", "v1-rc.1", True),
-    "vessels/ny-vessel": unit("12a7ab669c9357ac46f907dbdef0cb810af482fe", "v1-rc.1", True),
+    "vessels/ny-vessel": unit("f8aad674c2c5302700dec29c5b915a2421f23286", "v1-rc.2", True),
     "vessels/semantic-surface-consumer": unit(
         "2532af3aab953b96bd264a86a95b3622eef9e762", "v1-rc.1", True
     ),
@@ -112,7 +112,7 @@ UNITS = {
     # Higher rolling version of each side: main advanced Darwin to v1-rc.4,
     # this branch advanced the Windows tools to v1-rc.10.
     "tools/darwin": unit("6185e6610318c714295665de7a0156e5f7b68fb4", "v1-rc.4", True),
-    "tools/windows-x64": unit("922a25c42ecd379f3921da2ad6846f41ed09176c", "v1-rc.10", True),
+    "tools/windows-x64": unit("0fd9593327e2de4690392a9296e5e77105c33065", "v1-rc.14", True),
     "tools/lambda-gestures": unit("d317ab4ac425f46c51895a621ac4b0097bbf21a7", "v1-rc.2", True),
     "assets/frames": unit("c82f5c85d08633f5013644f3d11c851b36763cfe", "v1-rc.1", True),
     "grimoire/darwin": unit("ef40efe1918e655e4007f740f535c9cb950e63b2", "v10", True),

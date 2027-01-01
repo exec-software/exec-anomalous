@@ -379,6 +379,10 @@ Anomalous. [ADR 0000](0000-adr-process.md) defines the process and statuses.
 - [0375 — Resume a Darwin caller after each write](0375-resume-a-darwin-caller-after-each-write.md) — Check each call, the combined output and the final return across up to eight writes.
 - [0376 — Preview Ember tide within the workspace budget](0376-preview-ember-tide-within-the-workspace-budget.md) — Preview three palettes, scrub the active phase and keep the static guest within 256 KiB.
 - [0377 — Own floating-point state for reviewed console programs](0377-own-console-floating-point-state.md) — Select a dedicated eager x87/SSE2 loader from the reviewed ELF binding.
+- [0380 — Interrupt a Windows write before commit](0380-interrupt-a-windows-write-before-commit.md) — Keep attempted output separate from committed bytes and verify a fresh launch.
+- [0381 — Return a short Windows write](0381-return-a-short-windows-write.md) — Commit only the accepted prefix and check the next read capacity.
+- [0382 — Read after a short Windows write](0382-read-after-a-short-windows-write.md) — Deliver fresh input within the committed count and check the final read before EOF.
+- [0383 — Stream Windows console input](0383-stream-windows-console-input.md) — Check each committed write before accepting another input until EOF.
 - [0389 — Pass explicit inputs to Darwin main](0389-pass-explicit-inputs-to-darwin-main.md) — Construct argument and environment vectors for a returning C client and verify its launch file on replay.
 
 ### Decision numbers in earlier branches
@@ -434,3 +438,6 @@ The seven Darwin records were written as 0272 through 0278 on their review
 branch while those numbers were being taken on the mainline by the Android
 linker and Radeon readback decisions. They are now 0308 through 0314, in the
 same order. No accepted decision ever carried them under the old numbers.
+
+The next four Windows records on the review branch used 0275 through 0278.
+They are 0380 through 0383 here, in the same order.
