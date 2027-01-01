@@ -7,6 +7,20 @@ const feature: &str = "ny_console_vessel_test";
 pub(crate) const features: [&str; 2] = [ny_vessel_smoke::feature, feature];
 const loader_feature: &str = "ny_console_loader_test";
 pub(crate) const loader_features: [&str; 3] = [ny_vessel_smoke::feature, feature, loader_feature];
+const fp_loader_feature: &str = "ny_console_fp_loader_test";
+pub(crate) const fp_loader_features: [&str; 4] = [
+    ny_vessel_smoke::feature,
+    feature,
+    loader_feature,
+    fp_loader_feature,
+];
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum cpu_profile {
+    general_registers,
+    x87_sse2,
+}
+
 const input_budget: usize = 1024 * 1024;
 const legacy_elf_bytes: usize = 64 * 1024;
 const expanded_elf_bytes: usize = 256 * 1024;
@@ -27,7 +41,7 @@ impl attachment {
     pub(crate) fn profile(&self) -> &'static [&'static str] {
         match self {
             Self::embedded(_) => &features,
-            Self::loader(_) => &loader_features,
+            Self::loader(roster) => roster.profile(),
         }
     }
 
@@ -42,7 +56,12 @@ impl attachment {
 pub(crate) fn check_profile(selected: &[&str], supplied: Option<&[&str]>) -> Result<(), String> {
     match supplied {
         Some(profile) if selected == profile => Ok(()),
-        None if !selected.contains(&feature) && !selected.contains(&loader_feature) => Ok(()),
+        None if !selected.contains(&feature)
+            && !selected.contains(&loader_feature)
+            && !selected.contains(&fp_loader_feature) =>
+        {
+            Ok(())
+        }
         _ => Err("console image requires its exact profile and checked input".into()),
     }
 }
@@ -70,7 +89,7 @@ fn approved_input(path: &Path, digest: &str, limit: usize) -> Result<(Vec<u8>, [
 pub(crate) fn package_image(root: &Path, path: &Path, digest: &str) -> Result<artifact, String> {
     let (bytes, _) = approved_input(path, digest, input_budget)?;
     let output = root.join("build/console-vessel");
-    let payload = inspect(&bytes, delivery::embedded(output.join("payload.o")))?;
+    let (payload, _) = inspect(&bytes, delivery::embedded(output.join("payload.o")))?;
     fs::create_dir_all(&output).map_err(|e| format!("create console vessel directory: {e}"))?;
     write_wrapper(root, &output, &payload)?;
     println!(
@@ -164,7 +183,7 @@ enum delivery {
     post_boot,
 }
 
-fn inspect(bytes: &[u8], destination: delivery) -> Result<artifact, String> {
+fn inspect(bytes: &[u8], destination: delivery) -> Result<(artifact, cpu_profile), String> {
     // Bound both tables before allocating or reading names. Dimension links
     // through the vessel script with two LOADs and retains its static symbols.
     if elf_u16(bytes, 56)? != 2 || elf_u16(bytes, 60)? != 8 || elf_u16(bytes, 62)? != 7 {
@@ -266,10 +285,15 @@ fn inspect(bytes: &[u8], destination: delivery) -> Result<artifact, String> {
     let symbols = defined_symbols(bytes, sections)?;
     // The binding is assembled with absolute mailbox and heap addresses.
     // Require the matching global ABS marker even for a tiny RX segment.
+    // A version-two binding requests eager legacy floating-point ownership.
+    // Compact and embedded programs have no such binding. Unknown versions,
+    // extra markers and non-absolute definitions remain inadmissible.
+    let mut cpu = cpu_profile::general_registers;
     for (name, binding) in layout_markers {
-        let expected = (layout.magic == binding.magic).then_some((0xfff1, 1));
-        if symbols.get(name).copied() != expected {
-            return Err("console vessel binding disagrees with the load map".into());
+        match (layout.magic == binding.magic, symbols.get(name).copied()) {
+            (true, Some((0xfff1, 1))) | (false, None) => {}
+            (true, Some((0xfff1, 2))) => cpu = cpu_profile::x87_sse2,
+            _ => return Err("console vessel binding disagrees with the load map".into()),
         }
     }
     let lookup = |name: &str| {
@@ -313,7 +337,7 @@ fn inspect(bytes: &[u8], destination: delivery) -> Result<artifact, String> {
     {
         return Err("invalid console vessel gate continuations".into());
     }
-    Ok(payload)
+    Ok((payload, cpu))
 }
 
 // Parse only the retained static symbol table in the checked snapshot. The

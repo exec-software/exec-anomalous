@@ -365,6 +365,8 @@ Anomalous. [ADR 0000](0000-adr-process.md) defines the process and statuses.
 - [0357 — Wake the queued desktop on renderer completion](0357-wake-the-queued-desktop.md) — Allow one optional Q35 receive interrupt per frame while preserving the timer and receipt checks.
 - [0358 — Verify boot reports by profile](0358-verify-boot-reports-by-profile.md) — Check live device reports, preserve archived replay and keep combined Ny and network test builds consistent.
 - [0359 — Widen queued framebuffer transfers](0359-widen-queued-framebuffer-transfers.md) — Transfer eight pixels in three aligned 64-bit words on Q35 and verify every visible byte.
+- [0360 — Qualify native Enigma prerequisite boots](0360-qualify-native-enigma-prerequisite-boots.md) — Requires the current offline boot diagnostics in the standalone Ny link and durable document proofs.
+- [0361 — Qualify a native Matrix-to-Ny call](0361-qualify-a-native-matrix-ny-call.md) — Runs a sealed profile-2 edition with an exact instruction budget and zero workload service authority.
 - [0362 — Qualify a task-bound native request and reply](0362-qualify-native-request-reply.md) — Bind both endpoints to live task generations and correlate one request before copying its reply.
 - [0366 — Protect Bionic's libc globals](0366-protect-bionic-libc-globals.md) — Follow one thread through three protection changes inside its named BSS.
 - [0367 — Recheck Bionic's thread identity](0367-recheck-bionic-thread-identity.md) — Bind both post-initialization queries to the registered thread and stop at the one-page allocation.
@@ -377,8 +379,12 @@ Anomalous. [ADR 0000](0000-adr-process.md) defines the process and statuses.
 - [0374 — Render Ember tide on Uniscreen](0374-render-ember-tide-on-uniscreen.md) — Keep a built-in shader in phase across Radeon rendering and CPU replay.
 - [0375 — Resume a Darwin caller after each write](0375-resume-a-darwin-caller-after-each-write.md) — Check each call, the combined output and the final return across up to eight writes.
 - [0376 — Preview Ember tide within the workspace budget](0376-preview-ember-tide-within-the-workspace-budget.md) — Preview three palettes, scrub the active phase and keep the static guest within 256 KiB.
+- [0377 — Own floating-point state for reviewed console programs](0377-own-console-floating-point-state.md) — Select a dedicated eager x87/SSE2 loader from the reviewed ELF binding.
 
 ### Decision numbers in earlier branches
+
+The console floating-point record moved from 0376 to 0377 when the Ember tide
+preview landed on main as 0376.
 
 The console vessel record moved from 0269 to 0272 when the Radeon record
 landed on main as 0269.

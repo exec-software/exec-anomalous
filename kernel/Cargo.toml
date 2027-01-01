@@ -27,6 +27,8 @@ ny_vessel_test = ["smoke_test"]
 ny_console_vessel_test = ["ny_vessel_test"]
 # Receive reviewed console programs after boot, one complete ELF at a time.
 ny_console_loader_test = ["ny_console_vessel_test", "dep:sha2"]
+# Give each reviewed post-boot console launch its own eager x87/SSE2 image.
+ny_console_fp_loader_test = ["ny_console_loader_test"]
 # Give the parked vessel's independent peer one serial input delivery.
 ny_serial_peer_test = ["ny_vessel_test"]
 # A one-shot Ny planner supplies checked spans for the serial peer.
@@ -65,6 +67,8 @@ native_manifest_test = ["native_runtime_test"]
 native_execution_test = ["native_manifest_test"]
 # Execute the bounded compiler-produced Antimatter setup witness.
 native_setup_test = ["native_execution_test"]
+# Exercise one sealed Flow edition with a direct mixed-language call.
+native_mixed_test = ["native_setup_test"]
 # Bind the admitted setup program to one retained, read-only snapshot.
 native_setup_state_test = ["native_setup_test"]
 native_setup_completion_test = ["native_setup_state_test"]
