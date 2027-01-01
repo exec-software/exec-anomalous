@@ -4,7 +4,9 @@ from copy import deepcopy
 import importlib.util
 import json
 from pathlib import Path
+import tempfile
 import unittest
+from unittest.mock import patch
 
 
 spec = importlib.util.spec_from_file_location("aperture", Path(__file__).with_name("threshold-aperture.py"))
@@ -114,6 +116,65 @@ class aperture_tests(unittest.TestCase):
         for data in (ready, display, display + ready * 2, display * 2 + ready, display + ready.replace(b"true", b"false")):
             with self.assertRaisesRegex(check.refusal, "boot_display"):
                 check.boot_display(data)
+
+    def conflict_log(self):
+        return [
+            dict(schema=1, event="boot.kernel.enter", level="info"),
+            dict(schema=1, event="kernel.fault_path.ready", level="info"),
+            dict(schema=1, event="boot.omen.accepted", level="info", version=2),
+            dict(schema=1, event="boot.memory.invalid", level="fatal", reason="framebuffer_conflict"),
+            dict(schema=1, event="boot.memory.diagnostic", level="info", surface="vga_text"),
+        ]
+
+    def test_conflict_must_finish_without_framebuffer_output(self):
+        events = self.conflict_log()
+        for records in (events[:-1], events[:3] + events[:2:-1],
+                        events[:3] + [dict(events[3], reason="handoff_schema"), events[4]],
+                        events[:-1] + [dict(events[-1], surface="framebuffer")],
+                        events + [dict(event="boot.ready")], events + [events[-1]]):
+            with self.assertRaisesRegex(check.refusal, "unexpected_conflict_result"):
+                check.conflict_records("\n".join(map(json.dumps, records)).encode())
+
+    def test_conflict_requires_one_complete_usable_ram_extent(self):
+        start, length = check.ram_target, 2359296
+        entry = check.region.pack
+        ram = entry(start, length, 1, 1)
+        check.confirmed_ram(ram, length)
+        check.confirmed_ram(entry(start - 1, length + 1, 1, 1) + entry(start + length, 1, 2, 1), length)
+        for data in (b"", ram[:-1], ram * 65, ram + ram, entry(start, length, 1, 0),
+                     entry(start, length, 1, 3), entry(start, length, 2, 1), entry(start, length - 1, 1, 1),
+                     ram + entry(start + length - 1, 1, 2, 1), ram + entry((1 << 64) - 1, 2, 1, 1)):
+            with self.assertRaises(check.refusal):
+                check.confirmed_ram(data, length)
+        for size in (0, check.vga_bytes + 1):
+            with self.assertRaisesRegex(check.refusal, "ram_bounds"):
+                check.confirmed_ram(ram, size)
+
+    def test_conflict_checks_all_bytes_and_never_follows_a_guest_pointer(self):
+        with tempfile.TemporaryDirectory() as directory, patch.object(check, "command") as command:
+            root = Path(directory)
+            self.fields[-2] = 1
+            (root / "single.bin").write_bytes(check.omen.pack(*self.fields))
+            length = self.fields[6] * self.fields[8]
+            table = self.fields[16] + 16
+            self.fields[5], self.fields[16] = check.ram_target, table
+            (root / "conflict.bin").write_bytes(check.omen.pack(*self.fields))
+            (root / "map.bin").write_bytes(check.region.pack(check.ram_target, length, 1, 1))
+            (root / "before.bin").write_bytes(bytes(length))
+            (root / "after.bin").write_bytes(bytes(length))
+            transcript = "\n".join(map(json.dumps, self.conflict_log())).encode()
+            args = root, None, transcript, 65536, table, length
+            check.check_conflict(*args)
+            self.assertEqual(command.call_count, 3)
+            (root / "after.bin").write_bytes(bytes(length - 1) + b"x")
+            with self.assertRaisesRegex(check.refusal, "ram_modified"):
+                check.check_conflict(*args)
+            command.reset_mock()
+            self.fields[16] += 8
+            (root / "conflict.bin").write_bytes(check.omen.pack(*self.fields))
+            with self.assertRaisesRegex(check.refusal, "unexpected_handoff"):
+                check.check_conflict(*args)
+            self.assertEqual(command.call_count, 1)
 
 
 if __name__ == "__main__":

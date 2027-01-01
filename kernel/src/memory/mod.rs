@@ -1,8 +1,6 @@
 pub(crate) mod physical;
 
-#[cfg(not(test))]
-use crate::boot_omen::framebuffer_info;
-use crate::boot_omen::memory_region;
+use crate::boot_omen::{framebuffer_info, maximum_memory_entries, memory_region};
 #[cfg(all(
     not(test),
     any(
@@ -284,7 +282,6 @@ fn initialize_inner(
     Ok(state)
 }
 
-#[cfg(not(test))]
 fn framebuffer_range(framebuffer: framebuffer_info) -> Result<physical_range, memory_error> {
     let length = framebuffer
         .pitch
@@ -301,7 +298,10 @@ fn framebuffer_range(framebuffer: framebuffer_info) -> Result<physical_range, me
 /// Decide whether an already structure-validated framebuffer is safe enough
 /// for a last-resort human-visible diagnostic before allocator publication.
 #[cfg(not(test))]
-pub(crate) fn framebuffer_is_safe_for_diagnostics(framebuffer: framebuffer_info) -> bool {
+pub(crate) fn framebuffer_is_safe_for_diagnostics(
+    regions: &[memory_region],
+    framebuffer: framebuffer_info,
+) -> bool {
     let kernel_start = ptr::addr_of!(kernel_image_start) as u64;
     let kernel_end = ptr::addr_of!(kernel_memory_end) as u64;
     let Some(kernel_length) = kernel_end.checked_sub(kernel_start) else {
@@ -313,18 +313,58 @@ pub(crate) fn framebuffer_is_safe_for_diagnostics(framebuffer: framebuffer_info)
     let Ok(framebuffer) = framebuffer_range(framebuffer) else {
         return false;
     };
-    !ranges_overlap(framebuffer, physical_range::new(0, low_memory_limit))
-        && !ranges_overlap(
-            framebuffer,
-            physical_range::new(kernel_start, kernel_length),
-        )
+    validate_framebuffer_placement(
+        regions,
+        physical_range::new(kernel_start, kernel_length),
+        framebuffer,
+    )
+    .is_ok()
 }
 
 #[cfg(test)]
 pub(crate) const fn framebuffer_is_safe_for_diagnostics(
-    _framebuffer: crate::boot_omen::framebuffer_info,
+    _regions: &[memory_region],
+    _framebuffer: framebuffer_info,
 ) -> bool {
     false
+}
+
+/// A frame reservation prevents reuse by the allocator. It cannot turn RAM
+/// into a display aperture. Check raw byte ranges before page normalization,
+/// so a reserved descriptor cannot mask a conflicting description of RAM.
+fn validate_framebuffer_placement(
+    regions: &[memory_region],
+    kernel: physical_range,
+    framebuffer: physical_range,
+) -> Result<(), memory_error> {
+    let Some(end) = framebuffer.end().filter(|_| framebuffer.length != 0) else {
+        return Err(memory_error::invalid_framebuffer_extent);
+    };
+    if end > address_limit
+        || ranges_overlap(framebuffer, physical_range::new(0, low_memory_limit))
+        || ranges_overlap(framebuffer, kernel)
+        || !(1..=maximum_memory_entries).contains(&regions.len())
+    {
+        return Err(memory_error::framebuffer_conflict);
+    }
+    for region in regions {
+        if region.attributes() & 1 == 0 || region.length() == 0 {
+            continue;
+        }
+        // Firmware may omit PCI memory or mark it simply reserved. Neither
+        // is positive proof of ownership. An extended attribute, unknown
+        // kind or any other enabled use of even one byte rules it out.
+        if region.end().is_none()
+            || ((region.kind() != 2 || region.attributes() != 1)
+                && ranges_overlap(
+                    framebuffer,
+                    physical_range::new(region.base(), region.length()),
+                ))
+        {
+            return Err(memory_error::framebuffer_conflict);
+        }
+    }
+    Ok(())
 }
 
 fn validate_bootstrap_layout(
@@ -352,23 +392,14 @@ fn validate_bootstrap_layout(
         frame += physical::frame_size;
     }
 
-    let framebuffer = framebuffer.unwrap_or(physical_range::new(0, 0));
-    if framebuffer.length != 0 {
-        let Some(framebuffer_end) = framebuffer.end() else {
-            return Err(memory_error::invalid_framebuffer_extent);
-        };
-        if framebuffer_end > address_limit
-            || ranges_overlap(framebuffer, physical_range::new(0, low_memory_limit))
-            || ranges_overlap(framebuffer, kernel)
-        {
-            return Err(memory_error::framebuffer_conflict);
-        }
+    if let Some(aperture) = framebuffer {
+        validate_framebuffer_placement(regions, kernel, aperture)?;
     }
 
     Ok([
         physical_range::new(0, low_memory_limit),
         kernel,
-        framebuffer,
+        framebuffer.unwrap_or(physical_range::new(0, 0)),
     ])
 }
 
@@ -603,6 +634,138 @@ mod tests {
 
         let separate = physical_range::new(8 * low_memory_limit, page);
         assert!(validate_bootstrap_layout(&regions, kernel, Some(separate)).is_ok());
+    }
+
+    #[test]
+    fn full_pitch_including_final_row_padding_must_be_clear() {
+        use crate::boot_omen::color_channel;
+
+        let kernel = physical_range::new(low_memory_limit, 2 * page);
+        let usable = region(kernel.base, kernel.length, 1, 1);
+        let info = framebuffer_info {
+            address: 8 * low_memory_limit,
+            pitch: 4096,
+            width: 1024,
+            height: 768,
+            bits_per_pixel: 24,
+            red: color_channel {
+                position: 16,
+                size: 8,
+            },
+            green: color_channel {
+                position: 8,
+                size: 8,
+            },
+            blue: color_channel {
+                position: 0,
+                size: 8,
+            },
+        };
+        let aperture = framebuffer_range(info).unwrap();
+        let end = aperture.end().unwrap();
+        assert_eq!(aperture.length, 4096 * 768);
+        for start in [aperture.base - 1, aperture.base, end - 1] {
+            let conflict = region(start, 2, 1, 1);
+            assert_eq!(
+                validate_bootstrap_layout(&[usable, conflict], kernel, Some(aperture)),
+                Err(memory_error::framebuffer_conflict)
+            );
+        }
+        let adjacent = [
+            usable,
+            region(aperture.base - page, page, 1, 1),
+            region(end, page, 1, 1),
+        ];
+        assert!(validate_bootstrap_layout(&adjacent, kernel, Some(aperture)).is_ok());
+        for info in [
+            framebuffer_info { height: 0, ..info },
+            framebuffer_info {
+                height: usize::MAX,
+                ..info
+            },
+            framebuffer_info {
+                address: u64::MAX,
+                ..info
+            },
+            framebuffer_info {
+                address: address_limit - aperture.length + 1,
+                ..info
+            },
+        ] {
+            assert_eq!(
+                framebuffer_range(info),
+                Err(memory_error::invalid_framebuffer_extent)
+            );
+        }
+    }
+
+    #[test]
+    fn reserved_coverage_cannot_hide_an_enabled_conflict() {
+        let kernel = physical_range::new(low_memory_limit, page);
+        let usable = region(kernel.base, kernel.length, 1, 1);
+        let aperture = physical_range::new(address_limit - page, page);
+        let reserved = region(aperture.base, page, 2, 1);
+        for (kind, attributes) in [
+            (1, 1),
+            (1, 3),
+            (2, 3),
+            (3, 1),
+            (4, 1),
+            (5, 1),
+            (6, 1),
+            (7, 1),
+            (0, 1),
+            (u32::MAX, 1),
+            (2, 0x8000_0001),
+        ] {
+            let blocker = region(aperture.base + 1, 1, kind, attributes);
+            for map in [[usable, reserved, blocker], [blocker, reserved, usable]] {
+                assert_eq!(
+                    validate_bootstrap_layout(&map, kernel, Some(aperture)),
+                    Err(memory_error::framebuffer_conflict)
+                );
+            }
+        }
+        for other in [
+            reserved,
+            region(aperture.base, page, 1, 0),
+            region(aperture.base, 0, 1, 1),
+            region(u64::MAX, 1, 2, 0),
+        ] {
+            let accepted =
+                validate_bootstrap_layout(&[usable, other], kernel, Some(aperture)).unwrap();
+            assert_eq!(accepted[2], aperture);
+        }
+    }
+
+    #[test]
+    fn diagnostic_placement_requires_bounded_complete_inputs() {
+        let kernel = physical_range::new(low_memory_limit, page);
+        let usable = region(kernel.base, kernel.length, 1, 1);
+        let aperture = physical_range::new(address_limit - page, page);
+        for map in [
+            &[][..],
+            &[usable; maximum_memory_entries + 1],
+            &[usable, region(u64::MAX, 1, 2, 1)],
+        ] {
+            assert_eq!(
+                validate_framebuffer_placement(map, kernel, aperture),
+                Err(memory_error::framebuffer_conflict)
+            );
+        }
+        for invalid in [
+            physical_range::new(aperture.base, 0),
+            physical_range::new(u64::MAX, 1),
+        ] {
+            assert_eq!(
+                validate_bootstrap_layout(&[usable], kernel, Some(invalid)),
+                Err(memory_error::invalid_framebuffer_extent)
+            );
+        }
+        assert_eq!(
+            validate_bootstrap_layout(&[usable], kernel, None).unwrap()[2].length,
+            0
+        );
     }
 
     #[test]

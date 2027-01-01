@@ -30,6 +30,12 @@ span, including row padding, fit the 16 MiB BAR0 at the same base. A second
 display with separate assignments made the association ambiguous.
 A matching allocation alone cannot identify which engine drives scanout.
 
+The [kernel placement check](../../docs/adr/0411-exclude-system-memory-before-framebuffer-output.md)
+also runs before failure diagnostics. In a third boot a disposable loader
+described ordinary RAM as the framebuffer. The kernel refused the handoff
+and attempted the VGA text diagnostic. All 2,359,296 bytes of the selected
+RAM were unchanged at the end of the test.
+
 The 8060S host reported a 64 GiB BAR0 with all 64 GiB visible. A positive,
 naturally aligned base for that assignment is above Threshold's current
 4 GiB identity map. A physical handoff needs a verified firmware alias or

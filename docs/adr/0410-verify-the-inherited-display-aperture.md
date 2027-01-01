@@ -60,6 +60,8 @@ Run `make threshold-aperture-smoke` on Linux with QEMU, GNU binutils and
 Python 3. The [offline cases](../../scripts/test-threshold-aperture.py)
 exercise truncated records, wrong geometry or channels, end bounds,
 mismatched bases and assignments, malformed endpoints and ambiguous
-displays. The two actual boots must produce one `threshold.aperture.fixture`
+displays. The two display boots contribute to one `threshold.aperture.fixture`
 summary. The tested 1024 × 768 mode used 2,359,296 bytes in a 16,777,216-byte
 BAR. Require `dual_rejected` true and `scanout_owner_verified` false.
+[ADR 0411](0411-exclude-system-memory-before-framebuffer-output.md) adds
+a third, disposable RAM-conflict boot to the same command.
