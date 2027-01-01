@@ -114,6 +114,25 @@ class component_tests(unittest.TestCase):
         self.assertEqual(self.invoke("oculus-check", "; touch bad"), 2)
         self.assertFalse(self.log.exists())
 
+    def test_component_check_requires_a_version_file_in_submodule_checkouts(self):
+        (self.root / ".gitmodules").touch()
+        for component, marker in (("oculus", "VERSION"), ("eidolon", "version")):
+            with (
+                self.subTest(component=component),
+                mock.patch.object(components, f"_{component}") as run,
+            ):
+                self.assertEqual(self.invoke(f"{component}-check"), 1)
+                self.assertIn("./setup.sh --components", self.err.getvalue())
+                run.assert_not_called()
+                folder = self.root / component
+                manifest = folder / f"djinn.anomalous-grimoire-{component}.nildata"
+                manifest.write_text(f'    versionFile is "{marker}"\n')
+                self.assertEqual(self.invoke(f"{component}-check"), 1)
+                run.assert_not_called()
+                (folder / marker).touch()
+                self.assertEqual(self.invoke(f"{component}-check"), 0, self.err.getvalue())
+                run.assert_called_once()
+
     def test_cleanup_requires_the_pinned_vessel_and_accepts_no_profile_argument(self):
         self.assertEqual(self.invoke("cleanup-smoke"), 1)
         self.assertIn("git submodule update --init vessels/cleanup", self.err.getvalue())

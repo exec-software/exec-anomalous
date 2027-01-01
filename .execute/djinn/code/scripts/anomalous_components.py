@@ -506,10 +506,15 @@ def run(root: Path, name: str, args: list[str]) -> int:
         if cwd.is_symlink() or not cwd.is_dir():
             raise ValueError(f"Expected a component directory at {cwd}")
         if (root / ".gitmodules").is_file():
-            # Oculus and Eidolon can roll to VERSION independently. The
-            # component preflight only needs to establish that it is mounted.
+            # Each mounted component has a manifest and a version marker.
+            # Oculus and Eidolon can roll to VERSION independently.
             manifest = cwd / f"djinn.anomalous-grimoire-{component}.nildata"
-            if manifest.is_symlink() or not manifest.is_file():
+            markers = (cwd / "VERSION", cwd / "version")
+            if (
+                manifest.is_symlink()
+                or not manifest.is_file()
+                or not any(path.is_file() and not path.is_symlink() for path in markers)
+            ):
                 raise ValueError(f"Missing {component} sources. Run ./setup.sh --components")
         if component == "oculus":
             _oculus(cwd, action)
