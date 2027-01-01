@@ -115,15 +115,26 @@ class SourceUnitTests(unittest.TestCase):
 
     def test_a_candidate_label_rolls_to_the_first_version_plus_its_revisions(self):
         # ADR 0387 examples must remain true as real pins continue to roll.
-        for label, expected in (("v1-rc.13", "v14"), ("v1-rc.14", "v15"),
-                                ("v1-rc.2", "v3"), ("v1-rc.1", "v2"), ("v3-rc.4", "v7")):
+        for label, expected in (
+            ("v1-rc.13", "v14"),
+            ("v1-rc.14", "v15"),
+            ("v1-rc.2", "v3"),
+            ("v1-rc.1", "v2"),
+            ("v3-rc.4", "v7"),
+        ):
             with self.subTest(label=label), patch.object(units, "unit_version", return_value=label):
                 self.assertEqual(units.rolls_to("fixture"), expected)
 
     def test_a_whole_number_rolls_to_itself(self):
         # What makes this safe to ask of every unit rather than a subset, and
         # what stops a second pass renumbering a unit that already moved.
-        for name in ("grimoire/hag", "vessels/beholdd", "oculus", "vessels/workspace-service", "vesper/radeon"):
+        for name in (
+            "grimoire/hag",
+            "vessels/beholdd",
+            "oculus",
+            "vessels/workspace-service",
+            "vesper/radeon",
+        ):
             with self.subTest(unit=name):
                 self.assertEqual(units.rolls_to(name), units.unit_version(name))
 
