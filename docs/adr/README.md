@@ -367,6 +367,7 @@ Anomalous. [ADR 0000](0000-adr-process.md) defines the process and statuses.
 - [0359 — Widen queued framebuffer transfers](0359-widen-queued-framebuffer-transfers.md) — Transfer eight pixels in three aligned 64-bit words on Q35 and verify every visible byte.
 - [0360 — Qualify native Enigma prerequisite boots](0360-qualify-native-enigma-prerequisite-boots.md) — Requires the current offline boot diagnostics in the standalone Ny link and durable document proofs.
 - [0361 — Qualify a native Matrix-to-Ny call](0361-qualify-a-native-matrix-ny-call.md) — Runs a sealed profile-2 edition with an exact instruction budget and zero workload service authority.
+- [0363 — Qualify a fenced native Enigma object](0363-qualify-a-fenced-native-enigma-object.md) — Proposed bounded opaque persistence with writer retirement, uncertain commit quarantine and fail-closed cold recovery.
 - [0366 — Protect Bionic's libc globals](0366-protect-bionic-libc-globals.md) — Follow one thread through three protection changes inside its named BSS.
 - [0367 — Recheck Bionic's thread identity](0367-recheck-bionic-thread-identity.md) — Bind both post-initialization queries to the registered thread and stop at the one-page allocation.
 - [0368 — Run a returning Darwin C main](0368-run-a-returning-darwin-c-main.md) — Let the runtime call C, capture one bounded write and check the return to the exit shim.

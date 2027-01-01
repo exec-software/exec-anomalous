@@ -79,6 +79,8 @@ pub use x86_64::run_input_wait_test;
     not(test)
 ))]
 pub use x86_64::run_memory_test;
+#[cfg(all(feature = "native_enigma_store_test", not(test)))]
+pub use x86_64::run_native_enigma_store_proof;
 #[cfg(all(feature = "ny_vessel_test", not(test)))]
 pub use x86_64::run_ny_vessel_test;
 #[cfg(all(

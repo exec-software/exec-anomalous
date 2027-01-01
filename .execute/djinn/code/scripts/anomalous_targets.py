@@ -109,6 +109,7 @@ def _xtask_commands() -> dict[str, str]:
         "build",
         "smoke",
     )
+    register(("native-enigma-store",), "smoke")
     register(
         (
             "supervised-renderer",
@@ -528,6 +529,7 @@ _kernel_tests = (
     "native_runtime_test",
     "native_durable_test",
     "native_durable_failure_test",
+    "native_enigma_store_test",
     "native_repeated_editor_test",
     "native_interactive_editor_test",
     "native_document_test",
@@ -585,6 +587,7 @@ _kernel_lints = (
     "native_program_test,workspace_dev",
     "native_durable_test",
     "native_durable_failure_test",
+    "native_enigma_store_test",
     "native_repeated_editor_test",
     "native_durable_failure_test,native_repeated_editor_test",
     "native_repeated_editor_test,native_relaunch_test",

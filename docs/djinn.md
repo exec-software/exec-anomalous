@@ -67,6 +67,18 @@ distribution may need paths to retained copies. For `ci`, also install
 the scanner, formatter, QEMU and Python Markdown (`python3-markdown` on
 Ubuntu) for the documentation tests. Run a guest check to verify a boot.
 
+## Check fenced storage for Enigma
+
+```sh
+./djinn run -- native-enigma-store-smoke
+```
+
+The target creates its own raw disk, writes a bounded object in QEMU and
+reopens the disk in a fresh guest. It checks writer retirement and
+recovery after a lost commit response, then verifies that a copy with a
+damaged newest value refuses to mount. The proof disk is disposable.
+[Storage proof decision](adr/0363-qualify-a-fenced-native-enigma-object.md)
+
 ## Check Storage Cleanup
 
 For the hosted desktop, set `NIL_SDK` to the directory containing the host compiler,

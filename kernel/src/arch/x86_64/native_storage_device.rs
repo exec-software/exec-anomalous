@@ -15,6 +15,8 @@ pub(super) const sector_bytes: usize = 512;
 pub(super) const extent_sectors: u64 = 5;
 pub(super) const poll_budget: u32 = 1_000_000;
 const lba28_limit: u64 = 1 << 28;
+#[cfg(feature = "native_enigma_store_test")]
+pub(super) const enigma_extent_start: u64 = 32;
 const data_port: u16 = 0x170;
 const count_port: u16 = 0x172;
 const lba_low_port: u16 = 0x173;
@@ -33,6 +35,7 @@ const read_command: u8 = 0x20;
 #[cfg(any(
     test,
     feature = "native_renderer_persistence_test",
+    feature = "native_enigma_store_test",
     feature = "native_editor_workspace_test",
     all(
         feature = "native_setup_completion_test",
@@ -47,6 +50,7 @@ const write_command: u8 = 0x30;
 #[cfg(any(
     test,
     feature = "native_renderer_persistence_test",
+    feature = "native_enigma_store_test",
     feature = "native_editor_workspace_test",
     all(
         feature = "native_setup_completion_test",
@@ -123,14 +127,6 @@ impl device {
         self.transport.identify()
     }
 
-    pub fn read_sector(
-        &mut self,
-        relative: u64,
-        destination: &mut [u8; sector_bytes],
-    ) -> Result<(), storage_error> {
-        self.transport.read_sector(relative, destination)
-    }
-
     #[cfg(any(
         test,
         feature = "native_editor_workspace_test",
@@ -167,14 +163,6 @@ impl device {
         self.transport.flush()
     }
 
-    pub fn is_poisoned(&self) -> bool {
-        self.transport.poisoned
-    }
-
-    pub fn geometry(&self) -> Option<geometry> {
-        self.transport.geometry
-    }
-
     pub fn counters(&self) -> io_counters {
         self.transport.counters
     }
@@ -191,6 +179,34 @@ impl device {
     #[cfg(feature = "native_durable_failure_test")]
     pub fn grant_available(&self) -> bool {
         self.transport.grant_available()
+    }
+}
+
+#[cfg(any(
+    test,
+    feature = "native_editor_workspace_test",
+    feature = "native_setup_completion_test",
+    feature = "native_setup_bridge_test",
+    all(
+        feature = "native_durable_test",
+        not(any(feature = "native_relaunch_test", feature = "elf_application_test"))
+    )
+))]
+impl device {
+    pub fn read_sector(
+        &mut self,
+        relative: u64,
+        destination: &mut [u8; sector_bytes],
+    ) -> Result<(), storage_error> {
+        self.transport.read_sector(relative, destination)
+    }
+
+    pub fn is_poisoned(&self) -> bool {
+        self.transport.poisoned
+    }
+
+    pub fn geometry(&self) -> Option<geometry> {
+        self.transport.geometry
     }
 }
 
@@ -224,6 +240,28 @@ impl super::native_conversation_store::media for device {
     }
 }
 
+#[cfg(feature = "native_enigma_store_test")]
+impl super::native_enigma_store::media for device {
+    fn read(
+        &mut self,
+        index: usize,
+        destination: &mut [u8; sector_bytes],
+    ) -> Result<(), storage_error> {
+        let address = self.transport.enigma_address(index, false)?;
+        self.transport.read_at(address, destination)
+    }
+
+    fn write(&mut self, index: usize, source: &[u8; sector_bytes]) -> Result<(), storage_error> {
+        let address = self.transport.enigma_address(index, true)?;
+        self.transport.write_at(address, source)
+    }
+
+    fn flush(&mut self) -> Result<(), storage_error> {
+        self.transport.enigma_address(0, false)?;
+        self.transport.flush()
+    }
+}
+
 fn valid_extent(start: u64) -> bool {
     start
         .checked_add(extent_sectors)
@@ -251,6 +289,7 @@ trait port_io {
     #[cfg(any(
         test,
         feature = "native_renderer_persistence_test",
+        feature = "native_enigma_store_test",
         feature = "native_editor_workspace_test",
         all(
             feature = "native_setup_completion_test",
@@ -322,22 +361,6 @@ impl<P: port_io> transport<P> {
         Ok(())
     }
 
-    fn sector_address(&self, relative: u64) -> Result<u32, storage_error> {
-        self.preflight(true)?;
-        if relative >= extent_sectors {
-            return Err(storage_error::outside_extent);
-        }
-        let address = self
-            .extent_start
-            .checked_add(relative)
-            .filter(|address| *address < lba28_limit)
-            .ok_or(storage_error::outside_extent)?;
-        if address >= self.geometry.ok_or(storage_error::not_identified)?.sectors {
-            return Err(storage_error::outside_extent);
-        }
-        Ok(address as u32)
-    }
-
     #[cfg(feature = "native_renderer_persistence_test")]
     fn conversation_address(
         &self,
@@ -368,6 +391,24 @@ impl<P: port_io> transport<P> {
             return Ok(320 + 72 * (format.page() - 1) + (index as u32 - 1));
         }
         Ok(32 + index as u32)
+    }
+
+    #[cfg(feature = "native_enigma_store_test")]
+    fn enigma_address(&self, index: usize, writing: bool) -> Result<u32, storage_error> {
+        self.preflight(true)?;
+        if self.extent_start != enigma_extent_start
+            || self.geometry
+                != Some(geometry {
+                    sectors: 2048,
+                    logical_sector_bytes: sector_bytes as u64,
+                })
+        {
+            return Err(storage_error::invalid_extent);
+        }
+        if index >= super::native_enigma_store::extent_sectors || (writing && index == 0) {
+            return Err(storage_error::outside_extent);
+        }
+        Ok((enigma_extent_start + index as u64) as u32)
     }
 
     fn identify(&mut self) -> Result<geometry, storage_error> {
@@ -401,15 +442,6 @@ impl<P: port_io> transport<P> {
             }
             Err(error) => self.poison(error),
         }
-    }
-
-    fn read_sector(
-        &mut self,
-        relative: u64,
-        destination: &mut [u8; sector_bytes],
-    ) -> Result<(), storage_error> {
-        let address = self.sector_address(relative)?;
-        self.read_at(address, destination)
     }
 
     fn read_at(
@@ -457,6 +489,7 @@ impl<P: port_io> transport<P> {
     #[cfg(any(
         test,
         feature = "native_renderer_persistence_test",
+        feature = "native_enigma_store_test",
         feature = "native_editor_workspace_test",
         all(
             feature = "native_setup_completion_test",
@@ -486,6 +519,7 @@ impl<P: port_io> transport<P> {
     #[cfg(any(
         test,
         feature = "native_renderer_persistence_test",
+        feature = "native_enigma_store_test",
         feature = "native_editor_workspace_test",
         all(
             feature = "native_setup_completion_test",
@@ -662,6 +696,7 @@ impl<P: port_io> transport<P> {
     #[cfg(any(
         test,
         feature = "native_renderer_persistence_test",
+        feature = "native_enigma_store_test",
         feature = "native_editor_workspace_test",
         all(
             feature = "native_setup_completion_test",
@@ -686,6 +721,43 @@ fn check_status(status: u8) -> Result<(), storage_error> {
         return Err(storage_error::device_error);
     }
     Ok(())
+}
+
+#[cfg(any(
+    test,
+    feature = "native_editor_workspace_test",
+    feature = "native_setup_completion_test",
+    feature = "native_setup_bridge_test",
+    all(
+        feature = "native_durable_test",
+        not(any(feature = "native_relaunch_test", feature = "elf_application_test"))
+    )
+))]
+impl<P: port_io> transport<P> {
+    fn sector_address(&self, relative: u64) -> Result<u32, storage_error> {
+        self.preflight(true)?;
+        if relative >= extent_sectors {
+            return Err(storage_error::outside_extent);
+        }
+        let address = self
+            .extent_start
+            .checked_add(relative)
+            .filter(|address| *address < lba28_limit)
+            .ok_or(storage_error::outside_extent)?;
+        if address >= self.geometry.ok_or(storage_error::not_identified)?.sectors {
+            return Err(storage_error::outside_extent);
+        }
+        Ok(address as u32)
+    }
+
+    fn read_sector(
+        &mut self,
+        relative: u64,
+        destination: &mut [u8; sector_bytes],
+    ) -> Result<(), storage_error> {
+        let address = self.sector_address(relative)?;
+        self.read_at(address, destination)
+    }
 }
 
 fn decode_geometry(bytes: &[u8; sector_bytes], start: u64) -> Result<geometry, storage_error> {
@@ -768,6 +840,7 @@ impl port_io for hardware_ports {
     #[cfg(any(
         test,
         feature = "native_renderer_persistence_test",
+        feature = "native_enigma_store_test",
         feature = "native_editor_workspace_test",
         all(
             feature = "native_setup_completion_test",
@@ -1025,6 +1098,61 @@ mod tests {
             disk.conversation_address(format, 1, false),
             Err(storage_error::poisoned)
         );
+        assert_eq!(disk.counters, before);
+        assert_port_accounting(&disk);
+    }
+
+    #[cfg(feature = "native_enigma_store_test")]
+    #[test]
+    fn native_enigma_store_adapter_only_addresses_the_provisioned_extent() {
+        use super::super::native_enigma_store::extent_sectors;
+
+        let mut disk = transport::new(mock_ports::new(), enigma_extent_start).unwrap();
+        assert_eq!(
+            disk.enigma_address(0, false),
+            Err(storage_error::not_identified)
+        );
+        disk.identify().unwrap();
+        let before = disk.counters;
+        assert_eq!(
+            disk.enigma_address(0, false),
+            Err(storage_error::invalid_extent)
+        );
+        disk.geometry.as_mut().unwrap().sectors = 2048;
+        assert_eq!(disk.enigma_address(0, false), Ok(32));
+        assert_eq!(
+            disk.enigma_address(0, true),
+            Err(storage_error::outside_extent)
+        );
+        for index in 1..extent_sectors {
+            assert_eq!(disk.enigma_address(index, false), Ok(32 + index as u32));
+            assert_eq!(disk.enigma_address(index, true), Ok(32 + index as u32));
+        }
+        for index in [extent_sectors, usize::MAX] {
+            assert_eq!(
+                disk.enigma_address(index, false),
+                Err(storage_error::outside_extent)
+            );
+            assert_eq!(
+                disk.enigma_address(index, true),
+                Err(storage_error::outside_extent)
+            );
+        }
+        assert_eq!(disk.sector_address(4), Ok(36));
+        assert_eq!(disk.sector_address(5), Err(storage_error::outside_extent));
+        disk.extent_start = 8;
+        assert_eq!(
+            disk.enigma_address(1, true),
+            Err(storage_error::invalid_extent)
+        );
+        disk.extent_start = enigma_extent_start;
+        disk.ports.if_clear = false;
+        assert_eq!(
+            disk.enigma_address(1, true),
+            Err(storage_error::interrupts_enabled)
+        );
+        disk.poisoned = true;
+        assert_eq!(disk.enigma_address(1, false), Err(storage_error::poisoned));
         assert_eq!(disk.counters, before);
         assert_port_accounting(&disk);
     }
