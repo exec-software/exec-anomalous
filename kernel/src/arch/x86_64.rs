@@ -3815,6 +3815,9 @@ pub fn recall_network_neighbour(protocol: [u8; 4]) -> network_recall_report {
 mod workspace_canvas;
 
 #[cfg(test)]
+mod workspace_desks;
+
+#[cfg(test)]
 mod workspace_mailbox;
 
 #[cfg(test)]

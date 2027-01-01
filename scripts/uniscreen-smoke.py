@@ -97,6 +97,7 @@ class guest:
                 break
             time.sleep(0.04)
         if target := os.environ.get("ANOMALOUS_UNISCREEN_CAPTURE"):
+            Path(target).mkdir(exist_ok=True, parents=True)
             (Path(target) / f"{name}.ppm").write_bytes(path.read_bytes())
         if failed:
             raise RuntimeError(f"{name} " + ", ".join(failed))
@@ -385,7 +386,7 @@ def exec_anomalous_uniscreen_check_session(vm):
     vm.screen("recovery-palette", (251, 123, 0xA2463C), (257, 183, 0xDFDCD5))
     vm.key("esc")
     # Return to the original theme before the full-frame comparison.
-    # Canvas survives a new service while card moves and bindings reset.
+    # The service restores the moved instrument. Its old binding is session-local.
     vm.key("j")
     vm.wait("workspace.canvas_applied", 2)
     vm.key("q", frames=0)
@@ -396,9 +397,10 @@ def exec_anomalous_uniscreen_check_session(vm):
         vm.key(key, frames=0)
     vm.key("ret")
     vm.wait('"kind":"desktop","status":"ok"')
-    restarted = vm.screen("restarted", workspace_tab, first_card)
-    if original != restarted:
-        raise RuntimeError("desktop relaunch did not restore the initial guest frame")
+    vm.screen("restarted", workspace_tab, moved_card, (138, 246, 0xC4C2BD))
+    vm.key("t")
+    vm.screen("binding-reset", (0, 0, 0xE4E1DA))
+    vm.key("t")
     # Keep each relative event inside one PS/2 packet. A held press that
     # moves to a different icon must activate neither of the two commands.
     for _ in range(3):
@@ -407,7 +409,7 @@ def exec_anomalous_uniscreen_check_session(vm):
     vm.button(True)
     vm.motion(26, 0)
     vm.button(False)
-    vm.screen("cancelled-button", first_card, (265, 16, 0xFFFAF8))
+    vm.screen("cancelled-button", moved_card, (265, 16, 0xFFFAF8))
     vm.motion(-26, 0)
     vm.button(True)
     vm.button(False)
