@@ -402,6 +402,7 @@ Anomalous. [ADR 0000](0000-adr-process.md) defines the process and statuses.
 - [0411 — Map Bionic's first allocator page](0411-map-bionics-first-allocator-page.md) — Keep the guarded stack and earlier allocations live through a fourth mapping.
 - [0412 — Inherit setup priority before feature expansion](0412-inherit-setup-priority-before-feature-expansion.md) — Match raw mixed requests to setup through native and ELF profile selection.
 - [0416 — Qualify the Radeon aperture policies](0416-qualify-the-radeon-aperture-policies.md) — Exercise BAR0 sizing and simulated recovery through the pinned driver without device access.
+- [0417 — Verify Radeon recovery in the kernel](0417-verify-radeon-recovery-in-the-kernel.md) — Match the Ny receipt and fresh PCI state before releasing either simulated BAR0 reservation.
 
 ### Decision numbers in earlier branches
 

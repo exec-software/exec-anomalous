@@ -83,6 +83,7 @@ mod owned_workspace_cpu;
 mod preference_proof;
 mod program_manifest;
 mod proof_input;
+mod radeon_owner_smoke;
 mod setup_completion_proof;
 mod shared_veil_smoke;
 mod sidebar_preferences_proof;
@@ -4204,6 +4205,10 @@ fn run() -> Result<(), String> {
             let image = build_image(&["interrupt_test"])?;
             run_qemu_interrupt_smoke(&image)
         }
+        Some("radeon-owner-smoke") => {
+            reject_extra_arguments(arguments)?;
+            radeon_owner_smoke::run()
+        }
         Some("normal-exclusion") => {
             reject_extra_arguments(arguments)?;
             build_and_inspect_normal_image()
@@ -4733,6 +4738,11 @@ fn build_image_for_service(
     } else {
         build_kernel(&root, kernel_features)?;
     }
+    let radeon_policy = if kernel_features == ["radeon_owner_test"] {
+        Some(radeon_owner_smoke::package(&root, &build)?)
+    } else {
+        None
+    };
     let kernel_elf = link_kernel(
         &root,
         &build,
@@ -4856,11 +4866,13 @@ fn build_image_for_service(
                     .as_ref()
                     .map(|artifact| artifact.object.as_path())
             })
-            .or_else(|| console.as_ref().map(|input| input.object())),
+            .or_else(|| console.as_ref().map(|input| input.object()))
+            .or(radeon_policy.as_deref()),
         kernel_link_options {
             companion_payload: darwin_veil,
             resident_padding,
-            discard_unreferenced_sections: service.is_uniscreen()
+            discard_unreferenced_sections: radeon_policy.is_some()
+                || service.is_uniscreen()
                 || darwin_payload.is_some()
                 || native_editor_workspace::selected(kernel_features)
                 || shared_veil_smoke::selected(kernel_features)
@@ -8058,6 +8070,7 @@ fn inspect_normal_feature_exclusion(
     owned_workspace::verify_absent(&symbol_listing, &bytes)?;
     owned_workspace_cpu::verify_absent(&symbol_listing, &bytes)?;
     dispatcher_smoke::verify_absent(&symbol_listing, &bytes)?;
+    radeon_owner_smoke::verify_absent(&symbol_listing, &bytes)?;
     owned_dispatcher_smoke::verify_absent(&symbol_listing, &bytes)?;
     owned_multi_region_smoke::verify_absent(&symbol_listing, &bytes)?;
     owned_source_smoke::verify_absent(&symbol_listing, &bytes)?;
@@ -17996,6 +18009,7 @@ Usage:\n\
   cargo xtask verify-memory-transcript LOG KERNEL_ELF [SECOND_LOG] verify captured memory proof; optional 96M then 320M pair\n\
   cargo xtask memory-smoke prove bounded memory ownership at two RAM sizes\n\
   cargo xtask interrupt-smoke prove bounded IRQ, time, input, and loss delivery\n\
+  cargo xtask radeon-owner-smoke verify simulated Radeon BAR0 rollback in q35\n\
   cargo xtask normal-exclusion verify normal images exclude feature probes\n\
   cargo xtask shell-smoke  inject commands and verify the bootstrap shell"
     );

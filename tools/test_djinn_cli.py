@@ -195,6 +195,8 @@ class djinn_cli_tests(unittest.TestCase):
             "uniscreen-queue-image",
         ):
             self.invoke(launcher, "run", "--", target, status=41)
+        self.env["EXPECTED_UNITS"] = "vesper/radeon crates/abi vessels/workspace-service"
+        self.invoke(launcher, "run", "--", "radeon-owner-smoke", status=41)
         self.env["EXPECTED_UNITS"] = "vesper/radeon"
         for part in ("sdma-policy", "sdma-memory", "rebar-policy", "resize-policy"):
             self.invoke(launcher, "run", "--", f"vesper-{part}-smoke", status=41)

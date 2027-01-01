@@ -209,6 +209,11 @@ To check Resizable BAR without a GPU, use the
 They test BAR0 visibility and size selection, then exercise reassignment
 and rollback with a simulated PCI owner. Physical resizing remains disabled.
 
+Run the [q35 recovery check](docs/djinn.md#verify-radeon-recovery-in-qemu)
+to test the linked Ny policy and the kernel’s handling of interrupted
+updates. It uses simulated registers and checks that a lost result keeps
+both address ranges reserved.
+
 For a [standalone host preview](docs/optional-runtime.md#hosted-radeon-renderer),
 use `./djinn run -- uniscreen-radeon-run`. Linux owns the physical GPU
 and monitor in both modes.

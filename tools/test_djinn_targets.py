@@ -229,6 +229,7 @@ class target_tests(unittest.TestCase):
             ("vesper-sdma-policy-probe", []),
             ("vesper-sdma-memory-smoke", ["extra"]),
             ("vesper-sdma-memory-probe", []),
+            ("radeon-owner-smoke", ["extra"]),
             ("vesper-rebar-policy-smoke", ["extra"]),
             ("vesper-rebar-policy-probe", []),
             ("vesper-resize-policy-smoke", ["extra"]),

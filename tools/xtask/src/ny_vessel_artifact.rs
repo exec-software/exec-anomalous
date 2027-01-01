@@ -634,7 +634,7 @@ fn listing(root: &Path, elf: &Path) -> Result<String, String> {
     .map_err(|_| "Ny vessel symbols are not UTF-8".into())
 }
 
-fn sha256(root: &Path, path: &Path) -> Result<String, String> {
+pub(super) fn sha256(root: &Path, path: &Path) -> Result<String, String> {
     let output = run_output_checked(root, "sha256sum", [path.as_os_str().to_owned()])?;
     let text = String::from_utf8(output).map_err(|_| "sha256sum output is not UTF-8")?;
     let value = text
