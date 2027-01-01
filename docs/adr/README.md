@@ -457,3 +457,4 @@ They are 0380 through 0383 here, in the same order.
 The Darwin C process input record used 0389 on its review branch. It is
 0399 here to keep the desktop replay record and the intervening platform
 records distinct.
+- [0401 — Browse applications on Uniscreen](0401-browse-applications-on-uniscreen.md) — Browse shipped layouts, session choices and tools by application in Reactor.

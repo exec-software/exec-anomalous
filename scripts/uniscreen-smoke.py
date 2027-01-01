@@ -361,10 +361,8 @@ def exec_anomalous_uniscreen_check_session(vm):
     vm.screen("stage", (50, 94, 0x8A3D2F), (311, 11, 0x9F4333))
     vm.key("tab")
     vm.screen("independent", moved_card)
-    vm.key("r")
-    vm.key("down")
-    vm.key("down")
-    vm.key("ret")
+    for key in ("r", "p", "o", "i", "ret"):
+        vm.key(key)
     vm.screen("placed", moved_card, (138, 246, 0xC4C2BD))
     vm.key("s")
     vm.screen("settings", (213, 184, 0xB74A37), (228, 184, 0x33312E))
@@ -821,6 +819,121 @@ def exec_anomalous_uniscreen_pointer(vm):
     return move, click
 
 
+def exec_anomalous_uniscreen_reactor_search(vm, capture):
+    # The focus bar and the Default layout icon disappear on no matches.
+    # Enter must be inert. Escape clears the query before closing Reactor.
+    focus = (656, 185, 0xC44E3A)
+    default = (691, 272, 0xE8E5E0)
+    blank = (691, 272, 0x2A2826)
+    vm.key("r")
+    capture("reactor-open", focus, default)
+    for key in ("z", "z", "ret"):
+        vm.key(key)
+    capture("reactor-empty", (656, 185, 0x2A2826), blank)
+    vm.key("esc")
+    capture("reactor-clear", focus, default)
+    for key in "poi":
+        vm.key(key)
+    capture("reactor-pointer", focus, blank)
+    vm.key("ret")
+    # Ink in Pointer and Session. A search places just one instrument.
+    capture("reactor-placed", first_card, (113, 221, 0xBDBAB6), (590, 216, 0xCECBC6))
+    vm.key("ctrl", "z", frames=2)
+    capture("reactor-undo", first_card, (142, 216, 0xBCB9B6), (590, 216, 0xCECBC6))
+
+
+def exec_anomalous_uniscreen_check_reactor(vm):
+    vm.frame()
+    exec_anomalous_uniscreen_reactor_search(vm, vm.screen)
+    move, click = exec_anomalous_uniscreen_pointer(vm)
+    workspace = (first_card, (142, 216, 0xBCB9B6), (590, 216, 0xCECBC6))
+    inputs = (workspace_tab, (113, 221, 0xBDBAB6), (587, 216, 0xCECBC6))
+    normal = (491, 589, 0xB74B39)
+    wider = (501, 589, 0xB84C39)
+
+    # Fold with the chevron, then apply the other app on this same desk.
+    vm.key("r")
+    click(974, 185)
+    for key in ("down", "right", "ret"):
+        vm.key(key)
+    vm.screen("reactor-input", *inputs)
+
+    # Drag out and back onto the original header to cancel. A free
+    # drop at (480,365) moves the two origins to (30,166) and (500,166).
+    vm.key("r")
+    move(780, 185)
+    vm.button(True)
+    move(580, 280)
+    move(780, 185)
+    vm.button(False)
+    vm.screen("reactor-invalid", (656, 185, 0xC44E3A))
+    vm.key("esc")
+    vm.screen("reactor-cancel", *inputs)
+    vm.key("r")
+    move(780, 185)
+    vm.button(True)
+    move(480, 365)
+    vm.screen("reactor-preview", (459, 365, 0xC44E3A), (500, 365, 0xC44E3A))
+    vm.button(False)
+    vm.screen("reactor-drop", (33, 166, 0x913F30), (110, 187, 0xB3B0AD),
+              (501, 166, 0x403D3A), (558, 187, 0xCECBC6))
+    vm.key("ctrl", "z", frames=2)
+    vm.screen("reactor-drop-undo", *inputs)
+
+    # Clicking the header body restores the shipped pair. Save a real
+    # resize, choose Default, then recall that workbench in a single edit.
+    vm.key("r")
+    click(780, 185)
+    vm.screen("reactor-header", *workspace, normal)
+    vm.key("shift", "right", frames=2)
+    for key in ("r", "down", "down", "down", "ret"):
+        vm.key(key)
+    vm.screen("reactor-recall-ready", (676, 369, 0xC44E3A))
+    vm.key("esc")
+    vm.screen("reactor-saved", *workspace, wider)
+    for key in ("r", "down", "ret"):
+        vm.key(key)
+    vm.screen("reactor-default", *workspace, normal)
+    for key in ("r", "down", "down", "down", "ret"):
+        vm.key(key)
+    vm.screen("reactor-recall", *workspace, wider)
+    vm.key("ctrl", "z", frames=2)
+    vm.screen("reactor-recall-undo", *workspace, normal)
+
+    # Up cancels capture without moving focus. The delayed button release
+    # must leave the expanded app and both original cards available.
+    vm.key("r")
+    move(780, 185)
+    vm.button(True)
+    move(480, 365)
+    vm.screen("reactor-abort-preview", (459, 365, 0xC44E3A), (500, 365, 0xC44E3A))
+    vm.key("up")
+    vm.button(False)
+    vm.screen("reactor-key-abort", (656, 185, 0xC44E3A), (691, 272, 0xE8E5E0))
+
+    # At ten pixels the toolbox yields to the desk. Move straight down
+    # onto Session, staying entirely inside the former panel footprint.
+    for key in "poi":
+        vm.key(key)
+    move(780, 185)
+    vm.button(True)
+    move(780, 194)
+    vm.screen("reactor-tool-held", (656, 185, 0xC44E3A))
+    move(780, 195)
+    vm.screen("reactor-tool-preview", (532, 365, 0xC44E3A))
+    move(780, 345)
+    vm.button(False)
+    vm.screen("reactor-tool-drop", (142, 216, 0xBCB9B6), (583, 221, 0xD6D3CE),
+              (535, 195, 0xB84B38))
+    vm.key("ctrl", "z", frames=2)
+    vm.screen("reactor-tool-undo", *workspace, normal)
+
+    for key in ("r", "left", "down", "right", "down", "down"):
+        vm.key(key)
+    vm.key("ret", frames=card_frames)
+    vm.screen("reactor-input-split", workspace_tab, (50, 377, 0xA14434), (50, 398, 0x3A3936))
+
+
 def exec_anomalous_uniscreen_check_resize(vm):
     vm.frame()
     move, click = exec_anomalous_uniscreen_pointer(vm)
@@ -1078,7 +1191,7 @@ def exec_anomalous_uniscreen_check_shortcut_capacity(vm):
     # translucent inlay agree when we return the pointer to its origin.
     vm.frame()
     move, _ = exec_anomalous_uniscreen_pointer(vm)
-    for key in ("right", "r", "down", "down", "ret", "s", "down", "ret"):
+    for key in ("right", "r", "p", "o", "i", "ret", "s", "down", "ret"):
         vm.key(key)
     first = (213, 178, 0xB64A37)
     original = vm.screen("keys-original", first, (780, 187, 0x3F3D3A), quiet=True)
@@ -1340,6 +1453,8 @@ if __name__ == "__main__":
         exec_anomalous_uniscreen_check_palette(machine)
     with boot(Path(sys.argv[1])) as machine:
         exec_anomalous_uniscreen_check_palette_pointer(machine)
+    with boot(Path(sys.argv[1])) as machine:
+        exec_anomalous_uniscreen_check_reactor(machine)
     with boot(Path(sys.argv[1])) as machine:
         exec_anomalous_uniscreen_check_shortcuts(machine)
     with boot(Path(sys.argv[1])) as machine:

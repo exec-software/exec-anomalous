@@ -458,6 +458,27 @@ have it, install it in `runtime/` and run the verifier above. After
 `./setup.sh`, you can boot the [Rust workspace demo](../readme.md#boot-in-qemu)
 without this SDK.
 
+### Reactor toolbox
+
+Open [Reactor](adr/0401-browse-applications-on-uniscreen.md) with **R**
+or its UNIBAR icon. The chevron or **Right** expands the app. **Left**
+folds it. Type to filter apps, layouts and tools. Use **Up**, **Down**
+or **Tab** and **Enter** to choose. **Esc** clears the query before
+closing the panel.
+
+| To try | Gesture |
+| --- | --- |
+| Place an app | Drag its name onto a free desk. Both cards preview together. Release to replace the pair. **Esc** cancels. |
+| Reset the layout | Click the name or **Default** to apply the app's original free cards on the active tab. |
+| Try a split | Choose **Split across** in Workspace or **Split down** in Input. |
+| Combine tools | Drag a tool onto a free card. Click a tool to use the target at the foot of Reactor. Click the target to change it. |
+| Keep a personal arrangement | Choose **Save current layout** under either app. Choose **Recall layout** to use it or **Replace** to update the slot. |
+
+**Ctrl+Z** and **Ctrl+Y** undo and redo one placement. The two personal
+slots last for the desktop session. [Desks](#remember-desk-layouts)
+keeps the active compositions separately. A profile written by an
+earlier two-desk build still works.
+
 ### Built-in canvas shader
 
 The booted desktop renders [Ember tide](adr/0374-render-ember-tide-on-uniscreen.md)

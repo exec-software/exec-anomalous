@@ -203,6 +203,19 @@ A preset specifies an arrangement of atoms and molecules in the lattice.
 A package can reproduce a familiar IDE layout while leaving its editor,
 debugger and output individually available.
 
+Reactor groups shipped views, personal workbenches and exposed tools
+by application identity. Search across all three. A disclosure control
+opens an application without placing it. Dragging its header into free
+view uses the same shipped view as **Default**. Prefer the declared
+default and fall back to the first shipped view. If there are no views,
+offer the tools alone. A drop must fit and be authorized as one edit,
+including when a one-card view also has an individual tool command.
+Never infer package identity from a display title.
+
+The [development toolbox](../../docs/adr/0401-browse-applications-on-uniscreen.md)
+implements two built-in groups and one session slot per group. The
+following workflow describes the full package model.
+
 1. Open the Reactor and select an application. Choose a shipped view to
    place the developer's arrangement or inspect its pieces.
 2. Create a personal profile under that application. Drag atoms from this
