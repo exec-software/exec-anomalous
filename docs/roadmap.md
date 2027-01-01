@@ -17,11 +17,9 @@ open.
 
 ### Android linker
 
-[Bionic now receives its registered thread ID](adr/0367-recheck-bionic-thread-identity.md)
-twice after initializing its libc globals. Next, serve the one-page
-anonymous allocation at sequence 23 and inspect how Bionic uses it.
-Keep the other three allocations live. Verify that the new page starts
-zeroed, permits writes, denies execution and disappears at retirement.
+[Bionic's first allocator page](adr/0388-map-bionics-first-allocator-page.md)
+requires four simultaneous runtime mappings. Verify its first use after
+the thread queries and preserve the guard on the earlier signal stack.
 Signal delivery and application entry remain separate milestones.
 
 ### Desktop and file model
