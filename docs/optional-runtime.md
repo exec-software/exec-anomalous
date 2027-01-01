@@ -410,7 +410,7 @@ termination can leave that copy behind. The `process` record includes
 the two counts, byte length and input digest. Replay requires the same
 input and executable, along with the two library files in the build
 directory. The next external run replaces both logs. The
-[entry contract](adr/0389-pass-explicit-inputs-to-darwin-main.md)
+[entry contract](adr/0399-pass-explicit-inputs-to-darwin-main.md)
 retains the [stdout limits](#multiple-writes-from-c).
 
 ## Uniscreen guest
@@ -468,6 +468,41 @@ The private drawing interface carries the phase, theme and a built-in
 palette number. The host keeps physical GPU ownership and Threshold
 scans out the guest frame. The [optimized guest link](adr/0376-preview-ember-tide-within-the-workspace-budget.md)
 uses instruction-relative addressing within the existing fixed workspace.
+
+### Remember Canvas settings
+
+Both desks share the theme, backdrop, motion, Ember tide colour and
+phase. **Q** returns to the shell. Type `desktop` to start another
+service with the last [verified Canvas](adr/0388-remember-the-applied-uniscreen-canvas.md).
+Other desk state starts fresh. A moving background resumes from the
+last explicit edit. Preview, Cancel and idle animation never save a frame.
+
+To keep this preference across QEMU boots, use a trusted x86-64 Linux
+host with QEMU GTK. Choose a new path dedicated to the profile. From
+the checkout root, build the queue image and run it on the CPU.
+
+```sh
+./djinn run -- uniscreen-queue-image
+profile="${XDG_STATE_HOME:-$HOME/.local/state}/anomalous/Canvas"
+python3 -I -B scripts/uniscreen-queue.py run --canvas-profile "$profile"
+```
+
+For a paired Vesper queue host, put its executable after `run` and
+before `--canvas-profile`. Close the QEMU window normally to save.
+Reopen with the same path. The launcher writes only a changed, verified
+choice to a private four-byte file. A missing or malformed seed starts
+from defaults. Choose another path if the file is unrecognized or
+another session changed it. Without the option, changes last until the
+VM closes. The guest disk stays in snapshot mode.
+
+Run the launcher checks without a display. The second command uses the
+queue image built above. Append a Radeon queue-host executable to
+`canvas-check` to interrupt the renderer during Apply and test CPU replay.
+
+```sh
+python3 -I -B -m unittest discover -s scripts -p test_uniscreen_canvas.py
+python3 -I -B scripts/uniscreen-queue.py canvas-check
+```
 
 ## Hosted Radeon renderer
 

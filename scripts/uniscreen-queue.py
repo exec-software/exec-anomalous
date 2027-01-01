@@ -3,18 +3,21 @@
 # SPDX-License-Identifier: MIT
 """Run the QEMU-only Uniscreen renderer and compare it with native CPU scanout."""
 import argparse
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 import fcntl
 from hashlib import sha256
 import importlib.util
 import json
 import os
 from pathlib import Path
+import re
 import signal
 import socket
+import stat
 import struct
 import subprocess
 import sys
+import tempfile
 import time
 
 
@@ -117,20 +120,126 @@ def exec_anomalous_uniscreen_queue_session(binary, mode, *, timer_only=False):
         yield queue, receiver
 
 
-def exec_anomalous_uniscreen_queue_boot(fd, interactive=False, *, wake=None):
-    devices = ()
-    descriptors = (fd,)
+def exec_anomalous_uniscreen_canvas_valid(word):
+    # CA v1. Bit zero is reserved. The remaining two-bit selectors each
+    # have three assigned values. Every light, motion and phase value fits.
+    return (word >> 16 == 0x4341 and word & 1 == 0
+            and word & 0x3000 != 0x3000 and word & 0x0c00 != 0x0c00)
+
+
+def exec_anomalous_uniscreen_canvas_load(path):
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    except FileNotFoundError:
+        return 0
+    try:
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid() or info.st_nlink != 1:
+            raise ValueError("Canvas profile must be your own regular file with one link")
+        data = os.read(fd, 5)
+    finally:
+        os.close(fd)
+    word = int.from_bytes(data, "little")
+    return word if len(data) == 4 and exec_anomalous_uniscreen_canvas_valid(word) else 0
+
+
+# Match the complete, consecutive COM1 records written by the supervisor.
+# A truncated line, duplicate field or unrelated JSON cannot acknowledge Apply.
+canvas_frame = re.compile(
+    rb'\{"schema":1,"event":"workspace_service\.frame_presented","level":"info",'
+    rb'"sequence":([1-9][0-9]{0,19}),"rows":768,"width":1024,"height":768\}\r?\n')
+canvas_applied = re.compile(
+    rb'\{"schema":1,"event":"workspace\.canvas_applied","level":"info",'
+    rb'"sequence":([1-9][0-9]{0,19}),"profile":([1-9][0-9]{0,9})\}\r?\n')
+
+
+def exec_anomalous_uniscreen_canvas_latest(log):
+    latest = pending = None
+    with log.open("rb") as stream:
+        while line := stream.readline(256):
+            if not line.endswith(b"\n"):
+                # Never parse a suffix of an overlong serial line.
+                while line and not line.endswith(b"\n"):
+                    line = stream.readline(256)
+                pending = None
+                continue
+            if any(error in line for error in (
+                    b'"level":"fatal"', b'"reason":"user_fault"', b'"reason":"frame_readback"',
+                    b'"reason":"controlled_fault"', b'"reason":"watchdog"')):
+                return None
+            frame = canvas_frame.fullmatch(line)
+            if frame:
+                pending = frame[1]
+                continue
+            if pending is not None:
+                applied = canvas_applied.fullmatch(line)
+                if applied and applied[1] == pending and int(pending) < 1 << 64:
+                    word = int(applied[2])
+                    if exec_anomalous_uniscreen_canvas_valid(word):
+                        latest = word
+                pending = None
+    return latest
+
+
+def exec_anomalous_uniscreen_canvas_save(path, seed, log):
+    word = exec_anomalous_uniscreen_canvas_latest(log)
+    if word is None or word == seed:
+        return
+    # The user owns the destination. Neither the guest nor the renderer
+    # supplies a path. Finish a private sibling before atomic replacement.
+    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    output = tempfile.NamedTemporaryFile(dir=path.parent, prefix=".canvas-", delete=False)
+    try:
+        with output:
+            output.write(word.to_bytes(4, "little"))
+            output.flush()
+            os.fsync(output.fileno())
+        # Serialize compare-and-replace across launchers, including the
+        # first save when there is no destination inode to lock.
+        parent = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY)
+        try:
+            fcntl.flock(parent, fcntl.LOCK_EX)
+            if exec_anomalous_uniscreen_canvas_load(path) != seed:
+                raise RuntimeError("Canvas profile changed during this session")
+            if seed == 0 and path.exists():
+                raise RuntimeError("refusing to replace an unrecognized Canvas profile")
+            os.replace(output.name, path)
+        finally:
+            os.close(parent)
+    except BaseException:
+        Path(output.name).unlink(missing_ok=True)
+        raise
+
+
+@contextmanager
+def exec_anomalous_uniscreen_queue_boot(fd, interactive=False, *, wake=None, canvas_profile=None):
+    devices = descriptors = ()
+    if fd is not None:
+        devices = ("-object", f"memory-backend-file,id=scene,mem-path=/proc/self/fd/{fd},"
+                   f"size={queue_bytes},share=on", "-device", "ivshmem-plain,memdev=scene,addr=08.0")
+        descriptors = (fd,)
     if wake is not None:
         # Use an explicit index. The regular serial log must stay on COM1.
-        devices = ("-chardev", f"socket,id=wake,fd={wake.fileno()}",
-                   "-device", "isa-serial,index=1,iobase=0x2f8,irq=3,chardev=wake",
-                   "-fw_cfg", "name=opt/anomalous/uniscreen-wake,string=com2")
+        devices += ("-chardev", f"socket,id=wake,fd={wake.fileno()}",
+                    "-device", "isa-serial,index=1,iobase=0x2f8,irq=3,chardev=wake",
+                    "-fw_cfg", "name=opt/anomalous/uniscreen-wake,string=com2")
         descriptors += (wake.fileno(),)
-    return uniscreen.boot(
-        image, "-object",
-        f"memory-backend-file,id=scene,mem-path=/proc/self/fd/{fd},size={queue_bytes},share=on",
-        "-device", "ivshmem-plain,memdev=scene,addr=08.0", *devices, pass_fds=descriptors,
-        display="gtk" if interactive else "none")
+    with ExitStack() as stack:
+        if canvas_profile is not None:
+            seed = exec_anomalous_uniscreen_canvas_load(canvas_profile)
+            source = os.memfd_create("canvas", os.MFD_CLOEXEC | os.MFD_ALLOW_SEALING)
+            stack.callback(os.close, source)
+            if os.pwrite(source, seed.to_bytes(4, "little"), 0) != 4:
+                raise OSError("incomplete Canvas seed")
+            fcntl.fcntl(source, fcntl.F_ADD_SEALS, fcntl.F_SEAL_WRITE | fcntl.F_SEAL_SHRINK
+                        | fcntl.F_SEAL_GROW | fcntl.F_SEAL_SEAL)
+            devices += ("-fw_cfg", f"name=opt/anomalous/uniscreen-canvas,file=/proc/self/fd/{source}")
+            descriptors += (source,)
+        with uniscreen.boot(image, *devices, pass_fds=descriptors,
+                             display="gtk" if interactive else "none") as vm:
+            yield vm
+            if canvas_profile is not None and vm.process.poll() == 0:
+                exec_anomalous_uniscreen_canvas_save(canvas_profile, seed, vm.log)
 
 
 @contextmanager
@@ -276,6 +385,10 @@ def exec_anomalous_uniscreen_queue_desktop(vm, source, cpu, queue):
     vm.key("tab")
     capture("retained", (381, 501, 0xB74C39))
     display("retired-display")
+    # Restore phase zero before selecting Particle field. It shares the
+    # phase with Ember tide and must match the original frame on relaunch.
+    for key in ("c", "up", "ret", "home", "ret", "c", "down", "down", "ret", "esc"):
+        vm.key(key)
     vm.key("q", frames=0)
     vm.wait('"reason":"task_exit"')
     vm.wait('"resources_restored":true')
@@ -467,11 +580,71 @@ def exec_anomalous_uniscreen_queue_guest_check():
     print("Guest SDMA requests verified, wrong slot and wrong command page rejected, CPU scans matched")
 
 
+def exec_anomalous_uniscreen_canvas_check(queue=None, wake=None):
+    def close(vm):
+        vm.command("quit")
+        if vm.process.wait(timeout=10) != 0:
+            raise RuntimeError("QEMU did not close cleanly")
+
+    with tempfile.TemporaryDirectory(prefix="uniscreen-canvas-") as directory:
+        profile = Path(directory) / "Canvas"
+        fd = queue[1] if queue else None
+        with exec_anomalous_uniscreen_queue_boot(fd, wake=wake, canvas_profile=profile) as vm:
+            vm.frame()
+            for key in ("c", "up", "ret", "down", "down", "end"):
+                vm.key(key)
+            uniscreen.exec_anomalous_uniscreen_tune_pixels(vm.screen("canvas-draft"), "iris-last")
+            if exec_anomalous_uniscreen_canvas_latest(vm.log) is not None:
+                raise RuntimeError("preview committed before Apply")
+            # Force the exact Apply presentation through queue denial and
+            # CPU replay. A late completion cannot publish a second edit.
+            if queue:
+                completed = vm.count
+                vm.wait('"event":"workspace.queue_complete"', completed)
+                with exec_anomalous_uniscreen_queue_renderer_pause(queue[0]):
+                    vm.key("ret")
+                    vm.wait('"event":"workspace.queue_retired"')
+                exec_anomalous_uniscreen_queue_late_reply(fd, completed)
+            else:
+                vm.key("ret")
+            vm.wait("workspace.canvas_applied")
+            uniscreen.exec_anomalous_uniscreen_tune_pixels(vm.screen("canvas-applied"), "iris-last")
+            for key in ("c", "up", "ret", "home", "up", "esc", "esc"):
+                vm.key(key)
+            if vm.log.read_bytes().count(b"workspace.canvas_applied") != 1:
+                raise RuntimeError("cancel or replay changed the applied profile")
+            vm.key("q", frames=0)
+            vm.wait('"resources_restored":true')
+            vm.wait("bootstrap_shell.prompt")
+            for key in "desktop":
+                vm.key(key, frames=0)
+            vm.key("ret")
+            vm.wait('"kind":"desktop","status":"ok"')
+            relaunched = vm.screen("canvas-relaunched", quiet=True)
+            uniscreen.exec_anomalous_uniscreen_tune_pixels(relaunched, "iris-last")
+            close(vm)
+        if exec_anomalous_uniscreen_canvas_load(profile) != 0x43412bfe:
+            raise RuntimeError("clean close lost the selected profile")
+        before = profile.stat()
+        with exec_anomalous_uniscreen_queue_boot(None, canvas_profile=profile) as vm:
+            vm.frame()
+            original = vm.screen("canvas-restored", quiet=True)
+            uniscreen.exec_anomalous_uniscreen_tune_pixels(original, "iris-last")
+            if original != relaunched:
+                raise RuntimeError("cold boot differed from the relaunched desktop")
+            if exec_anomalous_uniscreen_canvas_latest(vm.log) is not None:
+                raise RuntimeError("relaunch emitted an edit")
+            close(vm)
+        if not os.path.samestat(before, profile.stat()):
+            raise RuntimeError("idle session replaced its profile")
+    print("Canvas Apply, cancel, clean close, cold boot and service relaunch passed")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("mode", choices=("run", "smoke", "reference", "guest-check"),
-                        help="open GTK, test Radeon or Mesa, or check the guest without a GPU")
-    parser.add_argument("binary", type=Path, nargs="?", help="path to the Linux Vesper Radeon queue-host")
+    parser.add_argument("mode", choices=("run", "smoke", "reference", "guest-check", "canvas-check"),
+                        help="open GTK, test Radeon or Mesa, or check the guest or Canvas profile")
+    parser.add_argument("binary", type=Path, nargs="?", help="path to the Linux Vesper Radeon queue-host (omit for a CPU run)")
     required = parser.add_mutually_exclusive_group()
     required.add_argument("--require-sdma", action="store_true",
                           help="require the logical SDM1 copy profile")
@@ -479,7 +652,12 @@ def main():
                           help="require SDM2 with guest GPU addresses")
     parser.add_argument("--timer-only", action="store_true",
                         help="omit the optional completion channel and use the original host CLI")
+    parser.add_argument("--canvas-profile", type=Path, metavar="PATH",
+                        help="restore and save Canvas choices on clean window close (run only, "
+                             "omit the renderer binary for CPU)")
     args = parser.parse_args()
+    if args.canvas_profile is not None and args.mode != "run":
+        parser.error("--canvas-profile requires run")
     if not image.is_file():
         parser.error(f"missing guest image {image}")
     if args.mode == "guest-check":
@@ -487,7 +665,17 @@ def main():
             parser.error("guest-check takes no renderer or options")
         exec_anomalous_uniscreen_queue_guest_check()
         return 0
+    if args.mode == "canvas-check" and not args.binary:
+        if args.require_sdma or args.require_sdma_va or args.timer_only:
+            parser.error("renderer options require a queue-host binary")
+        exec_anomalous_uniscreen_canvas_check()
+        return 0
     if not args.binary:
+        if args.mode == "run" and not (args.require_sdma or args.require_sdma_va or args.timer_only):
+            print("Close the QEMU window to stop. The guest is using its CPU renderer.", flush=True)
+            with exec_anomalous_uniscreen_queue_boot(
+                    None, interactive=True, canvas_profile=args.canvas_profile) as vm:
+                return vm.process.wait()
         parser.error("a queue-host binary is required")
     with exec_anomalous_uniscreen_queue_session(
             args.binary, args.mode, timer_only=args.timer_only) as (queue, wake):
@@ -496,10 +684,14 @@ def main():
             raise RuntimeError("the renderer did not offer guest-directed Radeon copies")
         if args.require_sdma_va and os.pread(fd, 4, 28) != sdma_va_tag:
             raise RuntimeError("the renderer did not offer guest GPU addresses")
+        if args.mode == "canvas-check":
+            exec_anomalous_uniscreen_canvas_check(queue, wake)
+            return 0
         if args.mode == "run":
             print("Close the QEMU window to stop. The guest keeps its CPU renderer if the queue retires.",
                   flush=True)
-            with exec_anomalous_uniscreen_queue_boot(fd, interactive=True, wake=wake) as vm:
+            with exec_anomalous_uniscreen_queue_boot(
+                    fd, interactive=True, wake=wake, canvas_profile=args.canvas_profile) as vm:
                 return vm.process.wait()
         cpu = {}
         with uniscreen.boot(image) as vm:

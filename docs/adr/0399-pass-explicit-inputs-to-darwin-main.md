@@ -1,4 +1,4 @@
-# ADR 0389 — Pass explicit inputs to Darwin main
+# ADR 0399 — Pass explicit inputs to Darwin main
 
 - Status — Proposed
 - Date — 2026-12-31

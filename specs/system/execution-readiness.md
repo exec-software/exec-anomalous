@@ -18,7 +18,7 @@ always require all 14 boot records.
 
 ## Darwin C process inputs (2026-12-31)
 
-[ADR 0389](../../docs/adr/0389-pass-explicit-inputs-to-darwin-main.md)
+[ADR 0399](../../docs/adr/0399-pass-explicit-inputs-to-darwin-main.md)
 extends only the returning C entry convention. When present, the
 single `opt/anomalous-darwin-process` firmware file is 552 bytes.
 The first eight bytes give the input length in little-endian order.
