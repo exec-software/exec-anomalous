@@ -76,7 +76,7 @@ pub(super) unsafe fn item<const N: usize>(name: &[u8]) -> Option<[u8; N]> {
 
 /// # Safety
 /// Same exclusive boot-time port claim as `item`.
-#[cfg(all(not(test), feature = "apic_routing"))]
+#[cfg(all(not(test), any(feature = "timebase", feature = "apic_routing")))]
 pub(super) unsafe fn matches<const N: usize>(name: &[u8], expected: &[u8; N]) -> bool {
     // SAFETY: The caller owns the firmware selector for the entire scan.
     unsafe { item::<N>(name) }.as_ref() == Some(expected)

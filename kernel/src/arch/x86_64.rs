@@ -673,7 +673,12 @@ mod apic;
 mod clock;
 #[cfg(any(test, feature = "platform_probe"))]
 mod pcie;
-#[cfg(any(test, feature = "dma_recovery_test", feature = "apic_routing"))]
+#[cfg(any(
+    test,
+    feature = "timebase",
+    feature = "dma_recovery_test",
+    feature = "apic_routing"
+))]
 mod platform_permit;
 
 // Feature-only consumer of the firmware and device descriptions.

@@ -71,6 +71,7 @@ mod source_write_artifact;
 mod source_write_smoke;
 mod source_zero_smoke;
 mod supervised_renderer_oracle;
+mod timebase_smoke;
 mod veil_application_artifact;
 mod veil_application_smoke;
 mod workspace_dev;
@@ -3433,6 +3434,12 @@ fn run() -> Result<(), String> {
             build_and_inspect_normal_image()?;
             let image = build_image(&["interrupt_test"])?;
             run_qemu_interrupt_smoke(&image)
+        }
+        Some("timebase-smoke") => {
+            reject_extra_arguments(arguments)?;
+            build_and_inspect_normal_image()?;
+            let image = build_image(&["timebase"])?;
+            timebase_smoke::run(&image)
         }
         Some("apic-routing-smoke") => {
             reject_extra_arguments(arguments)?;
@@ -7020,6 +7027,9 @@ fn inspect_normal_feature_exclusion(
         "platform.probe.",
         "platform.pcie.",
         "platform.routing.",
+        "platform.tsc.",
+        "opt/anomalous/timebase",
+        "q35-hpet-v1",
         "opt/anomalous/apic",
         "q35-timer-v1",
     ] {
@@ -16927,6 +16937,7 @@ Usage:\n\
   cargo xtask verify-memory-transcript LOG KERNEL_ELF [SECOND_LOG] verify captured memory proof; optional 96M then 320M pair\n\
   cargo xtask memory-smoke prove bounded memory ownership at two RAM sizes\n\
   cargo xtask interrupt-smoke prove bounded IRQ, time, input, and loss delivery\n\
+  cargo xtask timebase-smoke observe a temporary HPET calibration with PIT delivery\n\
   cargo xtask apic-routing-smoke verify the q35 PIT transfer and PIC restoration\n\
   cargo xtask platform-probe-smoke report ACPI topology and PCI devices read-only\n\
   cargo xtask dma-recovery-smoke verify DMA ownership and recovery on an isolated AHCI controller\n\

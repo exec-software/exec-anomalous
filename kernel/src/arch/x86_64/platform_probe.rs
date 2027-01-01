@@ -389,6 +389,8 @@ pub fn report(serial: &mut impl Write) {
         let space = report_acpi(serial);
         report_pci(serial, space.as_ref());
         report_apic(serial);
+        #[cfg(feature = "timebase")]
+        super::clock::report_calibration(serial);
     });
     #[cfg(feature = "apic_routing")]
     match apic::exercise() {

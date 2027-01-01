@@ -245,6 +245,10 @@ memory-smoke:
 interrupt-smoke:
 	cargo xtask interrupt-smoke
 
+.PHONY: timebase-smoke
+timebase-smoke:
+	cargo xtask timebase-smoke
+
 .PHONY: apic-routing-smoke
 apic-routing-smoke:
 	cargo xtask apic-routing-smoke
