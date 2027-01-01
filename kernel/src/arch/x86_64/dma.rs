@@ -185,6 +185,46 @@ impl<'a, 'ledger> dma_pool<'a, 'ledger> {
             .ok_or(dma_error::extent_outside_window)
     }
 
+    /// Transfer only an aligned word, never a slice or pointer which could
+    /// survive the next bind. Offsets are in bytes, relative to the grant.
+    fn word_address(&self, grant: &dma_grant, offset: usize) -> Result<usize, dma_error> {
+        let range = self.cpu_range(grant)?;
+        if !offset.is_multiple_of(8) || offset > range.length as usize - 8 {
+            return Err(dma_error::extent_outside_window);
+        }
+        Ok(range.base as usize + offset)
+    }
+
+    pub(super) fn read_word(&self, grant: &dma_grant, offset: usize) -> Result<u64, dma_error> {
+        let address = self.word_address(grant, offset)?;
+        #[cfg(test)]
+        let word = self.memory.words[address / 8];
+        #[cfg(not(test))]
+        // SAFETY: The word is aligned and entirely within the CPU-owned,
+        // exclusively mapped grant. No hardware binding remains.
+        let word = unsafe { core::ptr::without_provenance::<u64>(address).read_volatile() };
+        Ok(word)
+    }
+
+    pub(super) fn write_word(
+        &mut self,
+        grant: &mut dma_grant,
+        offset: usize,
+        value: u64,
+    ) -> Result<(), dma_error> {
+        let address = self.word_address(grant, offset)?;
+        #[cfg(test)]
+        {
+            self.memory.words[address / 8] = value;
+        }
+        #[cfg(not(test))]
+        // SAFETY: The same checked exclusive extent as read_word.
+        unsafe {
+            core::ptr::without_provenance_mut::<u64>(address).write_volatile(value)
+        };
+        Ok(())
+    }
+
     pub(super) fn fill_and_verify(
         &mut self,
         grant: &mut dma_grant,
@@ -407,6 +447,32 @@ mod tests {
                     .iter()
                     .all(|word| *word == u64::MAX)
             );
+        });
+    }
+
+    #[test]
+    fn words_cannot_cross_the_checked_extent_or_a_handoff() {
+        with_test_allocator(|dma| {
+            let mut grant = dma.allocate(1, 1).unwrap();
+            for offset in [1, 4092, 4096, usize::MAX - 7, usize::MAX] {
+                assert_eq!(
+                    dma.write_word(&mut grant, offset, 1),
+                    Err(dma_error::extent_outside_window)
+                );
+                assert_eq!(
+                    dma.read_word(&grant, offset),
+                    Err(dma_error::extent_outside_window)
+                );
+            }
+            dma.write_word(&mut grant, 4088, 987).unwrap();
+            assert_eq!(dma.read_word(&grant, 4088), Ok(987));
+            dma.bind(&mut grant).unwrap();
+            assert!(dma.write_word(&mut grant, 0, 0).is_err());
+            assert!(dma.read_word(&grant, 4088).is_err());
+            // SAFETY: No device exists in this model and no address escaped.
+            unsafe { dma.unbind(&mut grant) }.unwrap();
+            dma.release(&mut grant).unwrap();
+            assert!(dma.read_word(&grant, 0).is_err());
         });
     }
 

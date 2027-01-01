@@ -1,5 +1,5 @@
-//! ADR 0400. An opt-in, empty secondary ICH9 owns one FIS receive page.
-//! No storage command, data transfer request, interrupt enable or HBA reset.
+//! ADRs 0400 and 0401. Separate opt-ins for empty receive recovery and
+//! one fixed read on a secondary ICH9. No storage write, IRQ enable or reset.
 //! Only an observed idle engine and a verified detached address retire a grant.
 
 use super::dma::{dma_allocator, dma_error, dma_grant};
@@ -10,6 +10,7 @@ use core::sync::atomic::{Ordering, fence};
 mod hardware;
 #[cfg(not(test))]
 pub(super) use hardware::candidate;
+mod disk;
 mod permit;
 #[cfg(test)]
 mod tests;
@@ -42,6 +43,12 @@ type result<T> = Result<T, &'static str>;
 /// Certify all six ports, including the five we never write. Preserve the
 /// inert firmware addresses. A zero status is required even on an empty drive.
 fn stopped(io: &mut impl registers) -> result<layout> {
+    inspect(io, None)
+}
+
+/// Only the privileged disk mode can request a linked first port. All
+/// other ports and every interrupt and command slot must remain idle.
+fn inspect(io: &mut impl registers, disk_command: Option<u32>) -> result<layout> {
     if !io.current()
         || io.read(0) != 0xc014_1f05
         || io.read(4) != 0x8000_0000
@@ -57,12 +64,21 @@ fn stopped(io: &mut impl registers) -> result<layout> {
     };
     for i in 0..6 {
         let port = first_port + i as u32 * 0x80;
-        if io.read(port + 0x28) != 0 {
+        let disk = disk_command.filter(|_| i == 0);
+        if disk.is_some() {
+            if io.read(port + 0x28) != 0x113
+                || io.read(port + 0x24) != 0x101
+                || io.read(port + 0x20) != 0x50
+                || io.read(port + 0x2c) != 0
+            {
+                return Err("disk_profile");
+            }
+        } else if io.read(port + 0x28) != 0 {
             return Err("occupied");
         }
-        // PxIS, PxIE, PxSERR, PxSACT and PxCI. All command and receive
-        // engines must be stopped. Never acknowledge a pending event.
-        if io.read(port + 0x18) != idle
+        // PxIS, PxIE, PxSERR, PxSACT and PxCI. Require the exact engine
+        // state at this handoff. Never acknowledge a pre-existing event.
+        if io.read(port + 0x18) != disk.unwrap_or(idle)
             || [0x10, 0x14, 0x30, 0x34, 0x38]
                 .iter()
                 .any(|offset| io.read(port + offset) != 0)
@@ -255,6 +271,8 @@ fn exercise(io: &mut impl registers, dma: &mut dma_allocator<'_>) -> result<()> 
 fn finish_probe(outcome: result<()>, unmapped: bool) -> result<()> {
     match (outcome, unmapped) {
         (result, true) => result,
+        (Err("identify_outcome_unknown"), false) => Err("identify_outcome_unknown_unmap_failed"),
+        (Err("outcome_unknown"), false) => Err("outcome_unknown_unmap_failed"),
         (Err("quarantined"), false) => Err("quarantined_unmap_failed"),
         (Err("unbind_failed"), false) => Err("unbind_and_unmap_failed"),
         (Err("scrub_failed"), false) => Err("scrub_and_unmap_failed"),

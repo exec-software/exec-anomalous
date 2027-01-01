@@ -1,5 +1,5 @@
 //! QEMU q35 256 MiB, one BSP, no hotplug. The boot controller is read only.
-use super::{command, exercise, fis, idle, permit, receive_enable, registers, result};
+use super::{command, disk, exercise, fis, idle, permit, receive_enable, registers, result};
 use crate::arch::x86_64::{
     device_mapping::{device_region, map_device, unmap_device},
     dma::{dma_allocator, dma_window},
@@ -53,7 +53,13 @@ impl candidate {
 
     pub(in super::super) fn report(self, serial: &mut impl Write, scan: pci::pci_scan) {
         match self.run(scan) {
-            Ok(()) => {
+            Ok(true) => {
+                let _ = writeln!(
+                    serial,
+                    r#"{{"schema":1,"event":"platform.dma.read","level":"info","address":{proof},"port":0,"frames":1,"identified":true,"sectors":4096,"lba":7,"bytes":512,"verified":true,"stopped":true,"restored":true,"scrubbed":true,"accounting_restored":true,"unmapped":true}}"#
+                );
+            }
+            Ok(false) => {
                 let _ = writeln!(
                     serial,
                     r#"{{"schema":1,"event":"platform.dma.recovered","level":"info","address":{proof},"port":0,"frames":1,"running":true,"release_blocked":true,"quarantined":true,"stopped":true,"restored":true,"scrubbed":true,"accounting_restored":true,"unmapped":true}}"#
@@ -68,15 +74,13 @@ impl candidate {
         }
     }
 
-    fn run(self, scan: pci::pci_scan) -> result<()> {
+    fn run(self, scan: pci::pci_scan) -> result<bool> {
         if interrupts::interrupts_enabled() || !self.host {
             return Err("not_authorized");
         }
         // SAFETY: Sole BSP in the interrupt-masked platform report. Only
         // this opt-in image owns the firmware selector for this interval.
-        if !unsafe { permit::present() } {
-            return Err("not_authorized");
-        }
+        let mode = unsafe { permit::present() }.ok_or("not_authorized")?;
         if !self.secondary {
             return Err("missing");
         }
@@ -107,11 +111,17 @@ impl candidate {
             // SAFETY: The q35 low RAM window is identity mapped WB. Only
             // free ledger frames are offered, on this one coherent BSP.
             let mut dma = unsafe { dma_allocator::new(ledger, window) };
-            exercise(&mut port(&region), &mut dma)
+            match mode {
+                permit::mode::empty => exercise(&mut port(&region), &mut dma),
+                permit::mode::disk | permit::mode::lost => {
+                    disk::exercise(&mut port(&region), &mut dma, mode == permit::mode::lost)
+                }
+            }
         });
         // SAFETY: The callback has returned. No register reference escapes.
         let unmapped = unsafe { unmap_device(region) }.is_ok();
         super::finish_probe(outcome.unwrap_or(Err("allocator_busy")), unmapped)
+            .map(|()| mode != permit::mode::empty)
     }
 }
 
@@ -161,5 +171,31 @@ impl registers for port<'_> {
         unsafe {
             core::ptr::write_volatile((self.0.base() + u64::from(command)) as *mut u32, value)
         }
+    }
+}
+
+impl disk::engine for port<'_> {
+    fn set_list(&mut self, address: u32) {
+        // SAFETY: Low half only on the stopped port with a verified zero upper half.
+        unsafe { core::ptr::write_volatile((self.0.base() + 0x100) as *mut u32, address) }
+    }
+
+    fn enable_commands(&mut self, enabled: bool) {
+        let value = idle | receive_enable | u32::from(enabled);
+        // SAFETY: Only ST changes. The receiver was verified running.
+        unsafe {
+            core::ptr::write_volatile((self.0.base() + u64::from(command)) as *mut u32, value)
+        }
+    }
+
+    fn issue_zero(&mut self) {
+        // SAFETY: PxCI on the checked secondary, slot zero only. Its sole
+        // read-only descriptor tree was bound before publication.
+        unsafe { core::ptr::write_volatile((self.0.base() + 0x138) as *mut u32, 1) }
+    }
+
+    fn acknowledge(&mut self, indications: u32) {
+        // SAFETY: PxIS, W1C for exactly the measured DHRS and optional PSS.
+        unsafe { core::ptr::write_volatile((self.0.base() + 0x110) as *mut u32, indications & 3) }
     }
 }

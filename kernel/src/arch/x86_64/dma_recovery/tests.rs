@@ -15,6 +15,9 @@ enum fault {
     replaced,
     lost_restore,
     disappeared,
+    pending,
+    bad_status,
+    replaced_after_issue,
 }
 
 struct model {
@@ -76,7 +79,9 @@ impl registers for model {
     fn enable_receive(&mut self, enable: bool) {
         let cmd = self.read(command);
         assert_eq!(cmd & !(receive_enable | receive_running), idle);
-        assert_ne!(self.read(fis), old);
+        if self.words[0x128 / 4] == 0 || enable {
+            assert_ne!(self.read(fis), old);
+        }
         self.writes
             .push((command, if enable { idle | receive_enable } else { idle }));
         if enable && self.fault == fault::replaced {
@@ -256,4 +261,120 @@ fn an_unmap_failure_does_not_hide_a_quarantined_frame() {
         finish_probe(Err("scrub_failed"), false),
         Err("scrub_and_unmap_failed")
     );
+}
+
+impl model {
+    fn disk(failure: fault) -> Self {
+        let mut io = Self::new(failure);
+        io.words[0x118 / 4] = 0xc017;
+        io.words[0x120 / 4] = 0x50;
+        io.words[0x124 / 4] = 0x101;
+        io.words[0x128 / 4] = 0x113;
+        io
+    }
+}
+
+impl disk::engine for model {
+    fn set_list(&mut self, address: u32) {
+        assert_eq!(self.read(command), idle);
+        self.writes.push((first_port, address));
+        self.words[first_port as usize / 4] = address;
+    }
+
+    fn enable_commands(&mut self, enabled: bool) {
+        assert_eq!(self.read(0x138), 0, "stop would erase a pending request");
+        assert_eq!(self.read(command), if enabled { active } else { 0xc017 });
+        self.writes
+            .push((command, if enabled { 0x17 } else { 0x16 }));
+        self.words[command as usize / 4] = if enabled { 0xc017 } else { active };
+    }
+
+    fn issue_zero(&mut self) {
+        assert_eq!(self.read(command), 0xc017);
+        assert_eq!(self.read(first_port), 3 * 4096);
+        assert_eq!(self.read(fis), 3 * 4096 + 1024);
+        self.writes.push((0x138, 1));
+        match self.fault {
+            fault::pending => self.words[0x138 / 4] = 1,
+            fault::bad_status => self.words[0x110 / 4] = 1 << 30,
+            fault::replaced_after_issue => {
+                self.words[0x110 / 4] = 3;
+                self.words[0x104 / 4] = 1;
+            }
+            _ => self.words[0x110 / 4] = 3,
+        }
+    }
+
+    fn acknowledge(&mut self, indications: u32) {
+        assert_eq!(self.read(0x110), indications);
+        self.writes.push((0x110, indications));
+        self.words[0x110 / 4] = 0;
+    }
+}
+
+#[test]
+fn disk_refuses_pending_work_wrong_media_and_other_links_before_stopping_firmware() {
+    with_test_allocator(|dma| {
+        let before = dma.accounting();
+        for offset in [
+            4, 8, 0x104, 0x10c, 0x110, 0x114, 0x118, 0x120, 0x124, 0x128, 0x12c, 0x130, 0x134,
+            0x138, 0x1a8, 0x3a8,
+        ] {
+            let mut io = model::disk(fault::none);
+            io.words[offset / 4] ^= 1;
+            assert!(
+                disk::exercise(&mut io, dma, false).is_err(),
+                "accepted {offset:x}"
+            );
+            assert!(io.writes.is_empty());
+            assert_eq!(dma.accounting(), before);
+        }
+    });
+}
+
+#[test]
+fn lost_issue_or_ownership_never_allows_stop_retry_or_reallocation() {
+    for failure in [
+        fault::pending,
+        fault::bad_status,
+        fault::replaced_after_issue,
+    ] {
+        with_test_allocator(|dma| {
+            let before = dma.accounting();
+            let mut io = model::disk(failure);
+            assert_eq!(
+                disk::exercise(&mut io, dma, false),
+                Err("identify_outcome_unknown")
+            );
+            assert_eq!(io.writes.last(), Some(&(0x138, 1)));
+            assert_eq!(dma.accounting().bound_leases, before.bound_leases + 1);
+            let mut other = dma.allocate(1, 1).unwrap();
+            assert_ne!(other.physical_base(), 3 * 4096);
+            dma.release(&mut other).unwrap();
+        });
+    }
+}
+
+#[test]
+fn a_clear_slot_alone_cannot_fabricate_identify_or_issue_the_read() {
+    with_test_allocator(|dma| {
+        let before = dma.accounting();
+        let mut io = model::disk(fault::none);
+        let mut original = io.words;
+        original[0x118 / 4] = idle;
+        // This model acknowledges the command but never writes PRDBC or data.
+        assert_eq!(
+            disk::exercise(&mut io, dma, false),
+            Err("transfer_length_or_layout")
+        );
+        assert_eq!(
+            io.writes
+                .iter()
+                .filter(|&&(offset, _)| offset == 0x138)
+                .count(),
+            1
+        );
+        assert_eq!(io.words, original);
+        assert_eq!(dma.accounting(), before);
+    });
 }

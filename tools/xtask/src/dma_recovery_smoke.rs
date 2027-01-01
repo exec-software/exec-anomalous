@@ -1,6 +1,7 @@
 //! Observe the q35 boot controller while a separate, empty ICH9 exercises
 //! ownership recovery. An empty optical drive supplies the occupied control.
-//! No external storage, monitor, network peer or disk payload is required.
+//! A separate opt-in issues two read-only commands against a freshly
+//! created scratch image on that controller. No user media are accepted.
 
 use super::*;
 
@@ -10,6 +11,54 @@ const opt_in: &str = "name=opt/anomalous/dma-recovery,string=ich9-empty-v1";
 const secondary_refusal: &str = r#"{"schema":1,"event":"platform.ahci.refused","level":"warn","address":2147493888,"reason":"controller_profile"}"#;
 const recovered: &str = r#"{"schema":1,"event":"platform.dma.recovered","level":"info","address":2147493888,"port":0,"frames":1,"running":true,"release_blocked":true,"quarantined":true,"stopped":true,"restored":true,"scrubbed":true,"accounting_restored":true,"unmapped":true}"#;
 
+const read_opt_in: &str = "name=opt/anomalous/dma-recovery,string=ich9-read1-v1";
+const lost_opt_in: &str = "name=opt/anomalous/dma-recovery,string=ich9-lost1-v1";
+const read_success: &str = r#"{"schema":1,"event":"platform.dma.read","level":"info","address":2147493888,"port":0,"frames":1,"identified":true,"sectors":4096,"lba":7,"bytes":512,"verified":true,"stopped":true,"restored":true,"scrubbed":true,"accounting_restored":true,"unmapped":true}"#;
+
+struct scratch_disk(PathBuf);
+
+impl Drop for scratch_disk {
+    fn drop(&mut self) {
+        let _ = fs::remove_file(&self.0);
+    }
+}
+
+impl scratch_disk {
+    fn new(directory: &Path, corrupt: bool) -> Result<Self, String> {
+        let path = directory.join(format!("ahci-scratch-{}.raw", std::process::id()));
+        let mut options = OpenOptions::new();
+        options.create_new(true).write(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(0o600);
+        }
+        let mut file = options
+            .open(&path)
+            .map_err(|e| format!("create fresh AHCI image: {e}"))?;
+        let disk = Self(path);
+        let mut sector = [0u8; 512];
+        for (index, bytes) in sector.chunks_exact_mut(8).enumerate() {
+            bytes.copy_from_slice(&(0x1e3d_5a78_9bb9_d6f4u64 ^ index as u64).to_le_bytes());
+        }
+        if corrupt {
+            sector[511] ^= 1;
+        }
+        file.set_len(4096 * 512)
+            .and_then(|()| file.seek(SeekFrom::Start(7 * 512)))
+            .and_then(|_| file.write_all(&sector))
+            .and_then(|()| file.sync_all())
+            .map_err(|e| format!("prepare AHCI sector: {e}"))?;
+        Ok(disk)
+    }
+}
+
+fn escaped(path: &Path) -> Result<String, String> {
+    path.to_str()
+        .map(|s| s.replace(',', ",,"))
+        .ok_or_else(|| "non-UTF-8 AHCI fixture path".into())
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum fixture {
     empty,
@@ -17,19 +66,59 @@ enum fixture {
     missing,
     no_pat,
     no_opt_in,
+    read,
+    foreign,
+    corrupt,
+    lost,
 }
 
-const fixtures: [fixture; 5] = [
+const fixtures: [fixture; 9] = [
     fixture::empty,
     fixture::occupied,
     fixture::missing,
     fixture::no_pat,
     fixture::no_opt_in,
+    fixture::read,
+    fixture::foreign,
+    fixture::corrupt,
+    fixture::lost,
 ];
 
 impl fixture {
-    fn command(self, image: &Path) -> Result<Command, String> {
-        let mut command = qemu_command(image)?;
+    fn disk(self) -> bool {
+        matches!(
+            self,
+            Self::read | Self::foreign | Self::corrupt | Self::lost
+        )
+    }
+
+    fn command(self, image: &Path, disk: Option<&scratch_disk>) -> Result<Command, String> {
+        if self.disk() != disk.is_some() {
+            return Err("incorrect AHCI scratch disk profile".into());
+        }
+        let mut command = if let Some(disk) = disk {
+            // Explicit boot order prevents SeaBIOS from selecting the lower
+            // numbered secondary controller. Both disks use snapshot overlays.
+            let mut qemu = Command::new("qemu-system-x86_64");
+            qemu.current_dir(repository_root()?).args([
+                "-machine",
+                "q35",
+                "-m",
+                "256M",
+                "-no-reboot",
+                "-serial",
+                "stdio",
+                "-drive",
+                &format!("if=none,id=start,format=raw,file={}", escaped(image)?),
+                "-device",
+                "ide-hd,drive=start,bus=ide.0,bootindex=1",
+                "-drive",
+                &format!("if=none,id=scratch,format=raw,file={}", escaped(&disk.0)?),
+            ]);
+            qemu
+        } else {
+            qemu_command(image)?
+        };
         command.args([
             "-snapshot",
             "-display",
@@ -48,7 +137,17 @@ impl fixture {
         if self != Self::missing {
             command.args(["-device", controller]);
         }
-        if self != Self::no_opt_in {
+        if self.disk() {
+            let serial = if self == Self::foreign {
+                "ANOMALOUS-AHCI-00002"
+            } else {
+                "ANOMALOUS-AHCI-00001"
+            };
+            command.args([
+                "-device", &format!("ide-hd,drive=scratch,bus=proof.0,serial={serial},logical_block_size=512,physical_block_size=512"),
+                "-fw_cfg", if self == Self::lost { lost_opt_in } else { read_opt_in },
+            ]);
+        } else if self != Self::no_opt_in {
             command.args(["-fw_cfg", opt_in]);
         }
         match self {
@@ -67,6 +166,10 @@ impl fixture {
     fn outcome(self) -> String {
         let reason = match self {
             Self::empty => return recovered.into(),
+            Self::read => return read_success.into(),
+            Self::foreign => "disk_identity",
+            Self::corrupt => "sector_mismatch",
+            Self::lost => "outcome_unknown",
             Self::occupied => "occupied",
             Self::missing => "missing",
             Self::no_pat => "mapping_failed",
@@ -146,12 +249,22 @@ impl fixture {
 
 pub(super) fn run(image: &Path) -> Result<(), String> {
     for case in fixtures {
-        run_qemu_with_transcript(case.command(image)?, smoke_timeout, |status, transcript| {
-            case.verify(status, transcript)
-        })
+        let disk = if case.disk() {
+            Some(scratch_disk::new(
+                image.parent().ok_or("AHCI boot image has no parent")?,
+                case == fixture::corrupt,
+            )?)
+        } else {
+            None
+        };
+        run_qemu_with_transcript(
+            case.command(image, disk.as_ref())?,
+            smoke_timeout,
+            |status, transcript| case.verify(status, transcript),
+        )
         .map_err(|error| format!("DMA recovery fixture {case:?}: {error}"))?;
     }
-    println!("DMA recovery passed on the empty ICH9 and refused all four control cases");
+    println!("DMA recovery and the isolated AHCI read passed with all seven refusal cases");
     Ok(())
 }
 
@@ -161,6 +274,9 @@ pub(super) fn verify_absent(symbols: &str, bytes: &[u8]) -> Result<(), String> {
         event_prefix,
         "opt/anomalous/dma-recovery",
         "ich9-empty-v1",
+        "ich9-read1-v1",
+        "ich9-lost1-v1",
+        "ANOMALOUS-AHCI-00001",
     ] {
         if symbols.contains(marker)
             || bytes
@@ -203,6 +319,10 @@ mod tests {
         }
         lines.push(match case {
             fixture::empty => recovered,
+            fixture::read => read_success,
+            fixture::foreign => r#"{"schema":1,"event":"platform.dma.refused","level":"warn","reason":"disk_identity"}"#,
+            fixture::corrupt => r#"{"schema":1,"event":"platform.dma.refused","level":"warn","reason":"sector_mismatch"}"#,
+            fixture::lost => r#"{"schema":1,"event":"platform.dma.refused","level":"warn","reason":"outcome_unknown"}"#,
             fixture::occupied => r#"{"schema":1,"event":"platform.dma.refused","level":"warn","reason":"occupied"}"#,
             fixture::missing => r#"{"schema":1,"event":"platform.dma.refused","level":"warn","reason":"missing"}"#,
             fixture::no_pat => r#"{"schema":1,"event":"platform.dma.refused","level":"warn","reason":"mapping_failed"}"#,
@@ -289,9 +409,12 @@ mod tests {
     }
 
     #[test]
-    fn commands_keep_only_the_boot_disk_and_empty_optical_drives() {
+    fn only_read_profiles_attach_a_fresh_isolated_secondary_disk() {
         for case in fixtures {
-            let command = case.command(Path::new("proof.img")).unwrap();
+            let disk = case
+                .disk()
+                .then(|| scratch_disk::new(&env::temp_dir(), case == fixture::corrupt).unwrap());
+            let command = case.command(Path::new("proof.img"), disk.as_ref()).unwrap();
             let args: Vec<_> = command.get_args().map(|s| s.to_str().unwrap()).collect();
             let values = |option: &str| {
                 args.windows(2)
@@ -299,10 +422,53 @@ mod tests {
                     .map(|a| a[1])
                     .collect::<Vec<_>>()
             };
-            assert_eq!(
-                values("-drive"),
-                ["format=raw,file=proof.img", "if=ide,index=2,media=cdrom"]
-            );
+            if let Some(disk) = &disk {
+                let media = fs::read(&disk.0).unwrap();
+                assert_eq!(media.len(), 4096 * 512);
+                assert!(
+                    media[..7 * 512]
+                        .iter()
+                        .chain(&media[8 * 512..])
+                        .all(|&b| b == 0)
+                );
+                assert_eq!(
+                    media[8 * 512 - 1],
+                    if case == fixture::corrupt { 0x1f } else { 0x1e }
+                );
+                assert!(case.command(Path::new("proof.img"), None).is_err());
+                assert!(scratch_disk::new(&env::temp_dir(), false).is_err());
+                assert_eq!(fs::read(&disk.0).unwrap(), media);
+                assert_eq!(
+                    values("-drive"),
+                    [
+                        "if=none,id=start,format=raw,file=proof.img",
+                        &format!(
+                            "if=none,id=scratch,format=raw,file={}",
+                            escaped(&disk.0).unwrap()
+                        ),
+                        "if=ide,index=2,media=cdrom",
+                    ]
+                );
+                assert!(values("-device").contains(&"ide-hd,drive=start,bus=ide.0,bootindex=1"));
+                assert!(
+                    values("-device")
+                        .iter()
+                        .any(|s| s.starts_with("ide-hd,drive=scratch,bus=proof.0,"))
+                );
+                assert_eq!(
+                    values("-fw_cfg"),
+                    [if case == fixture::lost {
+                        lost_opt_in
+                    } else {
+                        read_opt_in
+                    }]
+                );
+            } else {
+                assert_eq!(
+                    values("-drive"),
+                    ["format=raw,file=proof.img", "if=ide,index=2,media=cdrom"]
+                );
+            }
             assert_eq!(values("-nic"), ["none"]);
             assert_eq!(values("-monitor"), ["none"]);
             assert!(args.contains(&"-snapshot"));
@@ -316,7 +482,7 @@ mod tests {
             );
             assert_eq!(
                 values("-fw_cfg").contains(&opt_in),
-                case != fixture::no_opt_in
+                !case.disk() && case != fixture::no_opt_in
             );
             assert_eq!(
                 values("-cpu").contains(&"qemu64,-pat"),
@@ -329,7 +495,14 @@ mod tests {
     fn normal_and_discovery_only_profiles_exclude_recovery() {
         verify_absent("kernel_main", b"no probe").unwrap();
         assert!(verify_absent("dma_recovery", b"").is_err());
-        for marker in [event_prefix, "ich9-empty-v1", "opt/anomalous/dma-recovery"] {
+        for marker in [
+            event_prefix,
+            "ich9-empty-v1",
+            "ich9-read1-v1",
+            "ich9-lost1-v1",
+            "ANOMALOUS-AHCI-00001",
+            "opt/anomalous/dma-recovery",
+        ] {
             assert!(verify_absent("", marker.as_bytes()).is_err());
         }
         let probe = format!(
