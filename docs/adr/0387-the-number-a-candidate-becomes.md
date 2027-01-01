@@ -65,8 +65,8 @@ reports on the units is itself one of the things being tracked.
 
 ## Consequences
 
-The highest number this produces is `v14` (`vesper/radeon`, from `v1-rc.13`),
-and 43 of the 54 are `v1-rc.1` becoming `v2`. So the baseline after a full roll
+The highest number at integration is `v15` (`tools/windows-x64`, from
+`v1-rc.14`), and 42 of the 54 are `v1-rc.1` becoming `v2`. So the baseline after a full roll
 is close to flat, with the few units that have genuinely moved standing out —
 which is the state worth being able to see at a glance.
 

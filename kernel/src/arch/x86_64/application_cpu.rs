@@ -159,9 +159,8 @@ fn admits_cpu(vendor: [u8; 12], feature_edx: u32, extended_max: u32, extended_eb
 
 pub(super) type cpu_session = cpu_session_group<2>;
 
-/// One retained eager legacy CPU image per task. Admission is feature-private:
-/// two/three normally, shared-veil five, and eager-workspace or program-bearing
-/// one. The legacy alias preserves its layout.
+/// One retained eager legacy CPU image per task. Each proof admits the
+/// capacities it needs. The legacy two-task alias preserves its layout.
 #[must_use = "retain the CPU owner and call finish before releasing its resident storage"]
 pub(super) struct cpu_session_group<const task_count: usize> {
     kernel: fp_image,
@@ -202,6 +201,20 @@ impl<const task_count: usize> cpu_session_group<task_count> {
         }
     }
 
+    const fn capacity_allowed() -> bool {
+        match task_count {
+            1 => cfg!(any(
+                feature = "owned_workspace_cpu_test",
+                feature = "ny_console_fp_loader_test",
+                feature = "native_program_test",
+                feature = "native_manifest_test"
+            )),
+            2 | 3 => true,
+            5 => cfg!(feature = "shared_veil_test"),
+            _ => false,
+        }
+    }
+
     /// # Safety
     /// Sole BSP at CPL0, IF clear and NMI masked. Keep this owner supervisor-only
     /// and resident in every selected root until finish. The caller must retain
@@ -210,13 +223,7 @@ impl<const task_count: usize> cpu_session_group<task_count> {
     pub(super) unsafe fn prepare(&mut self) -> Result<(), &'static str> {
         use core::arch::x86_64::__cpuid;
 
-        if !(matches!(task_count, 2 | 3)
-            || (cfg!(feature = "shared_veil_test") && task_count == 5)
-            || (cfg!(feature = "owned_workspace_cpu_test") && task_count == 1)
-            || (cfg!(any(
-                feature = "native_program_test",
-                feature = "native_manifest_test"
-            )) && task_count == 1))
+        if !Self::capacity_allowed()
             || self.active
             || self.user_owner.is_some()
             || !interrupts_are_clear()
@@ -605,7 +612,13 @@ unsafe fn write_efer(value: u64) {
     }
 }
 
-#[cfg(not(test))]
+#[cfg(all(
+    not(test),
+    any(
+        feature = "application_profile_test",
+        feature = "owned_workspace_cpu_test"
+    )
+))]
 core::arch::global_asm!(
     include_str!("application_cpu_entry.S"),
     owned_tls_enabled = const cfg!(all(not(test), any(feature = "owned_tls_test", feature = "linux_tls_test"))) as usize,
@@ -654,7 +667,13 @@ unsafe extern "C" {
     pub(super) fn x86_64_application_checkpoint_kernel(status: u64, kernel_rsp: u64) -> !;
 }
 
-#[cfg(not(test))]
+#[cfg(all(
+    not(test),
+    any(
+        feature = "application_profile_test",
+        feature = "owned_workspace_cpu_test"
+    )
+))]
 unsafe extern "C" {
     pub(super) fn x86_64_application_enter(
         frame: *const super::scheduler_test::scheduler_frame,
@@ -699,11 +718,23 @@ mod tests {
             unsafe { cpu_session_group::<4>::new().prepare() },
             Err("application_cpu_prepare_state")
         );
-        #[cfg(not(feature = "owned_workspace_cpu_test"))]
+    }
+
+    #[test]
+    fn single_task_capacity_requires_a_dedicated_owner() {
+        // Test the policy directly. Host tests must never try to enable
+        // privileged CPU controls when a one-task profile is selected.
+        #[cfg(not(any(
+            feature = "owned_workspace_cpu_test",
+            feature = "native_program_test",
+            feature = "native_manifest_test"
+        )))]
         assert_eq!(
-            unsafe { cpu_session_group::<1>::new().prepare() },
-            Err("application_cpu_prepare_state")
+            cpu_session_group::<1>::capacity_allowed(),
+            cfg!(feature = "ny_console_fp_loader_test")
         );
+        assert!(!cpu_session_group::<0>::capacity_allowed());
+        assert!(!cpu_session_group::<4>::capacity_allowed());
     }
 
     #[cfg(feature = "shared_veil_test")]

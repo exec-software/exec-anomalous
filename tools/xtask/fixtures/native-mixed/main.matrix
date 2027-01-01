@@ -1,0 +1,8 @@
+book main
+
+read answer from probe.math
+
+context "Return the answer from the admitted helper"
+main returns override integer begin paragraph
+    give (answer with 40) becomes override integer
+end paragraph

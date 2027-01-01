@@ -116,7 +116,7 @@ class SourceUnitTests(unittest.TestCase):
     def test_a_candidate_label_rolls_to_the_first_version_plus_its_revisions(self):
         # ADR 0387. v1-rc.13 is fourteen states, not thirteen and not two.
         self.assertEqual(units.rolls_to("vesper/radeon"), "v14")
-        self.assertEqual(units.rolls_to("tools/windows-x64"), "v11")
+        self.assertEqual(units.rolls_to("tools/windows-x64"), "v15")
         self.assertEqual(units.rolls_to("tools/lambda-gestures"), "v3")
         self.assertEqual(units.rolls_to("vessels/native-client"), "v2")
 
