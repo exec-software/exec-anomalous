@@ -2,17 +2,16 @@
 
 ## Status
 
-Proposed
+Proposed. [ADR 0397](0397-probe-storage-and-virtio-without-activation.md)
+defines the measured discovery subset. The following driver API, repository
+and activation sequence remain design sketches.
 
 ## Context
 
-ADR 0390 (PCI enumeration) and ADR 0394 (DMA authority) are in place. The
-platform probe shows QEMU q35 presenting virtio devices: a virtio-blk at
-device 1005 (0x1005) and a virtio-net at 1002 (0x1002), vendor 0x1AF4, each
-with the `VIRTIO_PCI_CAP_PCI_CFG` capability (ID 9) at offset 0x84 in their
-capability chain. The kernel can now *see* these devices, but cannot *use*
-them — there is no transport that walks the virtio PCI capability list, maps
-the virtqueue rings into DMA-reachable memory, or hands that to a driver.
+The q35 discovery fixture attaches a Virtio entropy source (1af4:1005)
+and memory balloon (1af4:1002). Both expose modern register descriptions
+through vendor-specific PCI capabilities. The kernel must identify these
+structures before a future driver can request a device.
 
 The driver inventory reserves `exec-anomalous-vesper-virtio` for the transport
 core and its siblings `exec-anomalous-vesper-virtio-<device>` for individual
@@ -25,8 +24,8 @@ defines that kernel-side boundary.
 
 Add `kernel::arch::x86_64::virtio` — a kernel-side virtio transport that:
 
-1. Identifies virtio-pci devices from PCI enumeration (vendor 0x1AF4, class
-   code 0x00 or 0x01 with the virtio programming interface byte).
+1. Identifies virtio-pci devices from PCI enumeration (vendor 0x1AF4 and
+   the device IDs in Virtio 1.2 section 4.1.2).
 2. Walks the virtio PCI capability list to locate the common, notify,
    device-specific, and config regions.
 3. Maps the BARs covering those regions through the kernel's virtual memory
@@ -76,20 +75,19 @@ window construction step, not the driver interface.
 
 ### Capability chain walking
 
-The virtio PCI capability list uses these IDs (from the virtio spec):
+The PCI capability ID is 9. Byte three of each vendor capability holds
+its separate Virtio configuration type.
 
-| ID | Name | Purpose |
-| --- | --- | --- |
-| 1 | `VIRTIO_PCI_CAP_COMMON` | Common configuration (device status, queue select/addr) |
-| 2 | `VIRTIO_PCI_CAP_NOTIFY` | Notification method (notify address + offset multiplier) |
-| 3 | `VIRTIO_PCI_CAP_DEV_DATA` | Device-specific data (block/net MMIO) |
-| 4 | `VIRTIO_PCI_CAP_CFG` | Device configuration space |
-| 9 | `VIRTIO_PCI_CAP_PCI_CFG` | PCI config access to other capabilities |
+| Type | Structure |
+| --- | --- |
+| 1 | Common configuration |
+| 2 | Notification and multiplier |
+| 3 | Interrupt status |
+| 4 | Device-specific configuration |
+| 5 | Indirect PCI access, outside this diagnostic |
 
-The transport reads cap 1 to find the common config register block, cap 2 for
-notification, cap 3 for device data, and cap 4 for the device-specific
-configuration (block device geometry, network MAC, etc.). If cap 9 is present
-without the others, the transport falls back through cap 9 to read them.
+The diagnostic checks the first three structures and records a usable
+device configuration when present. It does not acknowledge interrupts.
 
 ### Virtqueue layout
 
@@ -124,11 +122,8 @@ extent from the DMA allocator, then returns offsets to the driver.
 
 ## Consequences
 
-- The kernel gains a transport boundary that turns PCI-visible virtio devices
-  into capability handles. The property moves from "no device is usable" to
-  "virtio devices are usable by a governed driver."
-- The `exec-anomalous-vesper-virtio` repository can be created and populated
-  in parallel — its stub links against the transport's host fixtures while the
-  kernel module is being written.
+- Activation depends on verified reset, feature agreement, complete mapping
+  cleanup, owned DMA lifetimes and device-specific I/O evidence. No Vesper
+  package currently receives a live handle through this proposal.
 - Cache coherency remains an x86_64 architecture invariant. A non-coherent
   port must add sync hooks before any virtqueue allocation succeeds.

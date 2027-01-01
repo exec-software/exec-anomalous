@@ -1,5 +1,32 @@
 # Driver inventory
 
+## Handoff on 2026-12-31
+
+The q35 boot diagnostic now checks these results independently of a
+successful exit. See [0397](../../docs/adr/0397-probe-storage-and-virtio-without-activation.md)
+and [0398](../../docs/adr/0398-read-hpet-capabilities-before-calibration.md).
+
+| Area | Measured or tested | Remaining work |
+| --- | --- | --- |
+| Firmware and time | ACPI topology, APIC identity and route calculation. HPET capabilities and absence. Stopped-counter cutoff in host tests. | Live TSC calibration, interrupt handoff and fallback under load. |
+| Device memory | Inherited PAT check, temporary supervisor-only UC page, bounded dword reads and high-half unmap. | Hardware alias and memory-type qualification, ownership beyond the bootstrap CPU. |
+| AHCI | ICH9 BAR5 and six implemented ports. An empty CD-ROM drive has a link. A disposable disk changes only port 4. | Firmware ownership, fenced command memory, IDENTIFY, timeout and reset recovery before any sector proof. |
+| Virtio | Entropy, balloon, block, network and console PCI structures. GPU identified and access declined on the display class. | Reset and feature negotiation, DMA ownership through completion or reset, real per-device I/O and Ny Vesper drivers. |
+| Existing devices | PS/2 input and a separate fixed ATA PIO proof already exist. | xHCI, NVMe and RTC remain open on this branch. |
+
+The earlier report passed with both attached Virtio devices failing capability
+parsing. Its device list is unsuitable as an activation checklist. The new
+smoke explicitly checks successful discoveries and the expected display
+refusal. The live proof is diagnostic only. No DAK storage or timer grant is
+available through it.
+
+For the pinned Linux loader check below, supply the already reviewed
+interpreter and libc through `ANOMALOUS_LINUX_LOADER_INTERPRETER` and
+`ANOMALOUS_LINUX_LOADER_LIBC` when the installed files have changed.
+The hashes in the loader fixture remain authoritative.
+
+## Original audit on 2026-12-30
+
 An audit of what Anomalous can actually drive, what is missing, and the order
 the gaps have to be closed in. Taken on 2026-12-30 against
 `port/gigarepo-canon-specs` at `b1f6bdc5`.
@@ -11,7 +38,7 @@ mechanism. A virtio driver is not one missing file; it is missing all five of
 its prerequisites. See [ADR 0390](../../docs/adr/0390-enumerate-pci-devices-and-size-their-regions.md)
 for the boundary that unblocks the rest.
 
-## What exists today
+## Devices at the original audit
 
 | Device | Where | What it really is |
 | --- | --- | --- |

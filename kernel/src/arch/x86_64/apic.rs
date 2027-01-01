@@ -370,7 +370,11 @@ pub(super) const routed_vectors: [u32; routed_lines] =
 /// further is written after the failing register, but an earlier entry may
 /// already be masked in the IOAPIC.
 pub fn apply_routing(topology: &interrupt_topology) -> Result<usize, apic_error> {
-    let Some(described) = topology.ioapics.iter().next() else {
+    let Some(described) = topology
+        .ioapics
+        .get(..usize::from(topology.ioapic_count))
+        .and_then(|entries| entries.first())
+    else {
         return Err(apic_error::unreachable);
     };
     let mut registers = hardware_registers::new(u64::from(described.address));

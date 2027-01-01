@@ -1,28 +1,22 @@
 //! A read-only platform report: run ACPI discovery and PCI enumeration once
 //! and write what they found as structured events.
 //!
-//! This is the boot-path consumer that [ADR 0390](../../../../docs/adr/0390-discover-pci-devices-and-size-their-regions.md)
-//! and [ADR 0391](../../../../docs/adr/0391-discover-platform-topology-from-acpi.md)
-//! both lack, and the only way either mechanism is exercised against real
-//! firmware. It is a diagnostic, not a driver: it enables nothing, routes
-//! nothing and retains nothing. The report goes to the serial console and the
-//! boot continues exactly as it would have.
+//! The diagnostic reads firmware tables and device metadata. The temporary
+//! AHCI mapping is removed before reporting (ADR 0397). No device is
+//! activated and no interrupt route changes.
 //!
 //! It runs behind its own feature so the normal image carries none of it. PCI
 //! sizing writes configuration state, which no ordinary boot should do.
 //!
-//! [ADR 0395](../../../../docs/adr/0395-virtio-pci-transport-capability-parsing.md)
-//! and [ADR 0396](../../../../docs/adr/0396-device-region-mapping-authority.md)
-//! extend this report with virtio device discovery: for each virtio device
-//! found on the bus, the transport parses the capability list and maps the
-//! device's MMIO regions through the device-region mapping authority.
+//! Virtio discovery checks the modern PCI structures against measured BARs.
+//! Discovery does not map those BARs or program queues.
 
 use core::fmt::Write;
 
 use super::acpi;
 use super::apic;
 use super::pci;
-use crate::memory;
+use super::virtio::{self, virtio_kind};
 
 /// Virtio's vendor-specific PCI capability, the one that matters for ADR 0395.
 const capability_vendor_specific: u8 = 0x09;
@@ -49,17 +43,21 @@ fn report_acpi(serial: &mut impl Write) {
         anchor.revision, anchor.root, anchor.extended
     );
 
-    // One pass to count and name the tables, then targeted passes for the two
-    // this record interprets. Re-reading is cheaper than retaining a list.
+    // Keep only the headers needed for the report. The single-block q35
+    // profile declines ambiguous timer descriptions before touching MMIO.
     let mut count = 0u16;
     let mut madt = None;
     let mut mcfg = None;
+    let mut hpet = None;
+    let mut duplicate_hpet = false;
     let rejected = acpi::tables(&mut read, &anchor, |table| {
         count = count.saturating_add(1);
         if table.signature == *b"APIC" {
             madt = Some(*table);
         } else if table.signature == *b"MCFG" {
             mcfg = Some(*table);
+        } else if table.signature == *b"HPET" {
+            duplicate_hpet |= hpet.replace(*table).is_some();
         }
     });
     match rejected {
@@ -141,6 +139,53 @@ fn report_acpi(serial: &mut impl Write) {
             }
         }
     }
+    if duplicate_hpet {
+        report_hpet_refusal(serial, "ambiguous_table");
+    } else if let Some(table) = hpet {
+        match acpi::hpet(&mut read, &table) {
+            Ok(info) => report_hpet(serial, info),
+            Err(error) => report_hpet_refusal(serial, reason(error)),
+        }
+    } else {
+        let _ = writeln!(
+            serial,
+            r#"{{"schema":1,"event":"platform.hpet.absent","level":"info"}}"#
+        );
+    }
+}
+
+fn report_hpet_refusal(serial: &mut impl Write, reason: &str) {
+    let _ = writeln!(
+        serial,
+        r#"{{"schema":1,"event":"platform.hpet.refused","level":"warn","reason":"{reason}"}}"#
+    );
+}
+
+fn report_hpet(serial: &mut impl Write, info: acpi::hpet_info) {
+    use super::device_mapping::{probe_error, probe_page};
+
+    // A checksummed table is still input. Admit only the q35 timer block.
+    if info.base != 0xfed0_0000 || info.number != 0 {
+        return report_hpet_refusal(serial, "timer_profile");
+    }
+    // SAFETY: This probe runs once under the bootstrap interrupt guard.
+    // Both dwords of the q35 General Capabilities and ID register are
+    // read-only and constant. Neither the counter nor configuration is used.
+    let observed = unsafe { probe_page(info.base, |read| (read(0), read(4))) };
+    let period_fs = match observed {
+        Ok((Some(id), Some(period))) if id == info.block_id && id & 0xff != 0 => period,
+        Ok(_) => return report_hpet_refusal(serial, "identity"),
+        Err(probe_error::mapping_failed) => return report_hpet_refusal(serial, "mapping_failed"),
+        Err(probe_error::unmap_failed) => return report_hpet_refusal(serial, "unmap_failed"),
+    };
+    let Some(frequency_hz) = super::clock::hpet_frequency(period_fs) else {
+        return report_hpet_refusal(serial, "period");
+    };
+    let _ = writeln!(
+        serial,
+        r#"{{"schema":1,"event":"platform.hpet.capabilities","level":"info","base":{},"block_id":{},"period_fs":{period_fs},"frequency_hz":{frequency_hz},"unmapped":true}}"#,
+        info.base, info.block_id
+    );
 }
 
 fn reason(error: acpi::acpi_error) -> &'static str {
@@ -267,16 +312,12 @@ fn report_apic(serial: &mut impl Write) {
 
 /// Report PCI functions and discover virtio devices in a single PCI scan.
 ///
-/// ADR 0395 + 0396 extend the PCI report with virtio device discovery: for each
-/// virtio device found on the bus, the transport parses the capability list and
-/// maps the device's MMIO regions through the device-region mapping authority.
-/// Doing both in one `pci::scan` pass avoids a redundant second enumeration.
+/// Driver activation requires a separate owner that can negotiate features,
+/// retain DMA grants and reset the device. This report does none of those.
 fn report_pci(serial: &mut impl Write) {
-    super::device_mapping::initialize_pat();
-
     let mut found_block: u16 = 0;
     let mut found_net: u16 = 0;
-    let mut mapped: u32 = 0;
+    let mut discovered: u32 = 0;
     let mut failed: u32 = 0;
 
     let scan = pci::scan(|function| {
@@ -324,301 +365,67 @@ fn report_pci(serial: &mut impl Write) {
             }
         }
 
-        // ADR 0395 + 0396. Virtio device discovery: if this is a virtio function,
-        // parse its capability list and map its MMIO regions through the
-        // device-region mapping authority.
-        let descriptor = match super::virtio::virtio_descriptor::from_function(function) {
-            Some(d) => d,
-            None => return,
-        };
-
-        // Build a PCI config-space byte reader for the capability parser. Each
-        // capability's data lives at a config-space offset; we read 32-bit
-        // dwords via the CF8/CFC port pair and extract bytes. CF8 is saved and
-        // restored around the reads, since the enclosing pci::scan owns the
-        // latch.
-        let address = function.address;
-        let read_bytes = move |config_offset: u8, _len: usize| -> Option<[u8; 17]> {
-            let mut bytes = [0u8; 17];
-            for i in 0..17usize {
-                let byte_off = config_offset.wrapping_add(i as u8);
-                let dword_off = u32::from(byte_off & 0xfc);
-                let byte_in_dword = usize::from(byte_off % 4);
-                let cf8 = address | dword_off;
-
-                let value: u32 = unsafe {
-                    let saved: u32;
-                    let result: u32;
-                    // Save CF8
-                    core::arch::asm!(
-                        "in eax, dx",
-                        in("dx") 0xcf8u16,
-                        out("eax") saved,
-                        options(nostack, preserves_flags),
+        if let Some(result) = super::ahci::probe(function) {
+            match result {
+                Ok(ports) => {
+                    let _ = writeln!(
+                        serial,
+                        r#"{{"schema":1,"event":"platform.ahci.ports","level":"info","address":{},"version":{},"implemented":{},"linked":{},"empty":{},"unmapped":true}}"#,
+                        function.address,
+                        ports.version,
+                        ports.implemented,
+                        ports.linked,
+                        ports.empty
                     );
-                    // Write the config address
-                    core::arch::asm!(
-                        "out dx, eax",
-                        in("dx") 0xcf8u16,
-                        in("eax") cf8,
-                        options(nostack, preserves_flags),
+                }
+                Err(reason) => {
+                    let _ = writeln!(
+                        serial,
+                        r#"{{"schema":1,"event":"platform.ahci.refused","level":"warn","address":{},"reason":"{reason:?}"}}"#,
+                        function.address
                     );
-                    // Read config data
-                    core::arch::asm!(
-                        "in eax, dx",
-                        in("dx") 0xcfcu16,
-                        out("eax") result,
-                        options(nostack, preserves_flags),
-                    );
-                    // Restore CF8
-                    core::arch::asm!(
-                        "out dx, eax",
-                        in("dx") 0xcf8u16,
-                        in("eax") saved,
-                        options(nostack, preserves_flags),
-                    );
-                    result
-                };
-
-                bytes[i] = ((value >> (byte_in_dword * 8)) & 0xff) as u8;
+                }
             }
-            Some(bytes)
-        };
-
-        let parsed = super::virtio::parse_common_config(&descriptor, read_bytes);
-        if parsed.is_err() {
-            failed += 1;
-            let _ = writeln!(
-                serial,
-                r#"{{"schema":1,"event":"platform.virtio.failed","level":"warn","address":{},"reason":"capability_parse"}}"#,
-                function.address
-            );
             return;
         }
-        let config = parsed.unwrap();
 
-        let mapped_config = super::virtio::map_virtio_config(&config, &function.regions);
-        match mapped_config {
-            Ok(mc) => {
-                mapped += 1;
-                let kind = match function.device {
-                    0x1001 | 0x1005 | 0x1009 | 0x100a => "block",
-                    0x1003 => "console",
-                    0x1004 => "rng",
-                    0x1002 | 0x1006 | 0x1007 | 0x1008 | 0x100b | 0x100c | 0x100d => "network",
-                    0x1012 | 0x1013 | 0x1050 | 0x1051 | 0x1052 | 0x1053 | 0x1054 | 0x1055
-                    | 0x1056 | 0x1057 | 0x1058 => "gpu",
-                    0x1017 | 0x1018 => "input",
-                    _ => "other",
-                };
-                let is_block = matches!(kind, "block");
-                let is_rng = matches!(kind, "rng");
-                let is_console = matches!(kind, "console");
-                let is_net = matches!(kind, "network");
-                let is_gpu = matches!(kind, "gpu");
-                if is_block {
-                    found_block += 1;
+        let Some(kind) = virtio_kind::identify(function.vendor, function.device) else {
+            return;
+        };
+        // A transitional ID can have a modern interface or be legacy-only.
+        // Never infer a usable transport from the ID alone.
+        match virtio::parse_common_config(function, |offset| {
+            pci::read_config(function.address, offset)
+        }) {
+            Ok(config) => {
+                discovered += 1;
+                if kind == virtio_kind::block {
+                    found_block = found_block.saturating_add(1);
                 }
-                if is_net {
-                    found_net += 1;
+                if kind == virtio_kind::network {
+                    found_net = found_net.saturating_add(1);
                 }
                 let _ = writeln!(
                     serial,
-                    r#"{{"schema":1,"event":"platform.virtio.device","level":"info","address":{},"device_id":"0x{:04x}","kind":"{}","common_mapped":true,"notify_mapped":true,"device_data_mapped":{},"config_mapped":{}}}"#,
+                    r#"{{"schema":1,"event":"platform.virtio.device","level":"info","address":{},"device_id":"0x{:04x}","kind":"{}","transport":"modern","common_bar":{},"notify_bar":{},"notify_multiplier":{},"device_config":{},"mapped":false,"initialized":false}}"#,
                     function.address,
                     function.device,
-                    kind,
-                    mc.device_data.is_some(),
-                    mc.device_config.is_some()
+                    kind.name(),
+                    config.common.bar,
+                    config.notify.bar,
+                    config.notify_offset_multiplier,
+                    config.device.is_some()
                 );
-
-                // For block, RNG, console, and network devices, exercise the full
-                // driver initialization path: allocate virtqueues, program the
-                // queue addresses, enable the queues, and (for block) read
-                // the device capacity. This validates the complete chain
-                // from PCI discovery through driver initialization.
-                //
-                // This code runs only on real hardware boots, not in tests.
-                #[cfg(not(test))]
-                {
-                    if is_block || is_rng || is_console || is_net || is_gpu {
-                        let init_result = memory::with_frame_allocator(|frame_alloc| {
-                            let page = crate::memory::physical::frame_size;
-                            let queue_descs = if is_block { 32 } else { 16 };
-                            let window = crate::arch::x86_64::dma::dma_window::new(
-                                0x0010_0000,
-                                queue_descs * page,
-                            )
-                            .ok();
-                            if window.is_none() {
-                                return Err(super::virtio::virtio_error::allocation_failed);
-                            }
-                            let mut dma = crate::arch::x86_64::dma::dma_allocator::new(
-                                frame_alloc,
-                                window.unwrap(),
-                            );
-                            let mut vq_alloc = super::virtio::virtqueue_allocator::new(&mut dma);
-                            let mut device = super::virtio::virtio_device::from_config(
-                                function.address,
-                                config,
-                                &mut vq_alloc,
-                            );
-                            if is_block {
-                                let driver = super::virtio_blk::virtio_blk_driver::initialize(
-                                    &mut device,
-                                    mc,
-                                );
-                                driver.map(|d| d.capacity_sectors())
-                            } else if is_rng {
-                                let driver = super::virtio_rng::virtio_rng_driver::initialize(
-                                    &mut device,
-                                    mc,
-                                );
-                                driver.map(|d| d.descriptor_count() as u64)
-                            } else if is_net {
-                                let driver = super::virtio_net::virtio_net_driver::initialize(
-                                    &mut device,
-                                    mc,
-                                );
-                                driver.map(|d| d.descriptor_count() as u64)
-                            } else if is_gpu {
-                                let driver = super::virtio_gpu::virtio_gpu_driver::initialize(
-                                    &mut device,
-                                    mc,
-                                );
-                                driver.map(|d| d.descriptor_count() as u64)
-                            } else {
-                                // is_console
-                                let driver =
-                                    super::virtio_console::virtio_console_driver::initialize(
-                                        &mut device,
-                                        mc,
-                                    );
-                                driver.map(|d| d.descriptor_count() as u64)
-                            }
-                        });
-                        match (init_result, is_block, is_rng, is_console, is_net, is_gpu) {
-                            (Ok(Ok(capacity)), true, false, false, false, false) => {
-                                let _ = writeln!(
-                                    serial,
-                                    r#"{{"schema":1,"event":"platform.virtio.blk_init","level":"info","address":{},"capacity_sectors":{}}}"#,
-                                    function.address, capacity
-                                );
-                            }
-                            (Ok(Ok(desc_count)), false, true, false, false, false) => {
-                                let _ = writeln!(
-                                    serial,
-                                    r#"{{"schema":1,"event":"platform.virtio.rng_init","level":"info","address":{},"descriptor_count":{}}}"#,
-                                    function.address, desc_count
-                                );
-                            }
-                            (Ok(Ok(desc_count)), false, false, true, false, false) => {
-                                let _ = writeln!(
-                                    serial,
-                                    r#"{{"schema":1,"event":"platform.virtio.console_init","level":"info","address":{},"descriptor_count":{}}}"#,
-                                    function.address, desc_count
-                                );
-                            }
-                            (Ok(Ok(desc_count)), false, false, false, true, false) => {
-                                let _ = writeln!(
-                                    serial,
-                                    r#"{{"schema":1,"event":"platform.virtio.net_init","level":"info","address":{},"descriptor_count":{}}}"#,
-                                    function.address, desc_count
-                                );
-                            }
-                            (Ok(Ok(desc_count)), false, false, false, false, true) => {
-                                let _ = writeln!(
-                                    serial,
-                                    r#"{{"schema":1,"event":"platform.virtio.gpu_init","level":"info","address":{},"descriptor_count":{}}}"#,
-                                    function.address, desc_count
-                                );
-                            }
-                            (Ok(Err(e)), true, false, false, false, false) => {
-                                let _ = writeln!(
-                                    serial,
-                                    r#"{{"schema":1,"event":"platform.virtio.blk_init","level":"warn","address":{},"reason":"{}"}}"#,
-                                    function.address,
-                                    e.reason()
-                                );
-                            }
-                            (Ok(Err(e)), false, true, false, false, false) => {
-                                let _ = writeln!(
-                                    serial,
-                                    r#"{{"schema":1,"event":"platform.virtio.rng_init","level":"warn","address":{},"reason":"{}"}}"#,
-                                    function.address,
-                                    e.reason()
-                                );
-                            }
-                            (Ok(Err(e)), false, false, true, false, false) => {
-                                let _ = writeln!(
-                                    serial,
-                                    r#"{{"schema":1,"event":"platform.virtio.console_init","level":"warn","address":{},"reason":"{}"}}"#,
-                                    function.address,
-                                    e.reason()
-                                );
-                            }
-                            (Ok(Err(e)), false, false, false, true, false) => {
-                                let _ = writeln!(
-                                    serial,
-                                    r#"{{"schema":1,"event":"platform.virtio.net_init","level":"warn","address":{},"reason":"{}"}}"#,
-                                    function.address,
-                                    e.reason()
-                                );
-                            }
-                            (Ok(Err(e)), false, false, false, false, true) => {
-                                let _ = writeln!(
-                                    serial,
-                                    r#"{{"schema":1,"event":"platform.virtio.gpu_init","level":"warn","address":{},"reason":"{}"}}"#,
-                                    function.address,
-                                    e.reason()
-                                );
-                            }
-                            (Err(_), true, false, false, false, false) => {
-                                let _ = writeln!(
-                                    serial,
-                                    r#"{{"schema":1,"event":"platform.virtio.blk_init","level":"warn","address":{},"reason":"allocator_busy"}}"#,
-                                    function.address
-                                );
-                            }
-                            (Err(_), false, true, false, false, false) => {
-                                let _ = writeln!(
-                                    serial,
-                                    r#"{{"schema":1,"event":"platform.virtio.rng_init","level":"warn","address":{},"reason":"allocator_busy"}}"#,
-                                    function.address
-                                );
-                            }
-                            (Err(_), false, false, true, false, false) => {
-                                let _ = writeln!(
-                                    serial,
-                                    r#"{{"schema":1,"event":"platform.virtio.console_init","level":"warn","address":{},"reason":"allocator_busy"}}"#,
-                                    function.address
-                                );
-                            }
-                            (Err(_), false, false, false, true, false) => {
-                                let _ = writeln!(
-                                    serial,
-                                    r#"{{"schema":1,"event":"platform.virtio.net_init","level":"warn","address":{},"reason":"allocator_busy"}}"#,
-                                    function.address
-                                );
-                            }
-                            (Err(_), false, false, false, false, true) => {
-                                let _ = writeln!(
-                                    serial,
-                                    r#"{{"schema":1,"event":"platform.virtio.gpu_init","level":"warn","address":{},"reason":"allocator_busy"}}"#,
-                                    function.address
-                                );
-                            }
-                            _ => {}
-                        }
-                    }
-                }
             }
-            Err(_) => {
+            Err(error) => {
                 failed += 1;
                 let _ = writeln!(
                     serial,
-                    r#"{{"schema":1,"event":"platform.virtio.failed","level":"warn","address":{},"reason":"map_device"}}"#,
-                    function.address
+                    r#"{{"schema":1,"event":"platform.virtio.failed","level":"warn","address":{},"device_id":"0x{:04x}","kind":"{}","reason":"{}"}}"#,
+                    function.address,
+                    function.device,
+                    kind.name(),
+                    error.reason()
                 );
             }
         }
@@ -630,8 +437,8 @@ fn report_pci(serial: &mut impl Write) {
     );
     let _ = writeln!(
         serial,
-        r#"{{"schema":1,"event":"platform.virtio.summary","level":"info","functions":{},"block":{},"network":{},"mapped":{},"failed":{}}}"#,
-        scan.functions, found_block, found_net, mapped, failed
+        r#"{{"schema":1,"event":"platform.virtio.summary","level":"info","functions":{},"block":{},"network":{},"discovered":{},"mapped":0,"failed":{}}}"#,
+        scan.functions, found_block, found_net, discovered, failed
     );
 }
 
@@ -641,7 +448,7 @@ fn report_pci(serial: &mut impl Write) {
 pub fn report(serial: &mut impl Write) {
     let _ = writeln!(
         serial,
-        r#"{{"schema":1,"event":"platform.probe.begin","level":"info","acpi":true,"pci":true,"apic":true,"virtio":true}}"#
+        r#"{{"schema":1,"event":"platform.probe.begin","level":"info","acpi":true,"pci":true,"apic":true,"virtio":true,"ahci":true}}"#
     );
     let ran = super::with_external_interrupts_disabled(|| {
         report_acpi(serial);

@@ -1,12 +1,11 @@
 //! Device MMIO mapping support.
 //!
-//! Maps physical device MMIO regions into a dedicated supervisor-only
-//! virtual-address window and programs the PAT MSR at boot so that
-//! `cache_policy` values in `page_permissions` translate to real hardware
-//! cache attributes (write-back, write-combining, write-protected, uncached).
+//! Maps physical device MMIO into a supervisor-only virtual window after
+//! verifying the requested cache type against the inherited PAT. Reprogramming
+//! the PAT would also change the memory type of live bootstrap mappings.
 //!
 //! The device window occupies the highest 512 GiB of the canonical high half,
-//! backed by PML4 entry 511 (virtual base `0xFFFF_8000_0000_0000`).
+//! backed by PML4 entry 511 (virtual base `0xffff_ff80_0000_0000`).
 //! `map_device` / `unmap_device` install and remove leaf entries in this branch.
 //!
 //! `map_device` is intended for board bring-up and driver initialisation that
@@ -21,10 +20,9 @@
 #![cfg_attr(not(test), allow(dead_code))]
 
 use super::paging;
-use super::paging::{cache_policy, entries_per_table, page_permissions, page_size, present};
-use crate::memory::physical::physical_range;
+use super::paging::{cache_policy, page_permissions, page_size, present};
 
-/// Physical base of the highest 512 GiB PML4 slot (entry 511).
+/// Virtual base of the highest 512 GiB PML4 slot (entry 511).
 ///
 /// PML4 entry 511 maps the top 512 GiB of the canonical high half
 /// (virtual `0xffff_ff80_0000_0000` … `0xffff_ffff_ffff_ffff`).
@@ -32,24 +30,6 @@ const device_window_base: u64 = 0xffff_ff80_0000_0000;
 
 /// PML4 entry used for device MMIO windows.
 const device_pml4_index: usize = 511;
-
-/// IA32_PAT MSR (0x274).
-const pat_msr: u32 = 0x274;
-
-/// PAT entry indices selected via PWT/PCD (bit 12 / PAT bit clear).
-///
-/// The kernel leaves the per-entry PAT bit (bit 12) clear on all leaf
-/// entries, so cache policy is encoded entirely in PWT (bit 3) and PCD
-/// (bit 4). The PAT MSR is programmed so that:
-///
-/// * PWT=0, PCD=0 → entry 0 → write-back (WB)
-/// * PWT=0, PCD=1 → entry 1 → write-combining (WC)
-/// * PWT=1, PCD=0 → entry 2 → write-protected (WP) — not used for MMIO
-/// * PWT=1, PCD=1 → entry 3 → uncached (UC)
-const pat_write_back: u64 = 0x0000_0000_0000_0000; // WB
-const pat_write_combining: u64 = 0x0001_0000_0000_0000; // WC
-const pat_write_protected: u64 = 0x0002_0000_0000_0000; // WP
-const pat_uncached: u64 = 0x0003_0000_0000_0000; // UC
 
 /// Error returned by device-mapping operations.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -63,6 +43,8 @@ pub(crate) enum device_error {
     out_of_memory,
     /// The virtual address is not within the device window.
     out_of_window,
+    /// The inherited PAT cannot supply this device memory type.
+    unsupported_cache_policy,
 }
 
 /// Compute the offset within the device window for a given physical address.
@@ -89,21 +71,17 @@ fn validate_device_request(
     if length == 0 || physical_base & (page_size - 1) != 0 {
         return Err(device_error::invalid_extent);
     }
-    if permissions.user {
-        return Err(device_error::invalid_extent);
-    }
-    if permissions.executable {
+    if permissions.user || permissions.executable {
         return Err(device_error::invalid_extent);
     }
 
+    // Both the window and the physical base are page aligned, so checking
+    // the last requested byte also covers the rounded final page.
+    let last = physical_base
+        .checked_add(length - 1)
+        .ok_or(device_error::out_of_window)?;
+    compute_virtual_offset(last)?;
     let page_count = length.div_ceil(page_size) as usize;
-
-    // Translate permissions into leaf flags, including PWT/PCD.
-    // MMIO is always no-execute regardless of the caller's request.
-    let mut leaf_perms = permissions;
-    leaf_perms.executable = false;
-    let leaf_flags = paging::leaf_flags(leaf_perms).ok_or(device_error::invalid_extent)?;
-    let _ = leaf_flags; // Validate; actual flags computed by caller.
 
     // Compute the virtual window offset.
     let virtual_offset = compute_virtual_offset(physical_base)?;
@@ -114,58 +92,58 @@ fn validate_device_request(
     Ok((page_count, virtual_base))
 }
 
-// ---------------------------------------------------------------------------
-// Platform-specific: map_device, unmap_device, initialize_pat
-// ---------------------------------------------------------------------------
-//
-// These functions require the kernel's frame allocator and MSR primitives,
-// which are only available under the `platform_probe` feature (or when tests
-// select a full build profile that initializes the allocator).
+/// ADR 0396 permits UC for registers and WC for streaming surfaces.
+/// Verify the actual leaf encoding, including the WB slot used by normal RAM.
+/// A default x86 PAT has WT at slot 1, so WC is refused on that layout.
+fn device_leaf_flags(permissions: page_permissions, pat: Option<u64>) -> Result<u64, device_error> {
+    let flags = paging::leaf_flags(permissions).ok_or(device_error::invalid_extent)?;
+    let expected = match permissions.cache {
+        cache_policy::uncached => 0,
+        cache_policy::write_combining => 1,
+        _ => return Err(device_error::unsupported_cache_policy),
+    };
+    let pat = pat.ok_or(device_error::unsupported_cache_policy)?;
+    let slot = (flags & (paging::page_level_cache_disable | paging::page_level_write_through)) >> 3;
+    if pat & 0xff != 6 || (pat >> (8 * slot)) & 0xff != expected {
+        return Err(device_error::unsupported_cache_policy);
+    }
+    Ok(flags)
+}
+
+/// Reserve the entire leaf range before publishing any device translation.
+/// Empty intermediate tables can remain resident after a refused request.
+fn preflight_leaves(
+    virtual_base: u64,
+    page_count: usize,
+    mut inspect: impl FnMut(u64) -> Result<u64, device_error>,
+) -> Result<(), device_error> {
+    for page in 0..page_count {
+        if inspect(virtual_base + page as u64 * page_size)? != 0 {
+            return Err(device_error::overlapping_mapping);
+        }
+    }
+    Ok(())
+}
+
+/// Descend only through a supervisor table installed in the device window.
+/// A huge leaf would otherwise be mistaken for a page-table frame.
+fn child_table(entry: u64) -> Result<u64, device_error> {
+    let mask = present | paging::writable | paging::user_accessible | paging::huge_page;
+    if entry & mask != (present | paging::writable) || paging::entry_address(entry) == 0 {
+        return Err(device_error::overlapping_mapping);
+    }
+    Ok(paging::entry_address(entry))
+}
 
 #[cfg(feature = "platform_probe")]
 mod platform {
+    use super::paging::entries_per_table;
     use super::*;
-    use crate::memory::physical::{frame_allocator, frame_purpose};
-
-    /// Program the IA32_PAT MSR with fixed, architectural entries.
-    ///
-    /// Each 8-bit PAT entry is replicated across the 64-bit MSR (8 entries × 8 bits).
-    /// The encoding matches the `leaf_flags` translation in `paging.rs`:
-    ///
-    /// | cache_policy       | PWT | PCD | PAT entry |
-    /// |--------------------|-----|-----|-----------|
-    /// | write_back         |  0  |  0  | 0 (WB)    |
-    /// | write_combining    |  0  |  1  | 1 (WC)    |
-    /// | write_protected    |  1  |  0  | 2 (WP)    |
-    /// | uncached           |  1  |  1  | 3 (UC)    |
-    ///
-    /// The PAT bit (bit 12 of each leaf entry) is always clear, so the hardware
-    /// selects the entry by PWT/PCD alone — exactly what `leaf_flags` emits.
-    ///
-    /// Must be called once during early boot, before any device mapping is
-    /// installed. Returns `true` if PAT was enabled (NXE-capable CPU).
-    pub(crate) fn initialize_pat() -> bool {
-        let pat = super::pat_write_back
-            | (super::pat_write_combining << 8)
-            | (super::pat_write_protected << 16)
-            | (super::pat_uncached << 24)
-            | (0x0007_0000_0000_0000) // reserved entries 4-7: UC
-            | (0x0007_0000_0000)
-            | (0x0007_0000)
-            | (0x0007);
-        // SAFETY: Called once at boot on the BSP with interrupts masked.
-        // IA32_PAT is architectural on this CPU (NXE support was verified earlier).
-        unsafe {
-            paging::write_msr(super::pat_msr, pat);
-        }
-        // PAT is always enabled on the CPU that reported CPUID Nx. There is no
-        // separate enable bit; writing the MSR activates it immediately.
-        true
-    }
+    use crate::memory::physical::{frame_allocator, frame_purpose, physical_range};
 
     /// A mapped device MMIO region: the virtual address through which the region
     /// can be accessed and the span of pages mapped.
-    #[derive(Debug, Clone, Copy)]
+    #[derive(Debug)]
     pub(crate) struct device_region {
         /// Start of the mapped virtual window.
         base: u64,
@@ -176,13 +154,13 @@ mod platform {
     impl device_region {
         /// The virtual address at which the device region is mapped.
         #[must_use]
-        pub(crate) const fn base(self) -> u64 {
+        pub(crate) const fn base(&self) -> u64 {
             self.base
         }
 
         /// The number of bytes mapped.
         #[must_use]
-        pub(crate) const fn length(self) -> usize {
+        pub(crate) const fn length(&self) -> usize {
             self.page_count * page_size as usize
         }
 
@@ -194,7 +172,7 @@ mod platform {
         /// the device's access-width requirements (MMIO regions may fault on
         /// misaligned or wrong-width accesses).
         #[must_use]
-        pub(crate) const fn as_ptr(self) -> *mut u8 {
+        pub(crate) const fn as_ptr(&self) -> *mut u8 {
             self.base as *mut u8
         }
     }
@@ -203,8 +181,8 @@ mod platform {
     ///
     /// The region is mapped supervisor-only (never user-accessible) with no
     /// execute (MMIO must not be fetched as instructions). The caller selects
-    /// the cache policy via `page_permissions.cache`; the PAT entries programmed
-    /// by `initialize_pat` translate this into the correct PWT/PCD attributes.
+    /// the cache policy via `page_permissions.cache`. An unavailable PAT or
+    /// incompatible inherited cache configuration fails before allocation.
     ///
     /// Intermediate PDPT, PD, and PT frames are allocated as needed and left
     /// resident. The caller is responsible for calling `unmap_device` to clear
@@ -223,7 +201,7 @@ mod platform {
     /// The caller guarantees that the physical range names valid device MMIO
     /// space and that no other kernel subsystem maps overlapping virtual space
     /// in the device window. The region must be page-aligned.
-    pub(crate) fn map_device(
+    pub(crate) unsafe fn map_device(
         physical_base: u64,
         length: u64,
         permissions: page_permissions,
@@ -231,11 +209,7 @@ mod platform {
         let (page_count, virtual_base) =
             super::validate_device_request(physical_base, length, permissions)?;
 
-        // Translate permissions into leaf flags, including PWT/PCD.
-        // MMIO is always no-execute regardless of the caller's request.
-        let mut leaf_perms = permissions;
-        leaf_perms.executable = false;
-        let leaf_flags = paging::leaf_flags(leaf_perms).ok_or(device_error::invalid_extent)?;
+        let leaf_flags = device_leaf_flags(permissions, paging::read_pat())?;
 
         // Walk and install. We allocate intermediate tables on demand and use
         // an inline clearing callback (see ADR 0396 for the zero-on-allocate
@@ -264,19 +238,15 @@ mod platform {
     ///
     /// Clears the leaf entries for the region but does not reclaim intermediate
     /// page-table frames (they may be shared with sibling device mappings).
-    /// Does not flush the TLB entry for the unmapped range; the caller should
-    /// issue an INVLPG or reload CR3.
+    /// Reloads the boot processor's CR3 to flush non-global translations.
     ///
     /// # Safety
     ///
-    /// The caller must ensure no concurrent access to the unmapped region occurs
-    /// after this function returns.
+    /// The caller must supply the live mapping exactly once, under the same
+    /// bootstrap root, and retire every user of the region before unmapping.
     pub(crate) unsafe fn unmap_device(region: device_region) -> Result<(), device_error> {
-        let physical_base = region.base.wrapping_sub(super::device_window_base);
-        let page_count = region.page_count;
-
-        let result = crate::memory::with_frame_allocator(|allocator| {
-            remove_device_mapping(allocator, physical_base, page_count)
+        let result = crate::memory::with_frame_allocator(|_| {
+            remove_device_mapping(region.base, region.page_count)
         });
 
         match result {
@@ -305,99 +275,69 @@ mod platform {
         let pml4_phys = cr3 & paging::page_address_mask;
         let pml4 = map_physical_to_identity(pml4_phys)?;
 
+        // The BSP owns this window with interrupts masked and the frame
+        // allocator borrowed. Allocate and validate the complete walk first,
+        // so a collision or allocation failure leaves every leaf untouched.
+        preflight_leaves(virtual_base, page_count, |vaddr| {
+            let (pt, index) = leaf_slot(pml4, vaddr, Some(allocator))?;
+            // SAFETY: The walk checked the identity-mapped table and slot.
+            Ok(unsafe { read_table_entry(pt, index) })
+        })?;
         for page in 0..page_count {
             let vaddr = virtual_base + page as u64 * page_size;
             let paddr = physical_base + page as u64 * page_size;
-
-            let pml4_entry = super::device_pml4_index;
-            let pdpt_entry = paging::indexes(vaddr).directory_pointer;
-            let pd_entry = paging::indexes(vaddr).directory;
-            let pt_entry = paging::indexes(vaddr).table;
-
-            // Walk from PML4 to PDPT.
-            let pdpt_phys = get_or_create_table(allocator, pml4, pml4_entry, paging::present)?;
-            let pdpt = map_physical_to_identity(pdpt_phys)?;
-
-            // Walk from PDPT to PD.
-            let pd_phys = get_or_create_table(allocator, pdpt, pdpt_entry, paging::present)?;
-            let pd = map_physical_to_identity(pd_phys)?;
-
-            // Walk from PD to PT.
-            let pt_phys = get_or_create_table(allocator, pd, pd_entry, paging::present)?;
-            let pt = map_physical_to_identity(pt_phys)?;
-
-            // Write the leaf entry with device physical address and cache flags.
-            let leaf_entry = paddr | leaf_flags;
-            unsafe {
-                write_table_entry(pt, pt_entry, leaf_entry)?;
-            }
+            let (pt, index) = leaf_slot(pml4, vaddr, None)?;
+            // SAFETY: This BSP still exclusively owns the checked empty slot.
+            unsafe { write_table_entry(pt, index, paddr | leaf_flags)? };
         }
 
-        // Flush TLB for the mapped range. A full CR3 reload is simplest and
-        // correct; the caller will likely reload maps anyway.
-        // SAFETY: Reloading CR3 with the same root flushes non-global entries.
-        unsafe {
-            paging::write_cr3(cr3);
-        }
-
+        // SAFETY: Reloading the live root flushes non-global translations.
+        unsafe { paging::write_cr3(cr3) };
         Ok(())
     }
 
     /// Remove leaf entries for a device region, leaving intermediate tables intact.
-    fn remove_device_mapping(
-        allocator: &mut frame_allocator<'_>,
-        physical_base: u64,
-        page_count: usize,
-    ) -> Result<(), device_error> {
-        let virtual_base = super::device_window_base + physical_base;
-
+    fn remove_device_mapping(virtual_base: u64, page_count: usize) -> Result<(), device_error> {
+        let cr3 = paging::read_cr3();
+        let pml4 = map_physical_to_identity(cr3 & paging::page_address_mask)?;
         for page in 0..page_count {
             let vaddr = virtual_base + page as u64 * page_size;
-
-            let pml4_entry = super::device_pml4_index;
-            let pdpt_entry = paging::indexes(vaddr).directory_pointer;
-            let pd_entry = paging::indexes(vaddr).directory;
-            let pt_entry = paging::indexes(vaddr).table;
-
-            let cr3 = paging::read_cr3();
-            let pml4 = map_physical_to_identity(cr3 & paging::page_address_mask)?;
-
-            let _ = allocator; // Borrow checker: allocator is available for validation.
-            if let Some(pdpt_phys) = get_table_entry(pml4, pml4_entry) {
-                let pdpt = map_physical_to_identity(pdpt_phys & paging::page_address_mask)?;
-                if let Some(pd_phys) = get_table_entry(pdpt, pdpt_entry) {
-                    let pd = map_physical_to_identity(pd_phys & paging::page_address_mask)?;
-                    if let Some(pt_phys) = get_table_entry(pd, pd_entry) {
-                        let pt = map_physical_to_identity(pt_phys & paging::page_address_mask)?;
-                        unsafe {
-                            clear_table_entry(pt, pt_entry)?;
-                        }
-                    }
-                }
-            }
+            let (pt, index) = leaf_slot(pml4, vaddr, None)?;
+            // SAFETY: The caller has retired all users of this live mapping.
+            unsafe { write_table_entry(pt, index, 0)? };
         }
 
-        // Flush TLB entries.
-        unsafe {
-            paging::write_cr3(paging::read_cr3());
-        }
-
+        // SAFETY: Reloading the live root flushes non-global translations.
+        unsafe { paging::write_cr3(cr3) };
         Ok(())
     }
 
-    /// Get the physical address from a table entry if the present bit is set.
-    fn get_table_entry(table: u64, entry_index: usize) -> Option<u64> {
-        if entry_index >= entries_per_table {
-            return None;
+    /// Only the preflight pass may allocate an intermediate table.
+    fn leaf_slot(
+        mut table: u64,
+        vaddr: u64,
+        mut allocator: Option<&mut frame_allocator<'_>>,
+    ) -> Result<(u64, usize), device_error> {
+        let indexes = paging::indexes(vaddr);
+        for index in [
+            device_pml4_index,
+            indexes.directory_pointer,
+            indexes.directory,
+        ] {
+            // SAFETY: All three indices are nine bits. Each successive table
+            // has been checked to lie inside the bootstrap identity window.
+            let entry = unsafe { read_table_entry(table, index) };
+            let child = if entry == 0 {
+                let allocator = allocator
+                    .as_deref_mut()
+                    .ok_or(device_error::invalid_extent)?;
+                allocate_table(allocator, table, index)?
+            } else {
+                child_table(entry)?
+            };
+            table = map_physical_to_identity(child)?;
         }
-        // SAFETY: The caller provides the identity-mapped physical address of a
-        // valid page table frame. The entry index is range-checked above.
-        let entry = unsafe { read_table_entry(table, entry_index) };
-        if entry & present != 0 {
-            Some(entry & paging::page_address_mask)
-        } else {
-            None
-        }
+        Ok((table, indexes.table))
     }
 
     /// Read a 64-bit entry from an identity-mapped page table frame.
@@ -434,38 +374,17 @@ mod platform {
         Ok(())
     }
 
-    /// Clear (zero) an entry in an identity-mapped page table frame.
-    ///
-    /// # Safety
-    ///
-    /// Same safety contract as `write_table_entry`.
-    unsafe fn clear_table_entry(table: u64, entry_index: usize) -> Result<(), device_error> {
-        write_table_entry(table, entry_index, 0)
-    }
-
-    /// Get the physical address of the next-level table from a parent entry,
-    /// or allocate a new one if the entry is not present.
-    fn get_or_create_table(
+    /// Install an empty, supervisor-only table under an unused parent entry.
+    fn allocate_table(
         allocator: &mut frame_allocator<'_>,
         parent_table: u64,
         entry_index: usize,
-        parent_flags: u64,
     ) -> Result<u64, device_error> {
-        if entry_index >= entries_per_table {
-            return Err(device_error::invalid_extent);
-        }
-
-        // Read the existing entry.
-        let existing = unsafe { read_table_entry(parent_table, entry_index) };
-        if existing & present != 0 {
-            return Ok(existing & paging::page_address_mask);
-        }
-
         // Allocate a new table frame.
         // SAFETY: The callback has exclusive writable access to the
         // allocator-supplied range and clears it.
         let lease = unsafe {
-            allocator.allocate_with(1, 1, frame_purpose::page_table, |range| unsafe {
+            allocator.allocate_with(1, 1, frame_purpose::page_table, |range| {
                 clear_and_verify_frame(range)
             })
         }
@@ -473,8 +392,10 @@ mod platform {
 
         let table_phys = lease.range().ok_or(device_error::out_of_memory)?.base;
 
-        // Install the new table's physical address in the parent entry.
-        let new_entry = table_phys | parent_flags;
+        // Keep write permission on parent tables so the leaf can select
+        // either read-only or writable access under CR0.WP.
+        let new_entry = table_phys | present | paging::writable;
+        // SAFETY: The caller checked the unused slot under exclusive access.
         unsafe {
             write_table_entry(parent_table, entry_index, new_entry)?;
         }
@@ -538,12 +459,171 @@ mod platform {
     }
 }
 
+/// One synchronous read-only probe on the bootstrap processor. Only a
+/// bounded dword reader is lent out. Retire its leaf even on parse failure.
+///
+/// # Safety
+/// The caller must own the bootstrap selector with interrupts disabled,
+/// verify the page belongs to the expected device and read only registers
+/// that allow side-effect-free aligned dword accesses.
+#[cfg(all(feature = "platform_probe", not(test)))]
+pub(super) unsafe fn probe_page<T>(
+    base: u64,
+    inspect: impl FnOnce(&dyn Fn(u32) -> Option<u32>) -> T,
+) -> Result<T, probe_error> {
+    let permissions = page_permissions {
+        user: false,
+        writable: false,
+        executable: false,
+        cache: cache_policy::uncached,
+    };
+    // SAFETY: Caller has verified the device page and the register read
+    // protocol. Only the boot processor runs and interrupts are masked.
+    let region = unsafe { map_device(base, page_size, permissions) }
+        .map_err(|_| probe_error::mapping_failed)?;
+    let result = inspect(&|offset| {
+        if offset & 3 != 0 || u64::from(offset) + 4 > page_size {
+            return None;
+        }
+        // SAFETY: An aligned dword within the live UC page. The virtual
+        // address never escapes, even if the inspector returns an error.
+        let register = (region.base() + u64::from(offset)) as *const u32;
+        Some(unsafe { core::ptr::read_volatile(register) })
+    });
+    // SAFETY: The reader has returned and the sole handle is consumed here.
+    unsafe { platform::unmap_device(region) }.map_err(|_| probe_error::unmap_failed)?;
+    Ok(result)
+}
+
+#[derive(Debug)]
+#[cfg(all(feature = "platform_probe", not(test)))]
+pub(super) enum probe_error {
+    mapping_failed,
+    unmap_failed,
+}
+
 #[cfg(feature = "platform_probe")]
-pub(crate) use platform::{device_region, initialize_pat, map_device, unmap_device};
+pub(crate) use platform::{device_region, map_device};
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const probe_permissions: page_permissions = page_permissions {
+        user: false,
+        writable: false,
+        executable: false,
+        cache: cache_policy::uncached,
+    };
+    const reset_pat: u64 = 0x0007_0406_0007_0406;
+
+    #[cfg(feature = "platform_probe")]
+    #[test]
+    fn host_probe_declines_mmio_without_privileged_instructions() {
+        assert_eq!(
+            // SAFETY: Host builds have no PAT reader and cannot install a mapping.
+            unsafe { map_device(0xfebd_6000, page_size, probe_permissions) }.unwrap_err(),
+            device_error::unsupported_cache_policy
+        );
+    }
+
+    #[test]
+    fn inherited_pat_must_match_the_selected_slot_and_preserve_ram() {
+        let flags = device_leaf_flags(probe_permissions, Some(reset_pat)).unwrap();
+        assert_eq!(flags, present | paging::no_execute | 0x18);
+        for pat in [None, Some(reset_pat | (6 << 24)), Some(reset_pat & !0xff)] {
+            assert_eq!(
+                device_leaf_flags(probe_permissions, pat),
+                Err(device_error::unsupported_cache_policy)
+            );
+        }
+    }
+
+    #[test]
+    fn a_streaming_surface_needs_an_explicit_write_combining_slot() {
+        let permissions = page_permissions {
+            writable: true,
+            cache: cache_policy::write_combining,
+            ..probe_permissions
+        };
+        assert_eq!(
+            device_leaf_flags(permissions, Some(reset_pat)),
+            Err(device_error::unsupported_cache_policy)
+        );
+        assert_eq!(
+            device_leaf_flags(permissions, Some(0x0007_0106)),
+            Ok(present | paging::writable | paging::no_execute | 0x08)
+        );
+        for cache in [cache_policy::write_back, cache_policy::write_protected] {
+            assert_eq!(
+                device_leaf_flags(
+                    page_permissions {
+                        cache,
+                        ..permissions
+                    },
+                    Some(reset_pat)
+                ),
+                Err(device_error::unsupported_cache_policy)
+            );
+        }
+    }
+
+    #[test]
+    fn the_last_page_fits_but_cannot_wrap_into_the_low_half() {
+        let last_page = (1u64 << 39) - page_size;
+        assert_eq!(
+            validate_device_request(last_page, page_size, probe_permissions),
+            Ok((1, u64::MAX - page_size + 1))
+        );
+        for length in [page_size + 1, u64::MAX] {
+            assert_eq!(
+                validate_device_request(last_page, length, probe_permissions),
+                Err(device_error::out_of_window)
+            );
+        }
+    }
+
+    #[test]
+    fn preflight_stops_at_a_later_occupied_or_inaccessible_leaf() {
+        for (entry, error) in [
+            (Ok(present), device_error::overlapping_mapping),
+            (
+                Ok(paging::ownership_marker),
+                device_error::overlapping_mapping,
+            ),
+            (
+                Err(device_error::out_of_memory),
+                device_error::out_of_memory,
+            ),
+        ] {
+            let mut visits = 0;
+            assert_eq!(
+                preflight_leaves(device_window_base, 3, |address| {
+                    assert_eq!(address, device_window_base + visits * page_size);
+                    visits += 1;
+                    if visits == 1 { Ok(0) } else { entry }
+                }),
+                Err(error)
+            );
+            assert_eq!(visits, 2);
+        }
+        assert_eq!(preflight_leaves(device_window_base, 3, |_| Ok(0)), Ok(()));
+    }
+
+    #[test]
+    fn a_huge_leaf_or_foreign_parent_is_never_a_child_table() {
+        let table = 0x1000 | present | paging::writable;
+        assert_eq!(child_table(table), Ok(0x1000));
+        for invalid in [
+            table | paging::huge_page,
+            table | paging::user_accessible,
+            table & !present,
+            table & !paging::writable,
+            present | paging::writable,
+        ] {
+            assert_eq!(child_table(invalid), Err(device_error::overlapping_mapping));
+        }
+    }
 
     #[test]
     fn device_window_base_is_high_canonical() {

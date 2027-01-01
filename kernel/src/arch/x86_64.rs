@@ -497,13 +497,16 @@ mod owned_source;
 #[cfg(any(test, feature = "owned_source_test"))]
 mod owned_source_plan;
 mod paging;
-// ADR 0396. Device MMIO mapping support: PAT MSR programming and direct
+// ADRs 0396–0397. Verify the inherited PAT before installing a direct
 // mapping of physical device regions into a supervisor-only virtual window.
 // Gate the whole module on platform_probe OR test, but the platform-specific
-// entry points (map_device, unmap_device, initialize_pat) are only callable
+// entry points (map_device, unmap_device) are only callable
 // under platform_probe.
 #[cfg(any(test, feature = "platform_probe"))]
 mod device_mapping;
+// Controller discovery only. SATA commands remain outside the boot probe.
+#[cfg(any(test, feature = "platform_probe"))]
+mod ahci;
 #[cfg(any(
     test,
     feature = "memory_test",
@@ -516,12 +519,6 @@ mod physical_window;
 // feature (when tests need the allocator logic), or when tests need it directly.
 #[cfg(any(test, feature = "platform_probe"))]
 mod dma;
-// ADR 0395. Kernel-side virtio transport core: PCI capability parsing, BAR
-// mapping authority, and virtqueue allocation backed by the DMA allocator.
-#[cfg(any(test, feature = "platform_probe"))]
-mod virtio;
-// ADR 0396. Virtio-blk device driver: the block-layer front-end that turns a
-// virtio block device into read and write operations.
 mod prepared_launch;
 mod resident_plan;
 #[cfg(any(
@@ -616,6 +613,9 @@ mod supervised_renderer_test;
     not(feature = "semantic_surface_transport_test")
 ))]
 mod supervision_test;
+// ADRs 0395 and 0397. Only the PCI metadata parser is active in the probe.
+#[cfg(any(test, feature = "platform_probe"))]
+mod virtio;
 #[cfg(feature = "platform_probe")]
 mod virtio_blk;
 #[cfg(feature = "platform_probe")]
@@ -656,8 +656,7 @@ mod workspace_runtime;
 #[cfg(test)]
 mod display_pci;
 
-// ADR 0390. Compiled always: the enumerator is kernel-private and has no
-// consumer yet, so its items are allowed to be dead inside the module.
+// ADR 0390. The diagnostic owns the bus-zero configuration selector.
 mod pci;
 
 // ADR 0391. Kernel-private firmware discovery.
@@ -667,14 +666,12 @@ mod acpi;
 // fixtures run under `cargo test -p kernel --lib`; the module reports and
 // computes, and enables nothing on its own.
 mod apic;
-// ADR 0392. Kernel-private TSC deadline clock. Compiled under the `timebase`
-// feature, or when tests need the calibration logic. The module reports
-// and computes, and arms nothing on its own — `interrupts` decides whether
-// to call `apply` and `acknowledge_deadline`.
-#[cfg(any(test, feature = "timebase"))]
+// ADR 0398. The diagnostic reads HPET capabilities. The timebase feature
+// also compiles the separate deadline experiment. Both keep the PIT.
+#[cfg(any(test, feature = "platform_probe"))]
 mod clock;
 
-// The boot-path consumer for both, behind its own feature.
+// Feature-only consumer of the firmware and device descriptions.
 #[cfg(all(feature = "platform_probe", not(test)))]
 pub mod platform_probe;
 

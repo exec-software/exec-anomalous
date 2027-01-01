@@ -12,9 +12,8 @@
 
 //! Virtio-rng device driver.
 //!
-//! This module implements the virtio-rng protocol (virtio 1.0, section "4.4
-//! Entropy device"). It turns a virtio-rng device identified by device ID
-//! `virtio_rng_device` into a source of cryptographically useful random bytes.
+//! Virtio rng protocol prototype (Virtio 1.2 §5.4).
+//! The platform probe reports this device without activating queues.
 //!
 //! ## Architecture
 //!
@@ -48,10 +47,6 @@ use crate::arch::x86_64::virtio::{
     virtio_device, virtio_error, virtio_mapped_config, virtqueue_grant, vring_avail_elem_size,
     vring_desc_entry, vring_desc_flags_write, vring_desc_size, vring_used_elem_size,
 };
-
-/// Virtio device ID for virtio-rng (virtio 1.0, device type 4, transitional ID
-/// 0x1004).
-pub(crate) const virtio_rng_device: u16 = 0x1004;
 
 /// The virtqueue index virtio-rng uses. The device has exactly one queue.
 pub(crate) const virtio_rng_queue: u16 = 0;
@@ -258,17 +253,15 @@ impl virtio_rng_driver {
     /// # Parameters
     ///
     /// * `device` — the virtio device handle from the transport core. Must
-    ///   be a virtio-rng device (device ID 0x1004).
+    ///   be a virtio-rng device (PCI ID 0x1005 or 0x1044).
     /// * `mapped` — the device's mapped MMIO configuration, produced by
-    ///   `map_virtio_config` in the platform probe.
+    ///   `map_virtio_config` after ownership and reset have been established.
     pub(crate) fn initialize(
         device: &mut virtio_device,
         mapped: virtio_mapped_config,
     ) -> Result<Self, virtio_error> {
         // Select queue 0 (the only queue virtio-rng uses).
-        let queue_size = mapped.queue_max_descriptors().unwrap_or(128);
-        let descriptor_count =
-            queue_size.min(u16::try_from(max_descriptors_in_queue(u16::MAX)).unwrap_or(128));
+        let descriptor_count = mapped.queue_max_descriptors(virtio_rng_queue)?;
 
         // Allocate the virtqueue from the device's DMA allocator.
         let queue = device.allocator().allocate(descriptor_count)?;
@@ -324,7 +317,7 @@ impl virtio_rng_driver {
         // Notify the device that a buffer is available on the queue.
         // SAFETY: The common config is mapped and we have exclusive access.
         unsafe {
-            self.config.notify_queue(virtio_rng_queue);
+            self.config.notify_queue(virtio_rng_queue)?;
         }
 
         // Spin-wait for the device to fill the buffer and signal completion.
@@ -353,11 +346,6 @@ impl virtio_rng_driver {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn virtio_rng_device_id_is_0x1004() {
-        assert_eq!(virtio_rng_device, 0x1004);
-    }
 
     #[test]
     fn virtio_rng_queue_index_is_zero() {

@@ -101,7 +101,7 @@ impl dma_window {
         // proof alias so that the grant's virtual_base is stable and canonical.
         const PROOF_WINDOW_BASE: u64 = 0xffff_9000_0000_0000;
         let frame_size = crate::memory::physical::frame_size;
-        if self.base % frame_size != 0 {
+        if !self.base.is_multiple_of(frame_size) {
             return None;
         }
         let offset = self.base / frame_size;

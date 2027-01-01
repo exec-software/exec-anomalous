@@ -5,6 +5,10 @@
 * Decision-maker: Anomalous kernel team
 * Date: 2026-09-27
 
+[ADR 0398](0398-read-hpet-capabilities-before-calibration.md) records the
+implemented subset. This proposed switch has no live owner for the reference
+counter or the deadline route. Boot continues with the PIT.
+
 ## Context
 
 The kernel's periodic timer interrupt currently comes from the legacy 8254 PIT,

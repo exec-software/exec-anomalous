@@ -517,6 +517,9 @@ check:
 	cargo test --package anomalous-session
 	cargo test --package anomalous-session-router
 	cargo test --package kernel --lib
+	cargo test --package kernel --lib --features platform_probe
+	cargo test --package kernel --lib --features apic_routing
+	cargo test --package kernel --lib --features timebase
 	cargo test --package kernel --lib --features circle_test
 	cargo test --package kernel --lib --features control_test
 	cargo test --package kernel --lib --features rite_test
@@ -731,6 +734,9 @@ check:
 		--no-default-features \
 		-- -D warnings
 	cargo clippy --package xtask --all-targets -- -D warnings
+	cargo clippy --package kernel --target x86_64-unknown-none --features platform_probe -- -D warnings
+	cargo clippy --package kernel --target x86_64-unknown-none --features apic_routing -- -D warnings
+	cargo clippy --package kernel --target x86_64-unknown-none --features timebase -- -D warnings
 	cargo clippy --package kernel --target x86_64-unknown-none --features desktop_dev -- -D warnings
 	cargo clippy --package kernel --target x86_64-unknown-none --features workspace_dev -- -D warnings
 	cargo clippy --package kernel --target x86_64-unknown-none --features owned_workspace_test -- -D warnings

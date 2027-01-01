@@ -12,7 +12,7 @@ use super::mapping_plan::{
     table_frame_capacity, user_address_limit,
 };
 use super::owned_mapping::{mapping_error, mapping_memory, staged_mapping};
-use super::paging::{cache_policy, page_permissions, page_size};
+use super::paging::{page_permissions, page_size};
 use crate::memory::physical::frame_allocator;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -189,7 +189,7 @@ impl runtime_plan {
                         user: true,
                         writable: true,
                         executable: false,
-                        cache: cache_policy::write_back,
+                        cache: super::paging::cache_policy::write_back,
                     },
                 },
                 budget,

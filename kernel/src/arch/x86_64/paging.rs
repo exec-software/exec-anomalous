@@ -117,18 +117,12 @@ pub(super) const fn leaf_flags(permissions: page_permissions) -> Option<u64> {
     if !permissions.executable {
         flags |= no_execute;
     }
-    // Translate cache_policy into PWT/PCD bits. The PAT bit (bit 12) is left
-    // clear; cache policy is selected entirely via PWT and PCD combined with
-    // the PAT MSR entries programmed at boot (see initialize_device_mapping).
-    //
-    //   write_back       → PWT=0, PCD=0 → PAT entry 0 (WB)
-    //   write_combining  → PWT=0, PCD=1 → PAT entry 1 (WC)
-    //   write_protected  → PWT=1, PCD=0 → PAT entry 2 (WP)
-    //   uncached         → PWT=1, PCD=1 → PAT entry 3 (UC)
+    // On a 4 KiB leaf PAT (bit 7) stays clear. The slot is 2*PCD + PWT.
+    // Device mappings must verify the selected slot against the live PAT.
     match permissions.cache {
         cache_policy::write_back => {}
-        cache_policy::write_combining => flags |= page_level_cache_disable,
-        cache_policy::write_protected => flags |= page_level_write_through,
+        cache_policy::write_combining => flags |= page_level_write_through,
+        cache_policy::write_protected => flags |= page_level_cache_disable,
         cache_policy::uncached => {
             flags |= page_level_write_through | page_level_cache_disable;
         }
@@ -216,6 +210,22 @@ pub(super) unsafe fn write_cr3(value: u64) {
             options(nostack, preserves_flags)
         );
     }
+}
+
+/// Observe the boot processor's page attribute table without changing the
+/// cache type of any inherited mapping. PAT and MSR support are independent
+/// of the NX feature used by the normal memory-protection path.
+#[cfg(all(feature = "platform_probe", not(test)))]
+pub(super) fn read_pat() -> Option<u64> {
+    const required: u32 = (1 << 5) | (1 << 16); // CPUID.01H:EDX.MSR and PAT
+    const ia32_pat: u32 = 0x277;
+    (__cpuid(1).edx & required == required).then(|| read_msr(ia32_pat))
+}
+
+/// Host tests run outside CPL 0 and must never issue RDMSR.
+#[cfg(all(feature = "platform_probe", test))]
+pub(super) fn read_pat() -> Option<u64> {
+    None
 }
 
 fn read_msr(msr: u32) -> u64 {

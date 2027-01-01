@@ -5,6 +5,7 @@ use super::super::owned_mapping::{mapping_error, mapping_memory};
 use super::super::owned_source::{
     owned_source, sealed_source_reader, source_budget, source_memory,
 };
+use super::super::paging::cache_policy;
 use super::*;
 use crate::boot_omen::memory_region;
 use crate::memory::physical::{frame_accounting, frame_allocator, frame_error, physical_range};

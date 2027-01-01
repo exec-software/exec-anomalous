@@ -33,6 +33,7 @@ use core::{
     all(
         test,
         any(
+            feature = "platform_probe",
             feature = "scheduler_test",
             feature = "supervision_test",
             feature = "shell_vessel_test",
@@ -63,6 +64,7 @@ pub(crate) enum memory_error {
         all(
             test,
             any(
+                feature = "platform_probe",
                 feature = "scheduler_test",
                 feature = "supervision_test",
                 feature = "shell_vessel_test",
@@ -108,6 +110,7 @@ impl memory_error {
                 all(
                     test,
                     any(
+                        feature = "platform_probe",
                         feature = "scheduler_test",
                         feature = "supervision_test",
                         feature = "shell_vessel_test",
@@ -447,6 +450,7 @@ pub(crate) fn with_frame_allocator<R>(
 #[cfg(all(
     test,
     any(
+        feature = "platform_probe",
         feature = "scheduler_test",
         feature = "supervision_test",
         feature = "shell_vessel_test",

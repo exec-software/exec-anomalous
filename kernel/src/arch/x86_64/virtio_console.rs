@@ -16,18 +16,14 @@
 //! this driver does not implement — it handles a single console port, which is
 //! sufficient for kernel serial console bringup.
 //!
-//! Device discovery: the platform probe (ADR 0395/0396) identifies console
-//! devices by PCI device ID 0x1003 and maps their BARs. This driver is
-//! instantiated per console device and initialized through
-//! `virtio_console_driver::initialize`.
+//! The platform probe only identifies the PCI function and reports modern
+//! structures. This prototype requires an independent device owner.
+#![allow(dead_code)]
 
 use crate::arch::x86_64::virtio::{
     virtio_device, virtio_error, virtio_mapped_config, vring_avail_elem_size, vring_desc_size,
     vring_used_elem_size,
 };
-
-/// The PCI device ID for a virtio console device (virtio 1.0, device ID 3).
-pub(crate) const virtio_console_device: u16 = 0x1003;
 
 /// Virtio console receive queue index (guest reads data written by the host).
 ///
@@ -148,7 +144,7 @@ pub(crate) fn push_to_available_ring(
     // Bounds-check: we need room for the available ring header (4 bytes) and
     // the ring entry we're about to write.
     let ring_array_offset = avail_offset + 4;
-    let ring_entry_offset = ring_array_offset + (usize::from(ring_windex) as usize) * 2;
+    let ring_entry_offset = ring_array_offset + usize::from(ring_windex) * 2;
     if ring_entry_offset + 2 > grant.total_length() {
         return false;
     }
@@ -282,20 +278,21 @@ impl virtio_console_driver {
     /// # Parameters
     ///
     /// * `device` — the virtio device handle from the transport core. Must
-    ///   be a virtio-console device (device ID 0x1003).
+    ///   be a virtio-console device (PCI ID 0x1003 or 0x1043).
     /// * `mapped` — the device's mapped MMIO configuration, produced by
-    ///   `map_virtio_config` in the platform probe.
+    ///   `map_virtio_config` after ownership and reset have been established.
     pub(crate) fn initialize(
         device: &mut virtio_device,
         mapped: virtio_mapped_config,
     ) -> Result<Self, virtio_error> {
         // Both RX and TX use the same descriptor count.
-        let queue_size = mapped.queue_max_descriptors().unwrap_or(128);
-        let descriptor_count =
-            queue_size.min(u16::try_from(max_descriptors_in_queue(u16::MAX)).unwrap_or(128));
-
-        // Allocate the RX virtqueue (queue 0).
+        let descriptor_count = mapped.queue_max_descriptors(virtio_console_rx_queue)?;
+        if mapped.queue_max_descriptors(virtio_console_tx_queue)? != descriptor_count {
+            return Err(super::virtio::virtio_error::device_error);
+        }
+        // Reserve both rings before enabling either one.
         let rx_queue = device.allocator().allocate(descriptor_count)?;
+        let tx_queue = device.allocator().allocate(descriptor_count)?;
 
         // Program RX queue addresses and enable.
         // SAFETY: We have exclusive access to the device's register block and
@@ -310,9 +307,6 @@ impl virtio_console_driver {
             );
             mapped.enable_queue();
         }
-
-        // Allocate the TX virtqueue (queue 1).
-        let tx_queue = device.allocator().allocate(descriptor_count)?;
 
         // Program TX queue addresses and enable.
         // SAFETY: Same as RX — exclusive access and the grant is initialized.
@@ -358,7 +352,7 @@ impl virtio_console_driver {
         // Notify the device that a buffer is available on the TX queue.
         // SAFETY: The common config is mapped and we have exclusive access.
         unsafe {
-            self.config.notify_queue(virtio_console_tx_queue);
+            self.config.notify_queue(virtio_console_tx_queue)?;
         }
 
         // Spin-wait for the device to consume the buffer.
@@ -395,7 +389,7 @@ impl virtio_console_driver {
         // Notify the device.
         // SAFETY: The common config is mapped and we have exclusive access.
         unsafe {
-            self.config.notify_queue(virtio_console_rx_queue);
+            self.config.notify_queue(virtio_console_rx_queue)?;
         }
 
         // Spin-wait for the device to fill the buffer.
@@ -422,11 +416,6 @@ impl virtio_console_driver {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn virtio_console_device_id_is_0x1003() {
-        assert_eq!(virtio_console_device, 0x1003);
-    }
 
     #[test]
     fn virtio_console_queue_indices_are_zero_and_one() {

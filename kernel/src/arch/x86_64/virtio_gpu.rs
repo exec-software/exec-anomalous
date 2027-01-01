@@ -12,9 +12,8 @@
 
 //! Virtio-gpu device driver.
 //!
-//! This module implements the virtio-gpu protocol (virtio 1.0, section "4.4
-//! GPU device"). It turns a virtio GPU device — identified by device ID
-//! `virtio_gpu_device` — into a source of framebuffer-backed display control.
+//! Virtio gpu protocol prototype (Virtio 1.2 §5.7).
+//! The platform probe reports this device without activating queues.
 //!
 //! ## Architecture
 //!
@@ -36,36 +35,10 @@
 //!   requests and polls for `virtio_gpu_resp_*` responses.
 //! - Queue 1 (cursor): reserved for cursor updates (not used in this build).
 //!
-//! ## Protocol overview
-//!
-//! The driver can:
-//! - Query device display info (`GET_DISPLAY_INFO`) to discover monitor
-//!   topology and framebuffer dimensions.
-//! - Create a 2D resource (`RESOURCE_CREATE_2D`) backed by guest VRAM.
-//! - Allocate a framebuffer (`SET_RESOURCE_BACKED_QEMU_3D` for 3D or
-//!   `RESOURCE_ATTACH_BACKING` for 2D).
-//! - Set the scanout (`SET_SCANOUT`) to display a framebuffer on a monitor.
-//!
-//! In this minimal implementation, the driver initializes the device, queries
-//! display info, and creates a framebuffer at the reported resolution. Full
-//! 2D acceleration (context creation, transfer, flush) is stubbed.
+//! The command encoders are scaffolding. The probe neither issues
+//! GET_DISPLAY_INFO nor creates a framebuffer.
 
 use crate::arch::x86_64::virtio::vring_desc_entry;
-
-/// The PCI device IDs for virtio-gpu devices (virtio 1.0, device ID 16).
-pub(crate) const virtio_gpu_device: u16 = 0x1012;
-
-/// Additional virtio-gpu device IDs from the spec.
-pub(crate) const virtio_gpu_device_alt1: u16 = 0x1013;
-pub(crate) const virtio_gpu_device_alt2: u16 = 0x1050;
-pub(crate) const virtio_gpu_device_alt3: u16 = 0x1051;
-pub(crate) const virtio_gpu_device_alt4: u16 = 0x1052;
-pub(crate) const virtio_gpu_device_alt5: u16 = 0x1053;
-pub(crate) const virtio_gpu_device_alt6: u16 = 0x1054;
-pub(crate) const virtio_gpu_device_alt7: u16 = 0x1055;
-pub(crate) const virtio_gpu_device_alt8: u16 = 0x1056;
-pub(crate) const virtio_gpu_device_alt9: u16 = 0x1057;
-pub(crate) const virtio_gpu_device_alt10: u16 = 0x1058;
 
 /// Control queue index (bidirectional command/response).
 pub(crate) const virtio_gpu_ctrl_queue: u16 = 0;
@@ -382,10 +355,7 @@ pub(crate) fn encode_set_scanout(
     head_index: usize,
     scanout_id: u32,
     resource_id: u32,
-    x: u32,
-    y: u32,
-    width: u32,
-    height: u32,
+    [x, y, width, height]: [u32; 4],
 ) -> Option<usize> {
     let max = max_descriptors_in_queue(grant.descriptor_count());
     if max == 0 {
@@ -526,7 +496,7 @@ pub(crate) fn push_to_available_ring(
     let used_offset = (avail_offset + avail_size + 4095) & !4095;
 
     let ring_array_offset = avail_offset + 4;
-    let ring_entry_offset = ring_array_offset + (usize::from(ring_windex) as usize) * 2;
+    let ring_entry_offset = ring_array_offset + usize::from(ring_windex) * 2;
     if ring_entry_offset + 2 > grant.total_length() {
         return false;
     }
@@ -627,7 +597,7 @@ pub(crate) struct virtio_gpu_driver {
     ctrl_queue: crate::arch::x86_64::virtio::virtqueue_grant,
     /// Number of descriptors in the control virtqueue.
     descriptor_count: u16,
-    /// Display info for the first enabled scanout (populated during init).
+    /// Reserved for a future GET_DISPLAY_INFO response.
     primary_display: Option<virtio_gpu_display_info>,
 }
 
@@ -637,20 +607,20 @@ impl virtio_gpu_driver {
     /// The caller provides the virtio device handle (from the transport core)
     /// and the mapped configuration. The driver allocates the control virtqueue,
     /// programs its descriptor/available/used addresses into the device's
-    /// common config registers, enables it, then sends a `GET_DISPLAY_INFO`
-    /// command and reads the response to discover the monitor topology.
+    /// common config registers and enables it. Display discovery remains pending.
     ///
     /// # Parameters
     ///
     /// * `device` — the virtio device handle from the transport core. Must
-    ///   be a virtio-gpu device (device ID 0x1012–0x1058).
+    ///   be a virtio-gpu device (PCI ID 0x1050).
     /// * `mapped` — the device's mapped MMIO configuration, produced by
-    ///   `map_virtio_config` in the platform probe.
+    ///   `map_virtio_config` after ownership and reset have been established.
     pub(crate) fn initialize(
         device: &mut crate::arch::x86_64::virtio::virtio_device,
         mapped: crate::arch::x86_64::virtio::virtio_mapped_config,
     ) -> Result<Self, crate::arch::x86_64::virtio::virtio_error> {
-        let ctrl_queue = device.allocator().allocate(virtio_gpu_queue_size)?;
+        let descriptor_count = mapped.queue_max_descriptors(virtio_gpu_ctrl_queue)?;
+        let ctrl_queue = device.allocator().allocate(descriptor_count)?;
 
         // Program control queue addresses and enable.
         // SAFETY: We have exclusive access to the device's register block and
@@ -666,42 +636,13 @@ impl virtio_gpu_driver {
             mapped.enable_queue();
         }
 
-        let descriptor_count = virtio_gpu_queue_size;
-        let mut driver = Self {
+        // No command exchange or discovered scanout yet.
+        Ok(Self {
             config: mapped,
             ctrl_queue,
             descriptor_count,
             primary_display: None,
-        };
-
-        // Query display info on hardware boots.
-        // This runs only on real hardware, not in tests.
-        #[cfg(not(test))]
-        {
-            if let Some(display_info) = driver.query_display_info() {
-                driver.primary_display = Some(display_info);
-            }
-        }
-
-        Ok(driver)
-    }
-
-    /// Send a `GET_DISPLAY_INFO` command and parse the response.
-    ///
-    /// Returns `Some(info)` for the first enabled display, or `None` if no
-    /// display is enabled or the command fails.
-    #[cfg(not(test))]
-    fn query_display_info(&mut self) -> Option<virtio_gpu_display_info> {
-        // This is a stub that would send the command on real hardware.
-        // The actual protocol exchange requires:
-        // 1. Encode GET_DISPLAY_INFO command with a response buffer
-        // 2. Push to available ring, notify the device
-        // 3. Poll for completion, read the response
-        // 4. Parse the display info structures
-        //
-        // For now, return None — the display info will be populated when
-        // the full protocol exchange is implemented in the init path.
-        None
+        })
     }
 
     /// The device's mapped common configuration.
@@ -723,11 +664,6 @@ impl virtio_gpu_driver {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn virtio_gpu_device_id_is_0x1012() {
-        assert_eq!(virtio_gpu_device, 0x1012);
-    }
 
     #[test]
     fn virtio_gpu_queue_indices_are_distinct() {
