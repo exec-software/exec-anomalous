@@ -593,6 +593,12 @@ ticket and must return the value of the original thread word. Bionic
 next requests a private, anonymous 4 KiB page with read and write
 access. The observer retires the caller before mapping it.
 
+In the [twentieth launch](../../docs/adr/0400-map-bionics-first-allocator-page.md)
+the guest maps a zeroed page at `0x1c0000000` and returns its address.
+Bionic asks to name the page `bionic_alloc_small_objects`. The observer
+holds this five-argument request. The signal stack guard remains in
+force until the guest withdraws the fourth mapping at retirement.
+
 Keep foreign policy in each userspace veil.
 Native surface composition can serve several platforms. Executable loading,
 runtime behavior and display protocols need separate tests for each platform.

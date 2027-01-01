@@ -18,8 +18,9 @@ open.
 ### Android linker
 
 [Bionic's first allocator page](adr/0400-map-bionics-first-allocator-page.md)
-requires four simultaneous runtime mappings. Verify its first use after
-the thread queries and preserve the guard on the earlier signal stack.
+is live alongside thread storage, random state and the guarded signal
+stack in launch twenty. Next, bind the requested name to that page
+and follow the interpreter to its next call.
 Signal delivery and application entry remain separate milestones.
 
 ### Desktop and file model

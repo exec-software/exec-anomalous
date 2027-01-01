@@ -278,9 +278,9 @@ defines the guest boundary and [ADR 0309](../../docs/adr/0309-check-darwin-bsd-r
 defines the two replies. General descriptor handling, external program
 loading and dynamic linking remain open.
 
-## Android 16 linker thread queries (2026-12-30)
+## Android 16 linker allocator page (2026-12-31)
 
-The pinned x86-64 `linker64` runs nineteen times per boot at 96 and 320 MiB
+The pinned x86-64 `linker64` runs twenty times per boot at 96 and 320 MiB
 with the API 35 PIE mapped alongside it. The first four launches hold
 `ARCH_SET_FS`, `getpid`, `mmap` and `set_tid_address` respectively.
 
@@ -418,7 +418,22 @@ projects zero arguments and records the successor ticket.
 Sequence 23 holds `mmap(NULL, 4096, 3, 0x22, -1, 0)` at `0x600bc678`.
 The raw descriptor argument must be the zero-extended `0xffffffff`.
 The guest retires this caller without publishing a fourth allocation.
-Replay accepts at most 448 KiB per boot and 4 KiB per record.
+
+The twentieth launch answers that request. The caller still owns its
+thread storage, random state and guarded signal stack. The supervisor
+refuses an 8 KiB proposal, a duplicate stage and a completion returning
+the stack base. It then publishes one zeroed, writable, non-executable
+page at `0x1c0000000`. Only this caller reaches thirteen mappings.
+The observer keeps three.
+
+Sequence 24 holds `prctl(PR_SET_VMA, PR_SET_VMA_ANON_NAME, …)` at
+`0x600bbe18`. The five arguments name the exact new page. The last
+pointer selects `bionic_alloc_small_objects` and its terminating NUL
+at `0x60009406`. The guest checks all 27 bytes. Replay checks the same
+bytes against the retained interpreter and requires the unused argument
+to be zero. No name is assigned. Teardown withdraws this page before
+restoring the image permissions and releasing the three older mappings.
+Replay accepts at most 512 KiB per boot and 4 KiB per record.
 
 From the fifth launch onward the caller retains its thread pointer and
 both links to the separate 12 KiB allocation. The registered word remains 1 until
@@ -450,8 +465,9 @@ loading, APKs and framework services remain open.
 [ADR 0279](../../docs/adr/0279-name-the-android-linker-bss.md) ·
 [ADR 0366](../../docs/adr/0366-protect-bionic-libc-globals.md) ·
 [ADR 0367](../../docs/adr/0367-recheck-bionic-thread-identity.md) ·
-[Reproduction](https://github.com/exec-software/exec-anomalous-tools-android-ndk/blob/fe030fba2f177204e61a1ccb717abfaa15c270c0/README.md) ·
-[Measurements](../../notebook/Development/2026-12-30%20Android%20Linker%20Thread%20Queries.md)
+[ADR 0400](../../docs/adr/0400-map-bionics-first-allocator-page.md) ·
+[Reproduction](https://github.com/exec-software/exec-anomalous-tools-android-ndk/blob/57d75c0ed5ec0960343b2e6348f2020aa83cc489/README.md) ·
+[Measurements](../../notebook/Development/2026-12-31%20Android%20Linker%20Allocator%20Page.md)
 
 ## Pinned Linux cat input and output (2026-12-25)
 
