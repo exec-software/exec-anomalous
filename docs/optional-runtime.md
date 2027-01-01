@@ -358,6 +358,61 @@ client can start again at offset zero. Finish the last pass before
 returning zero. See [ADR 0375](adr/0375-resume-a-darwin-caller-after-each-write.md)
 for the call and replay checks.
 
+## Arguments and environment for Darwin C
+
+Use the [C11 environment](#darwin-c-consumer) and `jq`. The
+[example](https://github.com/exec-software/exec-anomalous-dimension/blob/379dabc1ff4d04d535da97eb70a5ba83643d174f/code/tests/darwin_process.c)
+defines `int main(int argc, char **argv, char **envp)`. From the OS
+root with a clean Dimension checkout, run the public check.
+
+```sh
+git -C "$ANOMALOUS_DARWIN_DIMENSION" fetch origin 379dabc1ff4d04d535da97eb70a5ba83643d174f
+git -C "$ANOMALOUS_DARWIN_DIMENSION" checkout --detach 379dabc1ff4d04d535da97eb70a5ba83643d174f
+ANOMALOUS_ROOT="$PWD" make -C "$ANOMALOUS_DARWIN_DIMENSION" darwin-process-guest
+```
+
+Both invocations print `Hello, Darwin!` and return zero. The program
+checks every string and both null pointers before the first write.
+
+| Launch file in the kit's `code/tests` directory | argc | Environment entries | Write lengths |
+| --- | ---: | ---: | --- |
+| `darwin_process.txt` | 3 | 2 | 7, 6, 2 |
+| `darwin_process_short.txt` | 1 | 0 | 15 |
+
+To keep a copy of the program for further runs, build it from the OS
+root. The full input supplies the program name, an argument containing
+spaces, an empty argument, `NAME=Darwin` and `EMPTY=`.
+
+```sh
+kit="$ANOMALOUS_DARWIN_DIMENSION/code"
+mkdir -p build
+"$LLVM_BIN/clang" -target x86_64-apple-macos11 -std=c11 -Os -ffreestanding -nostdinc \
+    -fno-stack-protector -mno-red-zone -fno-omit-frame-pointer -fno-unwind-tables \
+    -fno-asynchronous-unwind-tables -I"$kit" -c "$kit/tests/darwin_process.c" -o build/process.o
+make -C grimoire/darwin link-main CLIENT_OBJECT="$PWD/build/process.o" OUT="$PWD/build/process" \
+    NILCOMPILER="$PWD/runtime/nilcompiler" NILASSEMBLER="$ANOMALOUS_DARWIN_NILASSEMBLER"
+program="$PWD/build/process/consumer.macho"
+input="$kit/tests/darwin_process.txt"
+./djinn run -- darwin-process-run "$program" "$input"
+./djinn run -- verify-darwin-process-log "$program" "$input" build/qemu_darwin_discovery_external_96M.log
+```
+
+Use one to eight `arg=VALUE` lines followed by up to eight
+`env=NAME=VALUE` lines. End every line with LF. The first argument
+must be nonempty. Other values can be empty. Spaces and equals signs
+are literal. Use distinct, case-sensitive shell variable names.
+The entire file is limited to 512 bytes of printable ASCII and LF.
+Only explicit entries reach the guest.
+
+Keep secrets out of this test. The launcher makes a temporary copy in
+the build directory for QEMU, removed when the child finishes. Abrupt
+termination can leave that copy behind. The `process` record includes
+the two counts, byte length and input digest. Replay requires the same
+input and executable, along with the two library files in the build
+directory. The next external run replaces both logs. The
+[entry contract](adr/0399-pass-explicit-inputs-to-darwin-main.md)
+retains the [stdout limits](#multiple-writes-from-c).
+
 ## Uniscreen guest
 
 Run `./setup.sh --components` to initialize the workspace with the
@@ -413,6 +468,41 @@ The private drawing interface carries the phase, theme and a built-in
 palette number. The host keeps physical GPU ownership and Threshold
 scans out the guest frame. The [optimized guest link](adr/0376-preview-ember-tide-within-the-workspace-budget.md)
 uses instruction-relative addressing within the existing fixed workspace.
+
+### Remember Canvas settings
+
+Both desks share the theme, backdrop, motion, Ember tide colour and
+phase. **Q** returns to the shell. Type `desktop` to start another
+service with the last [verified Canvas](adr/0388-remember-the-applied-uniscreen-canvas.md).
+Other desk state starts fresh. A moving background resumes from the
+last explicit edit. Preview, Cancel and idle animation never save a frame.
+
+To keep this preference across QEMU boots, use a trusted x86-64 Linux
+host with QEMU GTK. Choose a new path dedicated to the profile. From
+the checkout root, build the queue image and run it on the CPU.
+
+```sh
+./djinn run -- uniscreen-queue-image
+profile="${XDG_STATE_HOME:-$HOME/.local/state}/anomalous/Canvas"
+python3 -I -B scripts/uniscreen-queue.py run --canvas-profile "$profile"
+```
+
+For a paired Vesper queue host, put its executable after `run` and
+before `--canvas-profile`. Close the QEMU window normally to save.
+Reopen with the same path. The launcher writes only a changed, verified
+choice to a private four-byte file. A missing or malformed seed starts
+from defaults. Choose another path if the file is unrecognized or
+another session changed it. Without the option, changes last until the
+VM closes. The guest disk stays in snapshot mode.
+
+Run the launcher checks without a display. The second command uses the
+queue image built above. Append a Radeon queue-host executable to
+`canvas-check` to interrupt the renderer during Apply and test CPU replay.
+
+```sh
+python3 -I -B -m unittest discover -s scripts -p test_uniscreen_canvas.py
+python3 -I -B scripts/uniscreen-queue.py canvas-check
+```
 
 ## Hosted Radeon renderer
 

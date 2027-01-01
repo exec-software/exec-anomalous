@@ -3,6 +3,7 @@
 use super::*;
 mod boot;
 pub(super) mod discovery;
+mod process;
 pub(super) const discovery_feature: &str = "darwin_discovery_test";
 
 pub(super) const feature: &str = "darwin_application_test";
@@ -496,9 +497,10 @@ fn run_size(
         "-device",
         "isa-debug-exit,iobase=0xf4,iosize=0x04",
     ]);
-    if let Some(client) = program {
-        client.attach(&mut command)?;
-    }
+    // Keep the private launch file only while QEMU may still need it.
+    let _snapshot = program
+        .map(|client| client.attach(&mut command))
+        .transpose()?;
     println!("Darwin {} QEMU RAM: {size}", kind.name());
     let mut evidence = None;
     run_qemu_with_transcript(command, smoke_timeout, |status, transcript| {
@@ -535,12 +537,13 @@ fn verify_evidence(
     if transcript.len() > transcript_limit {
         return Err("Darwin transcript exceeds 16 KiB".into());
     }
+    let process_records = program.map_or(0, discovery::program::process_records);
     let legacy_count = match kind {
         profile::application => 14,
         profile::runtime | profile::c => 15,
         profile::dynamic => 16,
         profile::startup => 17,
-        profile::discovery => 18,
+        profile::discovery => 18 + process_records,
     };
     // One held/write pair is already included in the base lifecycle.
     let extra = if kind == profile::discovery {
@@ -578,7 +581,7 @@ fn verify_evidence(
             discovered.write.as_str(),
             discovered.exit.as_str(),
             discovered.message.as_slice(),
-            &records[12..],
+            &records[12 + process_records..],
             discovered.main_return,
         )
     } else {

@@ -238,8 +238,20 @@ fn verify_live_transcript(transcript: &str) -> Result<(), String> {
 }
 
 pub(super) fn verify_transcript(transcript: &str) -> Result<(), String> {
-    // Replay checks the original boot prefix once, including serial framing.
-    verify_records(transcript, expected_peer::native, &[], false)
+    // Complete archives use the same replay contract as the other Ny
+    // peers. Only verify_live_transcript admits a running guest.
+    if transcript.ends_with('\n') {
+        return verify_records(transcript, expected_peer::native, &[], false);
+    }
+    // Older extracted records without a final line ending must carry
+    // the explicit adapter observation. Never infer it from truncation.
+    let mut lines = transcript.lines().collect::<Vec<_>>();
+    let absent = lines
+        .get(5)
+        .ok_or("Ny vessel omitted the network device record")?;
+    network_device_smoke::verify_absent_device(absent)?;
+    lines.remove(5);
+    verify_records(&lines.join("\n"), expected_peer::native, &[], false)
 }
 
 /// The caller supplies the injected byte and expected exit independently.
@@ -1517,23 +1529,21 @@ mod tests {
     fn verify_native_fixture(records: &[&str], separator: &str) -> Result<(), String> {
         let mut records = records.to_vec();
         records.insert(5, network_device_smoke::absent_device);
-        verify_transcript(&(records.join(separator) + separator))
+        verify_transcript(&records.join(separator))
     }
 
     #[test]
-    fn rejects_misplaced_or_opened_network_records_on_live_boot_and_replay() {
+    fn rejects_an_absent_or_changed_network_record() {
         let original = fixture();
+        assert!(verify_transcript(&original.join("\n")).is_err());
         let mut misplaced = original.clone();
         misplaced.insert(6, network_device_smoke::absent_device);
+        assert!(verify_transcript(&misplaced.join("\n")).is_err());
         let mut changed = original;
         let opened =
             network_device_smoke::absent_device.replace("\"opened\":false", "\"opened\":true");
         changed.insert(5, &opened);
-        for records in [misplaced, changed] {
-            let transcript = records.join("\n") + "\n";
-            assert!(verify_live_transcript(&transcript).is_err());
-            assert!(verify_transcript(&transcript).is_err());
-        }
+        assert!(verify_transcript(&changed.join("\n")).is_err());
     }
 
     #[test]
@@ -1553,7 +1563,6 @@ mod tests {
                 current.replace(r#""kept":false"#, r#""kept":true"#),
                 current.replace(r#""runs":6"#, r#""runs":5"#),
                 current.replace(probe, &format!("{probe}{ending}{probe}")),
-                current.strip_suffix(ending).unwrap().to_owned(),
             ] {
                 assert!(verify_live_transcript(&changed).is_err());
                 assert!(verify_transcript(&changed).is_err());

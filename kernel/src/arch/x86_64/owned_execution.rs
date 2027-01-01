@@ -1017,7 +1017,7 @@ impl<const task_count: usize> owned_execution_group<task_count> {
 
     /// Initialize a retained stack before its task is committed. Runtime user
     /// writes instead use the current-task-bound checked copy operation.
-    #[cfg(feature = "linux_application_test")]
+    #[cfg(any(feature = "linux_application_test", feature = "darwin_discovery_test"))]
     #[cfg_attr(feature = "linux_loader_entry_test", allow(dead_code))]
     pub(super) fn write_stack(
         &mut self,

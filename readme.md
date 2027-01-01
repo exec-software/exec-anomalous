@@ -128,13 +128,15 @@ To try the [Ember tide shader](docs/adr/0374-render-ember-tide-on-uniscreen.md),
 press **Ctrl+K**, type `shader` and press **Enter**. Press **M** to start
 or pause motion and **T** to switch themes. Click the canvas for a ripple.
 **C** opens the source picker. Both desks share the choice until you
-leave the session. A fresh desktop starts with Particle field paused.
+leave the session. The default is Particle field with motion paused.
 
 To [preview a colour and frame](docs/adr/0376-preview-ember-tide-within-the-workspace-budget.md),
 search for `tune` in the palette. **Up** and **Down** cycle through
 Copper, Lagoon and Iris. Press **Space** to play or pause, or drag the
 timeline to stop on a frame. **Enter** applies the preview. **Escape**
-keeps your existing backdrop.
+keeps your existing backdrop. Type `desktop` at the shell to relaunch
+with the applied Canvas. To keep your choice when closing QEMU, use a
+[Canvas profile](docs/optional-runtime.md#remember-canvas-settings).
 
 [Oculus](https://github.com/exec-software/exec-anomalous-grimoire-oculus/blob/main/readme.md#boot-the-uniscreen-in-anomalous) composites
 the desktop on the CPU by default. **Settings → Display** shows the
@@ -256,6 +258,8 @@ it. Searches and changes to the view preserve the file's identity and history.
   writes `Hello, Darwin!` and returns zero to the runtime. A second
   [C example](docs/optional-runtime.md#multiple-writes-from-c) splits
   that greeting across three calls. The Ny service handles each trap.
+  An [argument and environment example](docs/optional-runtime.md#arguments-and-environment-for-darwin-c)
+  runs one binary with two launch files and checks the strings in C.
   General macOS applications remain unsupported.
 - The [Windows x64 test](https://github.com/exec-software/exec-anomalous-tools-windows-x64/blob/main/README.md#run-getkey) runs
   LTR Data's released `getkey.exe` in a separate user task. Its console
@@ -437,6 +441,8 @@ follow the [discovery setup](docs/optional-runtime.md#darwin-image-discovery)
 and run `./djinn run -- darwin-discovery-smoke`. To build a freestanding
 C program and check its return to the runtime, follow the
 [main example](docs/optional-runtime.md#returning-from-darwin-c-main).
+Use [the process example](docs/optional-runtime.md#arguments-and-environment-for-darwin-c)
+to supply `argc`, `argv` and `envp` from a file.
 The separate
 `./djinn run -- darwin-image-inspect` command
 checks the file format without an SDK or a guest boot.

@@ -136,7 +136,14 @@ wrote 15 bytes and returned zero at both memory sizes. The
 produced the same output in three calls. A fourth program wrote the
 same message twice, checking errno after each of four writes. Current
 limits are eight calls and 256 total bytes from one constant array.
-Process arguments, the environment and unrelated buffers remain open.
+
+`./djinn run -- darwin-process-run PROGRAM INPUT` adds explicit
+arguments and environment entries to a returning C launch. One
+[program](../../docs/optional-runtime.md#arguments-and-environment-for-darwin-c)
+checked the vectors, made three writes with the full input and one
+with the short input, and returned zero in all four boots. Swapping
+inputs during replay failed. General libc, other output buffers and
+unrestricted process startup remain open.
 [Build and run](../../docs/optional-runtime.md#darwin-image-discovery) ·
 [ADR 0314](../../docs/adr/0314-discover-darwin-images-at-boot.md)
 

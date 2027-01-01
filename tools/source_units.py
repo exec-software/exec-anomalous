@@ -40,9 +40,9 @@ UNITS = {
     "grimoire/effigy": unit("e0ed5963ffa77cb14ae43688b2ebc9ab6562ff43", None, False),
     "grimoire/matrix": unit("6fccf42111aaf8a383719dbd8067e9e752416311", None, False),
     "eidolon": unit("7d87b41978b850c72488db1fdcb424e3762e4f7b", "v1-rc.1", True),
-    "oculus": unit("69407a9efd5f8fbc3fd01f5b1d301cc4385b7e0b", "v1-rc.4", True),
+    "oculus": unit("8b91ab0630cad0d5532f8092dd6e25dd7f387978", "v6", True),
     "vessels/cleanup": unit("aca96c4455038b35df35363b25922cae7e92fce1", "v1-rc.1", False),
-    "vesper/radeon": unit("6e740c4d55f3aa37c464af42db4b45b3a7e45855", "v1-rc.13", False),
+    "vesper/radeon": unit("567bec24b09c9c01feecef780070a186958e3945", "v15", False),
     "vesper/edid": unit("0b0fcbd1b4465c3fd26ae667af8aa30c1f9d7d1e", "v1-rc.1", False),
     "vessels/atoma": unit("a4855a3a341368fe4b8c667eeb46d1573841e2d4", "v1-rc.1", False),
     "rite/covenant-plan": unit("5564a8fc3f5db22d84c20db6a4c220ff3efa2808", "v1-rc.1", False),
@@ -105,7 +105,7 @@ UNITS = {
     "vessels/supervised-renderer": unit(
         "6135e962d78fdaaa4399513ec016b2d71e2e82de", "v1-rc.1", True
     ),
-    "vessels/workspace-service": unit("c602b256ccd645fd5b2de598301b944c035cc4d2", "v1-rc.8", True),
+    "vessels/workspace-service": unit("c6aa387c301d62f12221f02a4783784379862920", "v10", True),
     "vessels/desktop-preferences-probe": unit(
         "5db433b791b3337e62d3e856d4b6ae08ac178052", "v1-rc.1", True
     ),
@@ -116,7 +116,7 @@ UNITS = {
     "tools/windows-x64": unit("0fd9593327e2de4690392a9296e5e77105c33065", "v1-rc.14", True),
     "tools/lambda-gestures": unit("d317ab4ac425f46c51895a621ac4b0097bbf21a7", "v1-rc.2", True),
     "assets/frames": unit("c82f5c85d08633f5013644f3d11c851b36763cfe", "v1-rc.1", True),
-    "grimoire/darwin": unit("3e47ff532c6ad67051f893396bb52493d9c2045f", "v1-rc.8", True),
+    "grimoire/darwin": unit("ef40efe1918e655e4007f740f535c9cb950e63b2", "v10", True),
     # Guest projects that predate the gigarepo naming scheme. Both are pinned
     # from the repositories their consumers already reference, so `repo` names
     # each one rather than deriving it from the mount path. See ADR 0284.
