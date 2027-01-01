@@ -2904,6 +2904,9 @@ unsafe extern "C" fn x86_64_native_application_gate_dispatch(
     if android_profile {
         android::check_operation(state, value);
     }
+    // Linux file and mapping services are absent from the Android profile.
+    // Keep that distinction explicit even if check_operation is not inlined.
+    let linux_observer = !android_profile && state.selected == 2 && state.started[2];
     let mut reply = (0, 0, 0);
     let selected = match value.accumulator {
         0 => {
@@ -2959,11 +2962,11 @@ unsafe extern "C" fn x86_64_native_application_gate_dispatch(
             // completion selected the caller and retained a delayed receipt.
             return leave_dispatch(state, selected);
         }
-        19 if state.selected == 2 && state.started[2] => {
+        19 if linux_observer => {
             reply = state.stage_copyout(value);
             frame
         }
-        24 if state.selected == 2 && state.started[2] => {
+        24 if linux_observer => {
             reply = state.context(value);
             frame
         }
@@ -2978,32 +2981,32 @@ unsafe extern "C" fn x86_64_native_application_gate_dispatch(
             };
             frame
         }
-        18 if state.selected == 2 && state.started[2] => {
+        18 if linux_observer => {
             reply = state.read_caller(value);
             frame
         }
-        23 if state.selected == 2 && state.started[2] => {
+        23 if linux_observer => {
             reply = state.read_file_source(value);
             frame
         }
-        25 if state.selected == 2 && state.started[2] => {
+        25 if linux_observer => {
             reply = state.probe_source_mapping(value);
             frame
         }
-        26..=29 if state.selected == 2 && state.started[2] => {
+        26..=29 if linux_observer => {
             reply = state.mapping_lifetime_call(value);
             frame
         }
-        30 if state.selected == 2 && state.started[2] => {
+        30 if linux_observer => {
             reply = state.mapping_execute_call(value);
             frame
         }
-        32 if state.selected == 2 && state.started[2] => {
+        32 if linux_observer => {
             reply = state.mapping_write_call(value);
             frame
         }
         anomalous_veil_protocol::source_mapping_zero::source_mapping_zero_operation
-            if state.selected == 2 && state.started[2] =>
+            if linux_observer =>
         {
             reply = state.mapping_zero_call(value);
             frame
@@ -3016,7 +3019,7 @@ unsafe extern "C" fn x86_64_native_application_gate_dispatch(
             frame
         }
         anomalous_veil_protocol::anonymous_mapping::anonymous_mapping_operation
-            if state.selected == 2 && state.started[2] =>
+            if linux_observer =>
         {
             reply = state.anonymous_mapping_call(value);
             frame
@@ -3028,9 +3031,7 @@ unsafe extern "C" fn x86_64_native_application_gate_dispatch(
             reply = android::stage_fs(state, value);
             frame
         }
-        anomalous_veil_protocol::caller_fs_stage_operation
-            if state.selected == 2 && state.started[2] =>
-        {
+        anomalous_veil_protocol::caller_fs_stage_operation if linux_observer => {
             reply = state.fs_stage_call(value);
             frame
         }
@@ -3049,7 +3050,7 @@ unsafe extern "C" fn x86_64_native_application_gate_dispatch(
             frame
         }
         anomalous_veil_protocol::exit_word_stage::caller_exit_word_stage_operation
-            if state.selected == 2 && state.started[2] =>
+            if linux_observer =>
         {
             reply = if state.scenario >= 15 && state.fs.terminal_allowed(state.sequence) {
                 tid_observation::stage(state, value)
@@ -3059,7 +3060,7 @@ unsafe extern "C" fn x86_64_native_application_gate_dispatch(
             frame
         }
         anomalous_veil_protocol::robust_list_stage::caller_robust_list_stage_operation
-            if state.selected == 2 && state.started[2] =>
+            if linux_observer =>
         {
             reply = if state.scenario >= 16 && state.tid.terminal_allowed(state.sequence) {
                 head_observation::stage(state, value)
@@ -3069,19 +3070,19 @@ unsafe extern "C" fn x86_64_native_application_gate_dispatch(
             frame
         }
         anomalous_veil_protocol::readonly_stage::caller_readonly_stage_operation
-            if state.selected == 2 && state.started[2] =>
+            if linux_observer =>
         {
             reply = state.readonly_stage(relro::target::private, value);
             frame
         }
         anomalous_veil_protocol::readonly_stage::caller_executable_readonly_stage_operation
-            if state.selected == 2 && state.started[2] =>
+            if linux_observer =>
         {
             reply = state.readonly_stage(relro::target::executable, value);
             frame
         }
         anomalous_veil_protocol::readonly_stage::caller_interpreter_readonly_stage_operation
-            if state.selected == 2 && state.started[2] =>
+            if linux_observer =>
         {
             reply = state.readonly_stage(relro::target::interpreter, value);
             frame

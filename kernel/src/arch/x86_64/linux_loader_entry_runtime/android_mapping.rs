@@ -219,6 +219,12 @@ impl receipt {
             && name.number == 157
             && name.arguments[2] == allocation.result_bits
             && name.arguments[3] == allocation.arguments[1]
+            && (state.scenario < 20 || {
+                let next = &state.boundaries[24];
+                next.number == allocation.number
+                    && next.arguments == allocation.arguments
+                    && next.result_bits == 0
+            })
     }
 
     pub(super) fn inspect_allocator(
@@ -232,7 +238,7 @@ impl receipt {
             || !execution.has_android_allocator_page()
             || !execution.has_android_stack_guard()
             || self.staged.is_some()
-            || self.inspected
+            || self.inspected != execution.android_allocator_named()
         {
             fail("android_allocator_successor");
         }

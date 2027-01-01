@@ -48,6 +48,29 @@ pub(super) struct span_binding<const n: usize> {
 pub(super) type stack_binding = span_binding<stack_width>;
 pub(super) type bss_binding = span_binding<5>;
 
+pub(super) const allocator_span: [u64; 2] = [7 << 30, crate::arch::x86_64::paging::page_size];
+pub(super) type allocator_binding = span_binding<27>;
+
+impl allocator_binding {
+    pub(super) fn prepare(
+        span: [u64; 2],
+        requested: [u64; 2],
+        publication: [u64; 4],
+        ticket: [u64; 4],
+        label: [u8; 27],
+    ) -> Option<Self> {
+        (span == allocator_span
+            && requested == span
+            && follows_mapping(publication, ticket, 1)
+            && &label == b"bionic_alloc_small_objects\0")
+            .then_some(Self {
+                span,
+                label,
+                ticket,
+            })
+    }
+}
+
 impl stack_binding {
     pub(super) fn prepare(
         span: [u64; 2],
@@ -110,6 +133,40 @@ mod tests {
     const naming: [u64; 4] = [10, 0, 19, 20];
     const next: [u64; 4] = [10, 0, 21, 22];
     const label: [u8; width] = *b"arc4random data\0";
+
+    #[test]
+    fn allocator_name_requires_a_live_page_and_the_next_two_tickets() {
+        let page = [0x1_c000_0000, 4096];
+        let text = *b"bionic_alloc_small_objects\0";
+        let binding = allocator_binding::prepare(page, page, publication, naming, text).unwrap();
+        let advanced = binding.successor(page, next, text).unwrap();
+        assert!(advanced.successor(page, next, text).is_none());
+        assert!(allocator_binding::prepare(page, page, publication, next, text).is_none());
+        for wrong in [
+            [page[0], 0],
+            [page[0], 8192],
+            [page[0] + 1, 4096],
+            [0x1_8000_0000, 4096],
+        ] {
+            assert!(allocator_binding::prepare(page, wrong, publication, naming, text).is_none());
+            assert!(allocator_binding::prepare(wrong, wrong, publication, naming, text).is_none());
+            assert!(binding.successor(wrong, next, text).is_none());
+        }
+        for i in 0..text.len() {
+            let mut changed = text;
+            changed[i] ^= 1;
+            assert!(allocator_binding::prepare(page, page, publication, naming, changed).is_none());
+            assert!(binding.successor(page, next, changed).is_none());
+        }
+        for i in 0..4 {
+            let mut wrong = naming;
+            wrong[i] += 1;
+            assert!(allocator_binding::prepare(page, page, publication, wrong, text).is_none());
+            let mut later = next;
+            later[i] += 1;
+            assert!(binding.successor(page, later, text).is_none());
+        }
+    }
 
     #[test]
     fn name_needs_the_exact_allocation_and_both_adjacent_tickets() {

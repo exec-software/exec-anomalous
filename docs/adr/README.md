@@ -397,6 +397,7 @@ Anomalous. [ADR 0000](0000-adr-process.md) defines the process and statuses.
 - [0402 — Separate Reactor navigation from placement](0402-separate-reactor-navigation-from-placement.md) — Browse applications and live desks, recall named session views and use each widget's outline for drawing and input.
 - [0403 — Map Bionic's first allocator page](0403-map-bionics-first-allocator-page.md) — Keep the guarded stack and earlier allocations live through a fourth mapping.
 - [0404 — Inherit setup priority before feature expansion](0404-inherit-setup-priority-before-feature-expansion.md) — Match raw mixed requests to setup through native and ELF profile selection.
+- [0409 — Name Bionic’s first allocator page](0409-name-bionics-first-allocator-page.md) — Bind the small-object label to its page and keep the second identical request pending.
 
 ### Decision numbers in earlier branches
 
