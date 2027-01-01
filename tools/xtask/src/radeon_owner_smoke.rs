@@ -2,8 +2,30 @@
 //! a dedicated image. No regular firmware profile needs the hosted SDK.
 use super::*;
 
-const policy: &str = "96b2f402deed1b05603c43ad4589413be2b28e02e8c475b751537fce2911f8ac";
-const runtime: &str = "e9cfa0dfab9009bf23ec76369be2dc43af43dd1cbf0cbc76aac37bbea4a34a51";
+const legacy_policy: &str = "96b2f402deed1b05603c43ad4589413be2b28e02e8c475b751537fce2911f8ac";
+const legacy_runtime: &str = "e9cfa0dfab9009bf23ec76369be2dc43af43dd1cbf0cbc76aac37bbea4a34a51";
+
+const scalar_policy: &str = "68944033146e705311578f4d73d81467c0399d8f26e81557aa092178d7fb4f11";
+const scalar_runtime: &str = "e85c3a3a6d2855828c1623ab3a0b57b332e81a311ccf79cb0d4d61e4eb8c473c";
+
+// An object and its runtime qualify together. Accepting the two digests
+// independently would also admit two builds that never booted together.
+fn qualified_pair(object: &str, archive: &str) -> bool {
+    matches!(
+        (object, archive),
+        (legacy_policy, legacy_runtime) | (scalar_policy, scalar_runtime)
+    )
+}
+
+#[test]
+fn only_matched_radeon_builds_qualify() {
+    assert!(qualified_pair(legacy_policy, legacy_runtime));
+    assert!(qualified_pair(scalar_policy, scalar_runtime));
+    assert!(!qualified_pair(legacy_policy, scalar_runtime));
+    assert!(!qualified_pair(scalar_policy, legacy_runtime));
+    assert!(!qualified_pair("", scalar_runtime));
+    assert!(!qualified_pair(legacy_policy, ""));
+}
 
 pub(super) fn package(root: &Path, build: &Path) -> Result<PathBuf, String> {
     let sdk = std::env::var_os("NIL_SDK")
@@ -28,10 +50,11 @@ pub(super) fn package(root: &Path, build: &Path) -> Result<PathBuf, String> {
         &archive,
     )
     .map_err(|e| format!("copy freestanding runtime: {e}"))?;
-    if ny_vessel_artifact::sha256(root, &object)? != policy
-        || ny_vessel_artifact::sha256(root, &archive)? != runtime
-    {
-        return Err("Radeon policy or freestanding runtime differs from ADR 0406".into());
+    if !qualified_pair(
+        &ny_vessel_artifact::sha256(root, &object)?,
+        &ny_vessel_artifact::sha256(root, &archive)?,
+    ) {
+        return Err("Unqualified Radeon policy and freestanding runtime pair (ADR 0406)".into());
     }
     run_checked(
         root,

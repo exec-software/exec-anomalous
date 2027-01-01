@@ -80,11 +80,17 @@ authority. Normal boots retain the existing display path.
   `cargo test -p xtask radeon_owner_smoke`. The host cases cover overlap,
   smaller supported sizes, replay, changed identity, stale observations,
   every guard bit, partial updates, lost results and contradictory receipts.
-- Initialize `vesper/radeon` at `d133317bda169ae80574e148f97d9e8d47d52e74`.
-  Use the Linux LLVM NIL SDK at `7666887` or `75d2384`, Clang 18, GNU
-  binutils and QEMU. Run `NIL_SDK=/absolute/sdk make radeon-owner-smoke`.
+- Initialize `vesper/radeon` at `845dc8af2c76a5474f61cbb229ae88bd775138e0`.
+  Use a Linux LLVM NIL SDK, GNU binutils and QEMU. Run
+  `NIL_SDK=/absolute/sdk make radeon-owner-smoke` with each qualified build.
+  SDKs `7666887` and `75d2384` use Clang 18 on generated IR. SDK
+  `b2df91e487a04f53954e4f931f782c3f812486b4` uses the assembler's
+  `--general-regs-only` profile directly. See [Vesper ADR 0026](../../vesper/radeon/docs/adr/0026-select-the-nil-scalar-assembler-profile.md).
   The [builder](../../tools/xtask/src/radeon_owner_smoke.rs) requires
-  the pinned SHA-256 of both the built object and runtime archive,
+  an exact pair of SHA-256 digests for the object and runtime archive.
+  Each build route produces different bytes. Mixing known digests would
+  accept untested combinations, so both cross-pairs fail before linking.
+  Any new pair needs another boot and explicit review. The builder
   checks that the three interface symbols are absent from the normal
   image and present exactly once in the proof, then checks the final
   executable disassembly for vector and floating-point state use.

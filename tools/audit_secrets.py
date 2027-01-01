@@ -22,7 +22,7 @@ PINNED_GITLINKS = {
     "grimoire/effigy": "e0ed5963ffa77cb14ae43688b2ebc9ab6562ff43",
     "grimoire/matrix": "6fccf42111aaf8a383719dbd8067e9e752416311",
     "vesper/edid": "0b0fcbd1b4465c3fd26ae667af8aa30c1f9d7d1e",
-    "vesper/radeon": "d133317bda169ae80574e148f97d9e8d47d52e74",
+    "vesper/radeon": "845dc8af2c76a5474f61cbb229ae88bd775138e0",
     "vessels/atoma": "a4855a3a341368fe4b8c667eeb46d1573841e2d4",
 }
 PUBLIC_SOURCES = frozenset({"vesper/edid", "vesper/radeon", "vessels/atoma"})
