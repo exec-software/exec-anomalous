@@ -397,6 +397,7 @@ Anomalous. [ADR 0000](0000-adr-process.md) defines the process and statuses.
 - [0402 — Separate Reactor navigation from placement](0402-separate-reactor-navigation-from-placement.md) — Browse applications and live desks, recall named session views and use each widget's outline for drawing and input.
 - [0403 — Remember Reactor views](0403-remember-reactor-views.md) — Keep project roots and named child views separate from live desks and restore them after verified presentation.
 - [0404 — Navigate workbenches below the UNIBAR](0404-workbench-strip.md) — Switch between a project and its child views and keep the guest within its existing image limits.
+- [0405 — Let cards own controls and keep decisions in Permissions](0405-atom-controls-permissions-and-tutor.md) — Present shape-specific controls, meter completed scenes and anchor Tutor to user actions.
 
 ### Decision numbers in earlier branches
 

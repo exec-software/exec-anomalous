@@ -361,6 +361,21 @@ source feeding each card. Editing connections, guest storage, media and
 GPU shader providers, full semantic inspection, the server-backed HTML
 control and authenticated agent dispatch remain open.
 
+[Atom controls, Permissions and Tutor](../../docs/adr/0405-atom-controls-permissions-and-tutor.md)
+share a visible action target. Pointer's cut corners and Session's
+circular edge pass input through to lower cards. A control can own the
+header, replace the face, overlay the card or occupy the Uniscreen. The
+guest uses Keyboard search, inline replacement and desktop settings as
+its initial examples. Reopen system applications in place unless a
+supported Alt launch explicitly requests a temporary alternate.
+
+The Permissions shield reviews agent state, workflow actions, data and
+related settings. Scope a decision to the current subject, resource,
+operation and lifetime. A stored layout, guide step, active search or
+agent-selected link supplies no authority to approve a request. The
+guest currently enforces local limits on scene readings and named view
+edits. The hosted Monitor has its own explicit session consent.
+
 Each desk retains one reversible change to placement, geometry or stage.
 Commit a drag only on release. Snap affects a move, never a stationary
 click. Resolve the thirteen editable bindings through one map for input,

@@ -142,6 +142,11 @@ Drag the app onto a free desk to place Pointer and Keyboard together,
 or type `pointer` and press **Enter** to place just Pointer. **Ctrl+Z**
 undoes the placement. Choose **Input** under **Desks** to switch tabs.
 
+Use the **shield** to review [Permissions](docs/optional-runtime.md#permissions-and-live-instruments).
+Open **Session** settings with the gear to choose a live dial. The **book**
+or **F1** opens [Tutor](docs/optional-runtime.md#tutor). Try searching for
+`configure a card` and follow the highlighted control.
+
 Use the [workbench strip](docs/optional-runtime.md#workbench-strip) below
 the UNIBAR to save and recall layouts on the current desk. Click
 **New workbench** and save a project as `Atlas`. Rearrange the cards,

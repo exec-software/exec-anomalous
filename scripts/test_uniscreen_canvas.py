@@ -11,7 +11,7 @@ import stat
 import sys
 import tempfile
 import unittest
-from unittest.mock import Mock, patch
+from unittest.mock import Mock, call, patch
 
 
 spec = importlib.util.spec_from_file_location("bridge", Path(__file__).with_name("uniscreen-queue.py"))
@@ -30,6 +30,57 @@ def frame(sequence):
 def applied(sequence, word):
     return (b'{"schema":1,"event":"workspace.canvas_applied","level":"info",'
             b'"sequence":%d,"profile":%d}\r\n' % (sequence, word))
+
+
+class uniscreen_tutor_test(unittest.TestCase):
+    def run_guest(self, vm, renderer, *options):
+        command = ["queue", "run", *renderer, *options]
+        session = ((None, 42, 3), None)
+        with patch.object(sys, "argv", command), patch.object(bridge, "image", Path(__file__)), \
+                patch.object(bridge, "exec_anomalous_uniscreen_queue_session",
+                             return_value=nullcontext(session)), \
+                patch.object(bridge, "exec_anomalous_uniscreen_queue_boot",
+                             return_value=nullcontext(vm)) as boot, redirect_stdout(io.StringIO()):
+            result = bridge.main()
+            self.assertEqual(boot.call_args.args, (42 if renderer else None,))
+            self.assertTrue(boot.call_args.kwargs["interactive"])
+            return result
+
+    def test_optional_tutor_opens_only_one_guide_after_presentation(self):
+        for renderer in ([], ["queue-host"]):
+            vm = Mock()
+            vm.process.wait.return_value = 17
+            self.assertEqual(self.run_guest(vm, renderer), 17)
+            self.assertEqual(vm.mock_calls, [call.process.wait()])
+            for number, guide in enumerate(("library", "card-settings", "display",
+                                            "shortcuts", "workbench"), start=1):
+                with self.subTest(renderer=renderer, guide=guide):
+                    vm.reset_mock()
+                    self.assertEqual(self.run_guest(vm, renderer, "--tutor", guide), 17)
+                    self.assertEqual(vm.mock_calls, [call.frame(), call.key(f"f{number}"), call.process.wait()])
+
+    def test_tutor_never_sends_input_before_a_successful_frame(self):
+        vm = Mock()
+        vm.frame.side_effect = RuntimeError("no frame")
+        with self.assertRaisesRegex(RuntimeError, "no frame"):
+            self.run_guest(vm, [], "--tutor", "library")
+        self.assertEqual(vm.mock_calls, [call.frame()])
+
+    def test_tutor_rejects_unknown_guides_and_noninteractive_modes_before_boot(self):
+        invalid = [[mode, "--tutor", "display"] for mode in (
+            "smoke", "reference", "guest-check", "views-check", "desks-check", "canvas-check")]
+        invalid += [["run", "--tutor", value] for value in ("", "f1", "display q", "../library")]
+        invalid.append(["run", "--tutor"])
+        for args in invalid:
+            with self.subTest(args=args), patch.object(sys, "argv", ["queue", *args]), \
+                    patch.object(bridge, "image", Path(__file__)), \
+                    patch.object(bridge, "exec_anomalous_uniscreen_queue_boot") as boot, \
+                    patch.object(bridge, "exec_anomalous_uniscreen_queue_session") as session, \
+                    redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as error:
+                bridge.main()
+            self.assertEqual(error.exception.code, 2)
+            session.assert_not_called()
+            boot.assert_not_called()
 
 
 class uniscreen_canvas_test(unittest.TestCase):
