@@ -12,9 +12,8 @@
 
 //! Virtio-net device driver.
 //!
-//! This module implements the virtio-net protocol (virtio 1.0, section "4.3
-//! Network device"). It turns a virtio network device — identified by device ID
-//! `virtio_net_device` — into a source of sent and received packets.
+//! Virtio network protocol prototype (Virtio 1.2 §5.1).
+//! The platform probe reports this device without activating queues.
 //!
 //! ## Architecture
 //!
@@ -46,10 +45,6 @@
 //! The driver writes the header and packet data into the two descriptors.
 
 use crate::arch::x86_64::virtio::vring_desc_entry;
-
-/// The PCI device IDs for virtio-net devices (virtio 1.0, device ID 2).
-/// The transport also exposes 0x1002 for the legacy modern interface.
-pub(crate) const virtio_net_device: u16 = 0x1002;
 
 /// Virtio-net receive queue index (host→guest, device-write buffers).
 pub(crate) const virtio_net_rx_queue: u16 = 0;
@@ -285,7 +280,7 @@ pub(crate) fn push_to_available_ring(
     let used_offset = (avail_offset + avail_size + 4095) & !4095;
 
     let ring_array_offset = avail_offset + 4;
-    let ring_entry_offset = ring_array_offset + (usize::from(ring_windex) as usize) * 2;
+    let ring_entry_offset = ring_array_offset + usize::from(ring_windex) * 2;
     if ring_entry_offset + 2 > grant.total_length() {
         return false;
     }
@@ -401,19 +396,20 @@ impl virtio_net_driver {
     /// # Parameters
     ///
     /// * `device` — the virtio device handle from the transport core. Must
-    ///   be a virtio-net device (device ID 0x1002).
+    ///   be a virtio-net device (PCI ID 0x1000 or 0x1041).
     /// * `mapped` — the device's mapped MMIO configuration, produced by
-    ///   `map_virtio_config` in the platform probe.
+    ///   `map_virtio_config` after ownership and reset have been established.
     pub(crate) fn initialize(
         device: &mut crate::arch::x86_64::virtio::virtio_device,
         mapped: crate::arch::x86_64::virtio::virtio_mapped_config,
     ) -> Result<Self, crate::arch::x86_64::virtio::virtio_error> {
-        let queue_size = mapped.queue_max_descriptors().unwrap_or(128);
-        let descriptor_count =
-            queue_size.min(u16::try_from(max_descriptors_in_queue(u16::MAX)).unwrap_or(128));
-
-        // Allocate the RX virtqueue (queue 0).
+        let descriptor_count = mapped.queue_max_descriptors(virtio_net_rx_queue)?;
+        if mapped.queue_max_descriptors(virtio_net_tx_queue)? != descriptor_count {
+            return Err(super::virtio::virtio_error::device_error);
+        }
+        // Reserve both rings before enabling either one.
         let rx_queue = device.allocator().allocate(descriptor_count)?;
+        let tx_queue = device.allocator().allocate(descriptor_count)?;
 
         // Program RX queue addresses and enable.
         // SAFETY: We have exclusive access to the device's register block and
@@ -428,9 +424,6 @@ impl virtio_net_driver {
             );
             mapped.enable_queue();
         }
-
-        // Allocate the TX virtqueue (queue 1).
-        let tx_queue = device.allocator().allocate(descriptor_count)?;
 
         // Program TX queue addresses and enable.
         // SAFETY: Same as RX — exclusive access and the grant is initialized.
@@ -489,7 +482,7 @@ impl virtio_net_driver {
         // Notify the device that a buffer is available on the TX queue.
         // SAFETY: The common config is mapped and we have exclusive access.
         unsafe {
-            self.config.notify_queue(virtio_net_tx_queue);
+            self.config.notify_queue(virtio_net_tx_queue)?;
         }
 
         // Spin-wait for the device to consume the buffer.
@@ -542,7 +535,7 @@ impl virtio_net_driver {
         // Notify the device.
         // SAFETY: The common config is mapped and we have exclusive access.
         unsafe {
-            self.config.notify_queue(virtio_net_rx_queue);
+            self.config.notify_queue(virtio_net_rx_queue)?;
         }
 
         // Spin-wait for the device to fill the buffer.
@@ -569,11 +562,6 @@ impl virtio_net_driver {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn virtio_net_device_id_is_0x1002() {
-        assert_eq!(virtio_net_device, 0x1002);
-    }
 
     #[test]
     fn virtio_net_queue_indices_are_zero_and_one() {

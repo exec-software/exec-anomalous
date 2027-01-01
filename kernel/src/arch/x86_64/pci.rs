@@ -403,6 +403,22 @@ pub(super) fn enumerate(
     scan
 }
 
+/// Read a configuration dword while the single-processor scan owns CF8.
+/// Each read selects its own dword. The scan restores the original latch.
+#[cfg(not(test))]
+pub(super) fn read_config(address: u32, offset: u8) -> u32 {
+    use core::arch::asm;
+    let register = address | u32::from(offset & !3);
+    let value: u32;
+    // SAFETY: Only used under scan's exclusive selector claim, with a
+    // mechanism-one selector obtained from the bus-zero enumerator.
+    unsafe {
+        asm!("out dx, eax", in("dx") 0xcf8u16, in("eax") register, options(nostack, preserves_flags));
+        asm!("in eax, dx", in("dx") 0xcfcu16, out("eax") value, options(nostack, preserves_flags));
+    }
+    value
+}
+
 #[cfg(not(test))]
 pub(super) fn scan(visit: impl FnMut(&pci_function)) -> pci_scan {
     use core::arch::asm;
@@ -416,12 +432,7 @@ pub(super) fn scan(visit: impl FnMut(&pci_function)) -> pci_scan {
         let before: u32;
         asm!("in eax, dx", in("dx") 0xcf8u16, out("eax") before, options(nostack, preserves_flags));
         let scan = enumerate(
-            |address| {
-                let value: u32;
-                asm!("out dx, eax", in("dx") 0xcf8u16, in("eax") address, options(nostack, preserves_flags));
-                asm!("in eax, dx", in("dx") 0xcfcu16, out("eax") value, options(nostack, preserves_flags));
-                value
-            },
+            |register| read_config(register, 0),
             |address, value| {
                 asm!("out dx, eax", in("dx") 0xcf8u16, in("eax") address, options(nostack, preserves_flags));
                 asm!("out dx, eax", in("dx") 0xcfcu16, in("eax") value, options(nostack, preserves_flags));

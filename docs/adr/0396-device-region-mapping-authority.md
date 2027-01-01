@@ -1,5 +1,11 @@
 # 0396 Device-region mapping authority
 
+## Status
+
+The mapping boundary remains in use. [ADR 0397](0397-probe-storage-and-virtio-without-activation.md)
+supersedes the original PAT programming plan and qualifies a read-only
+diagnostic mapping. The following is the historical proposal.
+
 ## Context
 
 ADR 0390 enumerates PCI devices and reports the physical base and length of each
@@ -50,7 +56,7 @@ for RAM.
 
 ### PAT MSR initialization
 
-Program the PAT MSR (`IA32_PAT`, 0x274) at boot to establish the four
+The original plan would program the PAT MSR (`IA32_PAT`, 0x277) at boot to establish the four
 architecturally-meaningful entries:
 
 | Index | PWT | PCD | Policy |

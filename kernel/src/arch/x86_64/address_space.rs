@@ -3,9 +3,8 @@
 use core::ptr;
 
 use super::paging::{
-    self, cache_policy, effective_permissions, entries_per_table, huge_page, no_execute,
-    ownership_marker, page_address_mask, page_permissions, page_size, present, user_accessible,
-    writable,
+    self, effective_permissions, entries_per_table, huge_page, no_execute, ownership_marker,
+    page_address_mask, page_permissions, page_size, present, user_accessible, writable,
 };
 use crate::memory::physical::{
     frame_allocator, frame_error, frame_lease, frame_purpose, physical_range,
@@ -1155,6 +1154,7 @@ unsafe fn write_table_entry(table_address: u64, index: usize, value: u64) {
 
 #[cfg(test)]
 mod tests {
+    use super::super::paging::cache_policy;
     use super::*;
     use crate::boot_omen::memory_region;
 

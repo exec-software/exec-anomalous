@@ -8,7 +8,7 @@
 //! Counts cover a new root and its user-tree nodes only; retained supervisor
 //! mappings and a physical window need a separately validated combined budget.
 
-use super::paging::{cache_policy, page_permissions, page_size};
+use super::paging::{page_permissions, page_size};
 
 #[cfg(not(any(test, feature = "owned_multi_region_test")))]
 pub(super) const region_capacity: usize = 8;
@@ -285,6 +285,7 @@ impl mapping_plan {
 
 #[cfg(test)]
 mod tests {
+    use super::super::paging::cache_policy;
     extern crate std;
 
     use super::*;

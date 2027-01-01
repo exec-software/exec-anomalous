@@ -14,10 +14,8 @@
 
 //! Virtio-blk device driver.
 //!
-//! This module implements the virtio-blk protocol (virtio 1.0, section "4.1
-//! Block device"). It turns a virtio block device — identified by device ID
-//! `virtio_block_device` — into a source of read and write operations against
-//! logical sectors.
+//! Virtio block protocol prototype (Virtio 1.2 §5.2).
+//! The platform probe reports this device without activating queues.
 //!
 //! ## Architecture
 //!
@@ -32,10 +30,8 @@
 //!    collects completions. Device register access goes through the virtio
 //!    common config parsed by the transport core (ADR 0395).
 //!
-//! The driver does **not** own the PCI function or the DMA allocator. The
-//! platform probe supplies the `virtio_device` handle and the `dma_allocator`;
-//! the driver only manipulates the virtqueue grant and the device's config
-//! registers through the common config's MMIO regions.
+//! The driver would require a caller to supply both a device owner and
+//! a DMA allocator. The platform probe supplies neither.
 //!
 //! ## Request lifecycle
 //!
@@ -56,14 +52,9 @@
 //! 3. The status byte (device-write, the device writes VIRTIO_BLK_S_OK or error)
 
 use crate::arch::x86_64::virtio::{
-    virtio_blk_config_capacity, virtio_common_queue_desc, virtio_common_queue_enable,
-    virtio_common_queue_select, virtio_device, virtio_error, virtio_mapped_config, virtqueue_grant,
+    virtio_blk_config_capacity, virtio_device, virtio_error, virtio_mapped_config, virtqueue_grant,
     vring_avail_elem_size, vring_desc_size, vring_used_elem_size,
 };
-
-/// Virtio device IDs, per the virtio specification.
-/// The PCI device ID for a virtio block device (virtio 1.0 / device ID 5).
-pub(crate) const virtio_block_device: u16 = 0x1001;
 
 /// Virtio block device request types (virtio 1.0, section 5.2.6).
 pub(crate) const virtio_blk_req_read: u32 = 0;
@@ -337,7 +328,7 @@ pub(crate) fn push_descriptors(
     let ring_array_offset = avail_offset + 4; // skip flags + idx
 
     // Check we have room for the ring entry.
-    let ring_entry_offset = ring_array_offset + (usize::from(available_ring_windex) as usize) * 2;
+    let ring_entry_offset = ring_array_offset + usize::from(available_ring_windex) * 2;
     if ring_entry_offset + 2 > grant.total_length() {
         return false;
     }
@@ -395,7 +386,7 @@ pub(crate) fn poll_completion(grant: &virtqueue_grant) -> Option<(usize, u32)> {
     let desc_table_size = max * vring_desc_size;
     let avail_size = (3 * vring_avail_elem_size) + (max * vring_avail_elem_size);
     let avail_offset = (desc_table_size + 4095) & !4095;
-    let used_offset = ((avail_offset + avail_size + 4095) & !4095);
+    let used_offset = (avail_offset + avail_size + 4095) & !4095;
 
     // Bounds check both ring headers.
     if avail_offset + 4 > grant.total_length() || used_offset + 4 > grant.total_length() {
@@ -456,9 +447,12 @@ impl virtio_blk_driver {
         mapped: virtio_mapped_config,
     ) -> Result<Self, virtio_error> {
         // Select queue 0 (the only queue virtio-blk uses).
-        let queue_size = mapped.queue_max_descriptors().unwrap_or(128);
-        let descriptor_count =
-            queue_size.min(u16::try_from(max_descriptors_in_queue(u16::MAX)).unwrap_or(128));
+        let descriptor_count = mapped.queue_max_descriptors(0)?;
+
+        // SAFETY: Capacity is the required 64-bit block configuration field.
+        // Reject a missing or changing field before enabling DMA.
+        let capacity = unsafe { mapped.read_config_u64(virtio_blk_config_capacity) }
+            .ok_or(virtio_error::device_error)?;
 
         // Allocate the virtqueue from the device's DMA allocator.
         let queue = device.allocator().allocate(descriptor_count)?;
@@ -476,13 +470,6 @@ impl virtio_blk_driver {
             );
             mapped.enable_queue();
         }
-
-        // Read the device capacity from config space.
-        let capacity = unsafe {
-            mapped
-                .read_config_u64(virtio_blk_config_capacity)
-                .unwrap_or(0)
-        };
 
         Ok(Self {
             config: mapped,
@@ -536,7 +523,7 @@ impl virtio_blk_driver {
         // Notify the device that a buffer is available on queue 0.
         // SAFETY: The common config is mapped and we have exclusive access.
         unsafe {
-            self.config.notify_queue(0);
+            self.config.notify_queue(0)?;
         }
 
         // Poll for completion.
@@ -579,7 +566,7 @@ impl virtio_blk_driver {
         // Notify the device that a buffer is available on queue 0.
         // SAFETY: The common config is mapped and we have exclusive access.
         unsafe {
-            self.config.notify_queue(0);
+            self.config.notify_queue(0)?;
         }
 
         let (_head, _bytes) = poll_completion(&self.queue)?;
@@ -727,10 +714,5 @@ mod tests {
     fn virtio_blk_request_constants_match_spec() {
         assert_eq!(virtio_blk_req_read, 0);
         assert_eq!(virtio_blk_req_write, 1);
-    }
-
-    #[test]
-    fn virtio_block_device_id_is_0x1001() {
-        assert_eq!(virtio_block_device, 0x1001);
     }
 }

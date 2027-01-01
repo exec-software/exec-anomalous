@@ -497,13 +497,16 @@ mod owned_source;
 #[cfg(any(test, feature = "owned_source_test"))]
 mod owned_source_plan;
 mod paging;
-// ADR 0396. Device MMIO mapping support: PAT MSR programming and direct
+// ADRs 0396–0397. Verify the inherited PAT before installing a direct
 // mapping of physical device regions into a supervisor-only virtual window.
 // Gate the whole module on platform_probe OR test, but the platform-specific
-// entry points (map_device, unmap_device, initialize_pat) are only callable
+// entry points (map_device, unmap_device) are only callable
 // under platform_probe.
 #[cfg(any(test, feature = "platform_probe"))]
 mod device_mapping;
+// Controller discovery only. SATA commands remain outside the boot probe.
+#[cfg(any(test, feature = "platform_probe"))]
+mod ahci;
 #[cfg(any(
     test,
     feature = "memory_test",
@@ -516,12 +519,6 @@ mod physical_window;
 // feature (when tests need the allocator logic), or when tests need it directly.
 #[cfg(any(test, feature = "platform_probe"))]
 mod dma;
-// ADR 0395. Kernel-side virtio transport core: PCI capability parsing, BAR
-// mapping authority, and virtqueue allocation backed by the DMA allocator.
-#[cfg(any(test, feature = "platform_probe"))]
-mod virtio;
-// ADR 0396. Virtio-blk device driver: the block-layer front-end that turns a
-// virtio block device into read and write operations.
 mod prepared_launch;
 mod resident_plan;
 #[cfg(any(
@@ -616,6 +613,9 @@ mod supervised_renderer_test;
     not(feature = "semantic_surface_transport_test")
 ))]
 mod supervision_test;
+// ADRs 0395 and 0397. Only the PCI metadata parser is active in the probe.
+#[cfg(any(test, feature = "platform_probe"))]
+mod virtio;
 #[cfg(feature = "platform_probe")]
 mod virtio_blk;
 #[cfg(feature = "platform_probe")]

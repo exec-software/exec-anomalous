@@ -205,3 +205,7 @@ Anomalous. [ADR 0000](0000-adr-process.md) defines the process and statuses.
 - [0390 — Enumerate PCI devices and size their regions](0390-enumerate-pci-devices-and-size-their-regions.md) — Accepted for QEMU q35. A bounded enumerator reports identities, sized base address regions and capability offsets. It grants no access and makes no device usable.
 - [0391 — Discover platform topology from ACPI](0391-discover-platform-topology-from-acpi.md) — Accepted for QEMU q35. A bounded reader finds the RSDP and summarizes MADT and MCFG. Firmware tables are untrusted input; it programs nothing.
 - [0392 — Program interrupt routing through the APIC](0392-program-interrupt-routing-through-the-apic.md) — Proposed. The local APIC and IOAPIC register files are read and the legacy routing computed. Qualified read-only against QEMU q35; nothing is enabled and no redirection entry is written.
+- [0394 — Admit device-initiated memory access](0394-admit-device-initiated-memory-access.md) — Proposed DMA grant model.
+- [0395 — Virtio transport](0395-virtio-as-first-device-transport.md) — Proposed driver interface.
+- [0396 — Device-region mapping](0396-device-region-mapping-authority.md) — See 0397 for the inherited PAT policy.
+- [0397 — Storage and Virtio discovery](0397-probe-storage-and-virtio-without-activation.md) — QEMU q35 diagnostic with no queue activation or disk commands.

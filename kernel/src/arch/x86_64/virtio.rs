@@ -4,18 +4,11 @@
 // through it rather than touching PCI or DMA directly.
 #![allow(dead_code)]
 
-//! Bounded virtio transport for virtio-1.0 (modern) devices.
-//!
-//! This module is the kernel-side bus service that turns a PCI-visible virtio
-//! device into a capability handle. It walks the virtio PCI capability list,
-//! records the MMIO regions the driver needs, and provides a
-//! [`virtqueue_allocator`] that draws contiguous DMA-reachable extents from the
-//! [`dma_allocator`] (ADR 0394) and lays out the descriptor, available and used
-//! rings per the virtio specification.
-//!
-//! Drivers in `vesper/virtio` never touch PCI configuration, BAR addresses or
-//! physical allocation. The transport handles cache coherency on x86_64 by
-//! architecture invariant (documented in [`dma`] and relied on here).
+//! The platform probe discovers modern PCI capabilities, including those
+//! offered by transitional devices. It never falls back to legacy I/O ports.
+//! The queue and mapping prototypes below are dormant. Discovery neither
+//! transfers ownership nor establishes the reset, feature negotiation or
+//! DMA lifetime guarantees required to activate a device.
 //!
 //! ## Ring layout (virtio 1.0, struct convention)
 //!
@@ -25,32 +18,77 @@
 //! 1. **Descriptor table** — `num` entries of 16 bytes each (`vring_desc`).
 //! 2. **Available ring** — `sizeof(u16) * 3 + sizeof(u16) * num` bytes,
 //!    aligned to `vring_align` (page size by default).
-//! 3. **Used ring** — `sizeof(u16) * 3 + sizeof(u32) * num` bytes, aligned to
+//! 3. **Used ring** — `sizeof(u16) * 3 + sizeof(vring_used_elem) * num` bytes, aligned to
 //!    `vring_align`.
 //!
 //! The `vring_align` default is 4096 — the kernel's page size — which matches
 //! QEMU and VirtualBox on x86_64.
 
-use crate::arch::x86_64::dma::{dma_allocator, dma_grant, dma_window};
-use crate::arch::x86_64::pci::{pci_capability, pci_function};
+use super::pci::{pci_chain, pci_function, pci_region};
+use crate::arch::x86_64::dma::{dma_allocator, dma_grant};
 
 /// The virtio PCI vendor ID assigned by the PCIe SIG.
 pub(crate) const virtio_vendor: u16 = 0x1AF4;
 
-/// Virtio PCI capability IDs, per the virtio specification.
-pub(crate) const capability_common: u8 = 0x01;
-pub(crate) const capability_notify: u8 = 0x02;
-pub(crate) const capability_device_data: u8 = 0x03;
-pub(crate) const capability_config: u8 = 0x04;
-// capability 0x09 is VIRTIO_PCI_CAP_PCI_CFG, already named in pci.rs and
-// platform_probe.rs as the vendor-specific capability that makes a virtio
-// device visible without interpretation.
+/// All these structures are vendor-specific PCI capabilities (ID 0x09).
+/// Their cfg_type is byte 3 of the capability, not the PCI capability ID.
+const capability_vendor_specific: u8 = 0x09;
+const capability_common: u8 = 1;
+const capability_notify: u8 = 2;
+const capability_isr: u8 = 3;
+const capability_config: u8 = 4;
 
-/// The virtio programming interface byte in the PCI class code.
-/// Class 0x01 (mass storage) with prog IF 0x01, class 0x02 (network) with
-/// prog IF 0x00, etc. — the common thread is vendor 0x1AF4 with a non-zero
-/// class that the virtio spec assigns.
-const virtio_programming_interface: u8 = 0x00;
+/// OASIS Virtio 1.2 §§4.1.2 and 5. Transitional IDs use a lookup table.
+/// Modern IDs add 0x1040 to the Virtio device type. In particular, SCSI
+/// and RNG are *not* interchangeable, and GPU has no transitional ID.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum virtio_kind {
+    network,
+    block,
+    console,
+    rng,
+    balloon,
+    scsi,
+    nine_p,
+    gpu,
+    input,
+    other,
+}
+
+impl virtio_kind {
+    pub(super) const fn identify(vendor: u16, device: u16) -> Option<Self> {
+        if vendor != virtio_vendor || device < 0x1000 || device > 0x107f {
+            return None;
+        }
+        Some(match device {
+            0x1000 | 0x1041 => Self::network,
+            0x1001 | 0x1042 => Self::block,
+            0x1003 | 0x1043 => Self::console,
+            0x1005 | 0x1044 => Self::rng,
+            0x1002 | 0x1045 => Self::balloon,
+            0x1004 | 0x1048 => Self::scsi,
+            0x1009 | 0x1049 => Self::nine_p,
+            0x1050 => Self::gpu,
+            0x1052 => Self::input,
+            _ => Self::other,
+        })
+    }
+
+    pub(super) const fn name(self) -> &'static str {
+        match self {
+            Self::network => "network",
+            Self::block => "block",
+            Self::console => "console",
+            Self::rng => "rng",
+            Self::balloon => "balloon",
+            Self::scsi => "scsi",
+            Self::nine_p => "9p",
+            Self::gpu => "gpu",
+            Self::input => "input",
+            Self::other => "other",
+        }
+    }
+}
 
 /// Default ring alignment for virtio v1.0. Matches `align` in QEMU's
 /// `VirtQueue` and VirtualBox's `VIRTQUEUE_ALIGN`.
@@ -65,25 +103,18 @@ pub(crate) const vring_used_elem_size: usize = 8;
 /// Size of one available-ring entry in bytes (u16 index).
 pub(crate) const vring_avail_elem_size: usize = 2;
 
-/// Virtio 1.0 PCI common configuration register offsets (relative to the
-/// common config BAR). These follow the virtio 1.0 specification section
-/// 4.2.4 "Common configuration structure."
-///
-/// The `queue_select` register at offset 0x06 aliases the upper 16 bits of
-/// `driver_feature` (at 0x04): a 32-bit write to 0x04 sets all driver
-/// features, while a 16-bit write to 0x06 selects which queue the
-/// queue-desc/avail/used registers apply to. This is the standard PCI
-/// "register aliasing" pattern.
-pub(crate) const virtio_common_device_feature: usize = 0x00;
-pub(crate) const virtio_common_driver_feature: usize = 0x04;
-pub(crate) const virtio_common_queue_select: usize = 0x06;
-pub(crate) const virtio_common_queue_desc: usize = 0x08;
-pub(crate) const virtio_common_queue_avail: usize = 0x10;
-pub(crate) const virtio_common_queue_used: usize = 0x18;
-pub(crate) const virtio_common_queue_notify: usize = 0x20;
-pub(crate) const virtio_common_queue_delay: usize = 0x24;
-pub(crate) const virtio_common_queue_enable: usize = 0x28;
-pub(crate) const virtio_common_queue_status: usize = 0x2c;
+/// Modern PCI common configuration, Virtio 1.2 §4.1.4.3. The first
+/// 16 bytes hold two feature selectors and their 32-bit data registers.
+/// All queue offsets are relative to the beginning of this structure.
+const virtio_common_config_generation: usize = 0x15;
+const virtio_common_queue_select: usize = 0x16;
+const virtio_common_queue_size: usize = 0x18;
+const virtio_common_queue_enable: usize = 0x1c;
+const virtio_common_queue_notify_off: usize = 0x1e;
+const virtio_common_queue_desc: usize = 0x20;
+const virtio_common_queue_avail: usize = 0x28;
+const virtio_common_queue_used: usize = 0x30;
+const virtio_common_required: u32 = (virtio_common_queue_used + 8) as u32;
 
 /// Virtio-blk device configuration space offsets (virtio 1.0, section 5.2.6).
 pub(crate) const virtio_blk_config_capacity: usize = 0x00;
@@ -92,7 +123,7 @@ pub(crate) const virtio_blk_config_capacity: usize = 0x00;
 /// These are shared across all virtio drivers.
 pub(crate) const vring_desc_flags_next: u16 = 0x01;
 pub(crate) const vring_desc_flags_write: u16 = 0x02;
-pub(crate) const vring_desc_flags_len: u16 = 0x04;
+pub(crate) const vring_desc_flags_indirect: u16 = 0x04;
 
 /// A virtio descriptor entry (virtio 1.0, struct vring_desc).
 #[repr(C)]
@@ -104,51 +135,34 @@ pub(crate) struct vring_desc_entry {
     pub next: u16,
 }
 
-/// Queue status values (virtio 1.0, section 4.2.4).
-pub(crate) const virtio_queue_status_ok: u16 = 0x0000;
-pub(crate) const virtio_queue_status_need_reset: u16 = 0x0001;
-
-/// A virtio capability, parsed from the configuration space.
-///
-/// Each capability carries a BAR index (which 64-bit BAR covers this region),
-/// an offset within that BAR, and a length. The transport maps the BAR once
-/// and records the offset, so a driver sees a flat MMIO region rather than
-/// re-parsing PCI.
+/// A configuration structure within a measured PCI memory BAR.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) struct virtio_capability {
-    pub id: u8,
+pub(super) struct virtio_capability {
     pub bar: u8,
     pub offset: u32,
     pub length: u32,
 }
 
-/// What a virtio device's common configuration looks like after the transport
-/// parses its capability list — before device mapping.
-///
-/// This is the pure-logic view: it records the parsed BAR and offset from the
-/// virtio PCI capability list. The kernel-side transport resolves these against
-/// `pci_region` and calls `device_mapping::map_device` to produce a
-/// [`virtio_mapped_config`] whose fields are supervisor-accessible mapped
-/// pointers.
-#[derive(Clone, Copy, Debug)]
-pub(crate) struct virtio_common_config {
-    /// BAR index and offset of the common configuration register block.
-    pub mmio_bar: u8,
-    pub mmio_offset: u32,
-    pub length: u32,
-    /// The notification method: BAR and offset, plus the multiplier.
-    pub notify_bar: u8,
-    pub notify_offset: u32,
+impl virtio_capability {
+    fn physical_base(self, regions: &[pci_region]) -> Option<u64> {
+        let region = regions.get(usize::from(self.bar))?;
+        let end = u64::from(self.offset) + u64::from(self.length);
+        if region.base == 0 || self.length == 0 || end > region.length {
+            return None;
+        }
+        region.base.checked_add(end)?;
+        region.base.checked_add(u64::from(self.offset))
+    }
+}
+
+/// Read-only metadata, never a grant to access the device.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) struct virtio_common_config {
+    pub common: virtio_capability,
+    pub notify: virtio_capability,
     pub notify_offset_multiplier: u32,
-    pub notify_offset_min: u32,
-    /// Device-specific MMIO region (block geometry, net MAC, etc.).
-    pub device_data_bar: u8,
-    pub device_data_offset: u32,
-    pub device_data_length: u32,
-    /// Device configuration space (virtio-blk's capacity, etc.).
-    pub config_bar: u8,
-    pub config_offset: u32,
-    pub config_length: u32,
+    pub isr: virtio_capability,
+    pub device: Option<virtio_capability>,
 }
 
 /// The mapped view of a virtio device's configuration, produced by
@@ -165,76 +179,135 @@ pub(crate) struct virtio_mapped_config {
     pub common_config: super::device_mapping::device_region,
     /// Mapped notification register block.
     pub notify_config: super::device_mapping::device_region,
-    /// The notification offset multiplier (from the virtio PCI capability).
-    pub notify_offset_multiplier: u32,
-    /// Mapped device-specific register block (if present).
-    pub device_data: Option<super::device_mapping::device_region>,
+    /// Bounds are those of the capability, independent of page rounding.
+    notify_offset_multiplier: u32,
+    notify_length: u32,
+    device_length: u32,
+    /// Interrupt status register. Reading it acknowledges interrupts.
+    pub isr_status: super::device_mapping::device_region,
     /// Mapped device configuration space (if present).
     pub device_config: Option<super::device_mapping::device_region>,
 }
 
+/// In the base (16-bit notification) layout, the *device's* queue_notify_off,
+/// not the queue index, selects the doorbell inside the notification region.
+fn notification_offset(queue_offset: u16, multiplier: u32, length: u32) -> Option<usize> {
+    let offset = u32::from(queue_offset).checked_mul(multiplier)?;
+    if offset & 1 != 0 || offset.checked_add(2)? > length {
+        return None;
+    }
+    Some(offset as usize)
+}
+
 #[cfg(feature = "platform_probe")]
 impl virtio_mapped_config {
-    /// Select which virtqueue subsequent queue_desc/avail/used operations
-    /// apply to by writing the queue index to the queue_select register.
+    /// # Safety
+    /// The caller must exclusively own the live common block and serialize
+    /// selection with every subsequent operation on that queue.
     pub(crate) unsafe fn select_queue(&self, queue_index: u16) {
-        let ptr = self
-            .common_config
-            .as_ptr()
-            .byte_add(virtio_common_queue_select) as *mut u16;
-        core::ptr::write_volatile(ptr, queue_index);
+        // SAFETY: Discovery requires the 56-byte base structure. queue_select
+        // is an aligned 16-bit register and the caller holds the selector.
+        unsafe {
+            let ptr = self.common_config.as_ptr().add(virtio_common_queue_select);
+            core::ptr::write_volatile(ptr.cast::<u16>(), queue_index);
+        }
     }
 
-    /// Read the maximum number of descriptors for the currently selected
-    /// queue. For virtio 1.0, the queue size is exposed through the PCI
-    /// configuration space via the VIRTIO_PCI_CAP_PCI_CFG capability. This
-    /// implementation returns a fixed default of 128, which is the most
-    /// common virtio-blk queue size and matches what QEMU exposes.
-    pub(crate) const fn queue_max_descriptors(&self) -> Option<u16> {
-        Some(128)
+    /// Reject absent, already active and invalid split queues. The prototype
+    /// uses the device size unmodified, without negotiating a smaller ring.
+    pub(crate) fn queue_max_descriptors(&self, index: u16) -> Result<u16, virtio_error> {
+        // SAFETY: The dormant handle owns the mapped common block exclusively.
+        // Both 16-bit registers lie entirely in the fixed configuration prefix.
+        let (count, enabled) = unsafe {
+            self.select_queue(index);
+            let base = self.common_config.as_ptr();
+            (
+                core::ptr::read_volatile(base.add(virtio_common_queue_size).cast::<u16>()),
+                core::ptr::read_volatile(base.add(virtio_common_queue_enable).cast::<u16>()),
+            )
+        };
+        if enabled != 0 || !count.is_power_of_two() {
+            return Err(virtio_error::device_error);
+        }
+        Ok(count)
     }
 
-    /// Set the descriptor table, available ring, and used ring physical
-    /// addresses for the currently selected queue.
+    /// # Safety
+    /// The caller owns the selected, disabled queue and its DMA grants.
     pub(crate) unsafe fn set_queue_addresses(&self, desc: u64, avail: u64, used: u64) {
         let base = self.common_config.as_ptr();
-        core::ptr::write_volatile(base.byte_add(virtio_common_queue_desc) as *mut u64, desc);
-        core::ptr::write_volatile(base.byte_add(virtio_common_queue_avail) as *mut u64, avail);
-        core::ptr::write_volatile(base.byte_add(virtio_common_queue_used) as *mut u64, used);
+        for (offset, address) in [
+            (virtio_common_queue_desc, desc),
+            (virtio_common_queue_avail, avail),
+            (virtio_common_queue_used, used),
+        ] {
+            // SAFETY: Each address lies in the 56-byte prefix. Virtio PCI
+            // uses two aligned 32-bit accesses for a 64-bit register.
+            unsafe {
+                let field = base.add(offset).cast::<u32>();
+                core::ptr::write_volatile(field, address as u32);
+                core::ptr::write_volatile(field.add(1), (address >> 32) as u32);
+            }
+        }
     }
 
-    /// Enable the currently selected queue.
+    /// # Safety
+    /// The owner has fully configured the selected queue and must retain
+    /// every DMA grant until the device has acknowledged reset.
     pub(crate) unsafe fn enable_queue(&self) {
-        let ptr = self
-            .common_config
-            .as_ptr()
-            .byte_add(virtio_common_queue_enable) as *mut u16;
-        core::ptr::write_volatile(ptr, 1);
+        // SAFETY: queue_enable is an aligned 16-bit common register.
+        unsafe {
+            let ptr = self.common_config.as_ptr().add(virtio_common_queue_enable);
+            core::ptr::write_volatile(ptr.cast::<u16>(), 1);
+        }
     }
 
-    /// Notify the device that there are buffers available on the given
-    /// virtqueue. The queue index is translated through the notify offset
-    /// multiplier and added to the notify register block.
-    pub(crate) unsafe fn notify_queue(&self, queue_index: u16) {
-        let notify_offset = u32::from(queue_index) * self.notify_offset_multiplier;
-        let ptr = self.notify_config.as_ptr().byte_add(notify_offset as usize) as *mut u16;
-        core::ptr::write_volatile(ptr, queue_index);
+    /// # Safety
+    /// The caller owns the selector and the active queue, has published the
+    /// descriptors and has not negotiated VIRTIO_F_NOTIFICATION_DATA.
+    pub(crate) unsafe fn notify_queue(&self, queue_index: u16) -> Option<()> {
+        // SAFETY: queue_notify_off is in the common prefix. The computed
+        // doorbell must fit the advertised extent before any MMIO write.
+        unsafe {
+            self.select_queue(queue_index);
+            let field = self
+                .common_config
+                .as_ptr()
+                .add(virtio_common_queue_notify_off);
+            let offset = notification_offset(
+                core::ptr::read_volatile(field.cast::<u16>()),
+                self.notify_offset_multiplier,
+                self.notify_length,
+            )?;
+            let ptr = self.notify_config.as_ptr().add(offset);
+            core::ptr::write_volatile(ptr.cast::<u16>(), queue_index);
+        }
+        Some(())
     }
 
-    /// Read a 64-bit field from the device configuration space (e.g.,
-    /// virtio-blk capacity). Returns `None` if no device config region
-    /// was mapped.
+    /// # Safety
+    /// The owner has confirmed the field is a readable 64-bit device register.
     pub(crate) unsafe fn read_config_u64(&self, offset: usize) -> Option<u64> {
-        let region = self.device_config?;
-        let ptr = region.as_ptr().byte_add(offset) as *const u64;
-        Some(core::ptr::read_volatile(ptr))
-    }
-
-    /// Read a 32-bit field from the device configuration space.
-    pub(crate) unsafe fn read_config_u32(&self, offset: usize) -> Option<u32> {
-        let region = self.device_config?;
-        let ptr = region.as_ptr().byte_add(offset) as *const u32;
-        Some(core::ptr::read_volatile(ptr))
+        let region = self.device_config.as_ref()?;
+        if offset & 3 != 0 || offset.checked_add(8)? > self.device_length as usize {
+            return None;
+        }
+        // SAFETY: Both dwords fit the capability. Reject a torn value if the
+        // device updates its configuration in the middle of the read.
+        unsafe {
+            let generation = self
+                .common_config
+                .as_ptr()
+                .add(virtio_common_config_generation);
+            let field = region.as_ptr().add(offset).cast::<u32>();
+            let before = core::ptr::read_volatile(generation);
+            let low = core::ptr::read_volatile(field);
+            let high = core::ptr::read_volatile(field.add(1));
+            if before != core::ptr::read_volatile(generation) {
+                return None;
+            }
+            Some(u64::from(low) | (u64::from(high) << 32))
+        }
     }
 }
 
@@ -255,71 +328,42 @@ impl virtio_mapped_config {
 ///
 /// Returns `Err(virtio_error::missing_capability)` if a required region
 /// cannot be resolved or mapped.
+///
+/// # Safety
+/// This dormant prototype requires an exclusive, reset device with the
+/// measured BARs still assigned to it and ownership of the full mappings.
+/// The diagnostic path has none of those guarantees and must never call it.
 #[cfg(feature = "platform_probe")]
-pub(crate) fn map_virtio_config(
+pub(crate) unsafe fn map_virtio_config(
     config: &virtio_common_config,
     regions: &[super::pci::pci_region],
 ) -> Result<virtio_mapped_config, virtio_error> {
-    let common_region =
-        resolve_region(regions, config.mmio_bar, config.mmio_offset, config.length)?;
-    let notify_region = resolve_region(
-        regions,
-        config.notify_bar,
-        config.notify_offset,
-        config.length,
-    )?;
-
-    let device_data = if config.device_data_length > 0 {
-        Some(resolve_region(
-            regions,
-            config.device_data_bar,
-            config.device_data_offset,
-            config.device_data_length,
-        )?)
-    } else {
-        None
-    };
-
-    let device_config = if config.config_length > 0 {
-        Some(resolve_region(
-            regions,
-            config.config_bar,
-            config.config_offset,
-            config.config_length,
-        )?)
-    } else {
-        None
-    };
-
-    Ok(virtio_mapped_config {
-        common_config: common_region,
-        notify_config: notify_region,
-        notify_offset_multiplier: config.notify_offset_multiplier,
-        device_data,
-        device_config,
-    })
+    // SAFETY: These mappings require the caller's exclusive BAR ownership.
+    unsafe {
+        Ok(virtio_mapped_config {
+            common_config: resolve_region(regions, config.common)?,
+            notify_config: resolve_region(regions, config.notify)?,
+            notify_offset_multiplier: config.notify_offset_multiplier,
+            notify_length: config.notify.length,
+            device_length: config.device.map_or(0, |device| device.length),
+            isr_status: resolve_region(regions, config.isr)?,
+            device_config: config
+                .device
+                .map(|device| resolve_region(regions, device))
+                .transpose()?,
+        })
+    }
 }
 
 /// Resolve a virtio capability's BAR + offset to a physical address,
 /// then map it uncached through `device_mapping::map_device`.
 #[cfg(feature = "platform_probe")]
-fn resolve_region(
-    regions: &[super::pci::pci_region],
-    bar: u8,
-    offset: u32,
-    length: u32,
+unsafe fn resolve_region(
+    regions: &[pci_region],
+    capability: virtio_capability,
 ) -> Result<super::device_mapping::device_region, virtio_error> {
-    let bar_index = usize::try_from(bar).map_err(|_| virtio_error::missing_capability)?;
-    let region = regions
-        .get(bar_index)
-        .ok_or(virtio_error::missing_capability)?;
-    if region.length == 0 || !region.prefetchable {
-        return Err(virtio_error::missing_capability);
-    }
-
-    let physical_base = region
-        .base
-        .checked_add(u64::from(offset))
+    let physical_base = capability
+        .physical_base(regions)
         .ok_or(virtio_error::missing_capability)?;
 
     let permissions = super::paging::page_permissions {
@@ -329,10 +373,12 @@ fn resolve_region(
         cache: super::paging::cache_policy::uncached,
     };
 
-    let region = super::device_mapping::map_device(physical_base, u64::from(length), permissions)
-        .map_err(|_| virtio_error::missing_capability)?;
-
-    Ok(region)
+    // SAFETY: map_virtio_config requires exclusive, stable, measured BARs.
+    // physical_base validated this capability against the selected BAR.
+    unsafe {
+        super::device_mapping::map_device(physical_base, u64::from(capability.length), permissions)
+    }
+    .map_err(|_| virtio_error::missing_capability)
 }
 
 /// A virtio device handle the transport hands to a driver.
@@ -350,9 +396,8 @@ impl<'alloc> virtio_device<'alloc> {
     /// Construct a virtio device handle from its parsed configuration and
     /// a virtqueue allocator.
     ///
-    /// This is the transport-side constructor used by the platform probe
-    /// (ADR 0395/0396) to build a handle after PCI capability parsing and
-    /// MMIO mapping have succeeded.
+    /// This requires a separate device owner. The read-only platform probe
+    /// never constructs a handle.
     pub(crate) const fn from_config(
         address: u32,
         config: virtio_common_config,
@@ -383,7 +428,7 @@ impl<'alloc> virtio_device<'alloc> {
     /// Borrow the virtqueue allocator, for cases where the driver needs
     /// multiple allocations through a single handle.
     pub(crate) fn allocator(&mut self) -> &mut virtqueue_allocator<'alloc> {
-        &mut self.allocator
+        self.allocator
     }
 }
 
@@ -434,9 +479,13 @@ impl core::ops::DerefMut for virtqueue_grant {
 /// Error type for virtio transport operations.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum virtio_error {
-    /// The PCI function is not a virtio device (wrong vendor).
+    /// The PCI vendor/device pair is outside the Virtio range.
     not_virtio,
-    /// A required capability (common config, notify, etc.) is missing.
+    /// The PCI capability chain or a vendor structure is malformed.
+    malformed_capability,
+    /// Sizing was declined, e.g. for the active display adapter.
+    unmeasured_regions,
+    /// A required modern capability has no usable memory BAR.
     missing_capability,
     /// The virtqueue allocation failed (out of DMA or window exhaustion).
     allocation_failed,
@@ -448,49 +497,12 @@ impl virtio_error {
     pub(crate) const fn reason(self) -> &'static str {
         match self {
             Self::not_virtio => "not_virtio",
+            Self::malformed_capability => "malformed_capability",
+            Self::unmeasured_regions => "unmeasured_regions",
             Self::missing_capability => "missing_capability",
             Self::allocation_failed => "allocation_failed",
             Self::device_error => "device_error",
         }
-    }
-}
-
-/// A virtio device descriptor, ready for the transport to open.
-///
-/// This is the read-only view of a PCI function that the transport uses to
-/// decide whether it is a virtio device and where its registers live.
-pub(crate) struct virtio_descriptor {
-    pub address: u32,
-    pub vendor: u16,
-    pub device_id: u16,
-    pub capabilities: [pci_capability; super::pci::max_capabilities],
-    pub capability_count: u8,
-}
-
-impl virtio_descriptor {
-    /// Read the virtio device and vendor IDs from the PCI function, if the
-    /// function is a virtio device.
-    pub(crate) fn from_function(function: &pci_function) -> Option<Self> {
-        if function.vendor != virtio_vendor {
-            return None;
-        }
-        // Read the device ID from the region at offset 0x02 of the
-        // config space. The PCI code already captured vendor and device.
-        Some(Self {
-            address: function.address,
-            vendor: function.vendor,
-            device_id: function.device,
-            capabilities: function.capabilities,
-            capability_count: function.capability_count,
-        })
-    }
-
-    /// Look up a virtio PCI capability by ID.
-    pub(crate) fn capability(&self, id: u8) -> Option<pci_capability> {
-        self.capabilities[..usize::from(self.capability_count)]
-            .iter()
-            .copied()
-            .find(|entry| entry.id == id)
     }
 }
 
@@ -590,152 +602,326 @@ impl<'a> virtqueue_allocator<'a> {
     }
 }
 
-/// Parse a virtio capability from raw PCI configuration-space bytes.
-///
-/// Returns `(id, bar, offset, length)` or `None` if the bytes are malformed.
-/// This mirrors the layout described in virtio 1.0, section "Virtio MMIO
-/// structure / PCI capability."
-fn parse_virtio_capability(bytes: &[u8]) -> Option<(u8, u8, u32, u32)> {
-    if bytes.len() < 17 {
-        return None;
-    }
-    let cap_id = bytes[0]; // PCI capability ID, usually 0x09 for virtio
-    let _cap_len = bytes[1];
-    let virtio_cap_vndr = bytes[2]; // should be 0x09 for virtio caps
-    let _cap_virtio_id = bytes[3]; // which virtio capability this is
-    let _cap_len_field = u16::from_le_bytes([bytes[4], bytes[5]]);
-    let bar = bytes[6];
-    let _padding = u16::from_le_bytes([bytes[7], bytes[8]]);
-    let offset = u32::from_le_bytes([bytes[9], bytes[10], bytes[11], bytes[12]]);
-    let length = u32::from_le_bytes([bytes[13], bytes[14], bytes[15], bytes[16]]);
-
-    if virtio_cap_vndr != 0x09 {
-        return None;
-    }
-    Some((bytes[3], bar, offset, length))
-}
-
-/// Parse the virtio PCI capability list from a PCI function and produce the
-/// common configuration descriptor.
-///
-/// This is a pure function: it takes the capability entries and a closure that
-/// reads raw PCI config bytes, and returns the parsed config. In host fixtures
-/// the closure is a mock; in the kernel it delegates to the PCI config accessor.
-#[cfg(any(test, feature = "platform_probe"))]
-pub(crate) fn parse_common_config(
-    descriptor: &virtio_descriptor,
-    read_bytes: impl Fn(u8, usize) -> Option<[u8; 17]>,
+/// Walk the *complete* conventional PCI capability chain. Read only aligned
+/// dwords whose extent has been checked against the 256-byte configuration
+/// space. OASIS Virtio 1.2 §4.1.4 allows multiple structures of each type:
+/// use the first supported memory BAR and ignore I/O and reserved variants.
+pub(super) fn parse_common_config(
+    function: &pci_function,
+    read: impl Fn(u8) -> u32,
 ) -> Result<virtio_common_config, virtio_error> {
-    let common = descriptor
-        .capability(capability_common)
-        .ok_or(virtio_error::missing_capability)?;
-    let notify = descriptor
-        .capability(capability_notify)
-        .ok_or(virtio_error::missing_capability)?;
-    let device_data = descriptor.capability(capability_device_data);
-    let config = descriptor.capability(capability_config);
+    use virtio_error::{malformed_capability, missing_capability};
+    if virtio_kind::identify(function.vendor, function.device).is_none() {
+        return Err(virtio_error::not_virtio);
+    }
+    match function.chain {
+        pci_chain::absent => return Err(missing_capability),
+        pci_chain::malformed => return Err(malformed_capability),
+        pci_chain::complete => {}
+    }
+    if function.sizing != super::pci::pci_sizing::measured {
+        return Err(virtio_error::unmeasured_regions);
+    }
+    let entries = function
+        .capabilities
+        .get(..usize::from(function.capability_count))
+        .ok_or(malformed_capability)?;
+    let mut common = None;
+    let mut notify = None;
+    let mut isr = None;
+    let mut device = None;
+    for entry in entries {
+        if entry.id != capability_vendor_specific {
+            continue;
+        }
+        let at = entry.offset;
+        if at < 0x40 || at & 3 != 0 {
+            return Err(malformed_capability);
+        }
+        let [vendor, _, size, kind] = read(at).to_le_bytes();
+        if vendor != capability_vendor_specific {
+            return Err(malformed_capability);
+        }
+        if !matches!(
+            kind,
+            capability_common | capability_notify | capability_isr | capability_config
+        ) {
+            continue;
+        }
+        let minimum = if kind == capability_notify { 20 } else { 16 };
+        let end = u16::from(at) + u16::from(size);
+        if size < minimum
+            || end > 256
+            || entries
+                .iter()
+                .any(|other| other.offset > at && u16::from(other.offset) < end)
+        {
+            return Err(malformed_capability);
+        }
+        let cap = virtio_capability {
+            bar: read(at + 4) as u8,
+            offset: read(at + 8),
+            length: read(at + 12),
+        };
+        if cap.physical_base(&function.regions).is_none() {
+            continue;
+        }
+        match kind {
+            // Through queue_device (inclusive), without optional extensions.
+            capability_common if cap.offset & 3 == 0 && cap.length >= virtio_common_required => {
+                common.get_or_insert(cap);
+            }
+            capability_notify if cap.offset & 1 == 0 && cap.length >= 2 => {
+                let multiplier = read(at + 16);
+                if multiplier == 0 || (multiplier >= 2 && multiplier.is_power_of_two()) {
+                    notify.get_or_insert((cap, multiplier));
+                }
+            }
+            capability_isr => {
+                isr.get_or_insert(cap);
+            }
+            capability_config if cap.offset & 3 == 0 => {
+                device.get_or_insert(cap);
+            }
+            _ => {}
+        }
+    }
 
-    let common_bytes = read_bytes(common.offset, 16).ok_or(virtio_error::missing_capability)?;
-    let (_, common_bar, common_off, common_len) =
-        parse_virtio_capability(&common_bytes).ok_or(virtio_error::missing_capability)?;
-
-    let notify_bytes = read_bytes(notify.offset, 16).ok_or(virtio_error::missing_capability)?;
-    let (_, notify_bar, notify_off, _notify_len) =
-        parse_virtio_capability(&notify_bytes).ok_or(virtio_error::missing_capability)?;
-
-    // The notification offset multiplier is at bytes 8-11 of the notify cap.
-    // In a real implementation, this is read from the capability's config data.
-    let notify_offset_multiplier = u32::from_le_bytes([
-        notify_bytes[8],
-        notify_bytes[9],
-        notify_bytes[10],
-        notify_bytes[11],
-    ]);
-
-    let (device_data_bar, device_data_off, device_data_len) = if let Some(dd) = device_data {
-        let dd_bytes = read_bytes(dd.offset, 16).ok_or(virtio_error::missing_capability)?;
-        let (_, dd_bar, dd_off, dd_len) =
-            parse_virtio_capability(&dd_bytes).ok_or(virtio_error::missing_capability)?;
-        (dd_bar, dd_off, dd_len)
-    } else {
-        (0, 0, 0)
-    };
-
-    let (config_bar, config_off, config_len) = if let Some(cfg) = config {
-        let cfg_bytes = read_bytes(cfg.offset, 16).ok_or(virtio_error::missing_capability)?;
-        let (_, cfg_bar, cfg_off, cfg_len) =
-            parse_virtio_capability(&cfg_bytes).ok_or(virtio_error::missing_capability)?;
-        (cfg_bar, cfg_off, cfg_len)
-    } else {
-        (0, 0, 0)
-    };
-
-    // BAR indices and offsets are recorded as-is. The kernel-side transport
-    // resolves them against `pci_region` and calls `device_mapping::map_device`
-    // to produce supervisor-accessible mapped pointers. The host fixtures inject
-    // the resolved addresses.
+    let (notify, notify_offset_multiplier) = notify.ok_or(missing_capability)?;
     Ok(virtio_common_config {
-        mmio_bar: common_bar,
-        mmio_offset: common_off,
-        length: common_len,
-        notify_bar,
-        notify_offset: notify_off,
+        common: common.ok_or(missing_capability)?,
+        notify,
         notify_offset_multiplier,
-        notify_offset_min: 0,
-        device_data_bar,
-        device_data_offset: device_data_off,
-        device_data_length: device_data_len,
-        config_bar,
-        config_offset: config_off,
-        config_length: config_len,
+        isr: isr.ok_or(missing_capability)?,
+        device,
     })
 }
 
 #[cfg(test)]
 mod tests {
+    use super::super::pci::{pci_capability, pci_sizing};
     use super::*;
 
-    const fn make_cap_bytes(id: u8, bar: u8, offset: u32, length: u32) -> [u8; 17] {
-        let mut bytes = [0u8; 17];
-        bytes[0] = 0x09; // PCI cap ID
-        bytes[1] = 0x10; // cap length
-        bytes[2] = 0x09; // virtio cap vndr
-        bytes[3] = id;
-        bytes[4] = 0x10;
-        bytes[5] = 0x00;
-        bytes[6] = bar;
-        bytes[7] = 0x00;
-        bytes[8] = 0x00;
-        bytes[9] = (offset & 0xff) as u8;
-        bytes[10] = ((offset >> 8) & 0xff) as u8;
-        bytes[11] = ((offset >> 16) & 0xff) as u8;
-        bytes[12] = ((offset >> 24) & 0xff) as u8;
-        bytes[13] = (length & 0xff) as u8;
-        bytes[14] = ((length >> 8) & 0xff) as u8;
-        bytes[15] = ((length >> 16) & 0xff) as u8;
-        bytes[16] = ((length >> 24) & 0xff) as u8;
-        bytes
+    #[test]
+    fn notification_offsets_use_checked_arithmetic_and_the_advertised_extent() {
+        assert_eq!(notification_offset(3, 4, 14), Some(12));
+        assert_eq!(notification_offset(3, 4, 13), None);
+        assert_eq!(notification_offset(65535, 0, 2), Some(0));
+        assert_eq!(notification_offset(1, 1, 8), None);
+        assert_eq!(notification_offset(2, 1 << 31, u32::MAX), None);
+        assert_eq!(notification_offset(1, u32::MAX - 1, u32::MAX), None);
     }
 
     #[test]
-    fn parse_vring_capability_packs_fields() {
-        let bytes = make_cap_bytes(capability_common, 4, 0x100, 0x3c);
-        let result = parse_virtio_capability(&bytes);
-        assert_eq!(result, Some((capability_common, 4, 0x100, 0x3c)));
+    fn virtio_pci_ids_select_only_the_defined_devices() {
+        for (ids, expected) in [
+            (&[0x1000, 0x1041][..], "network"),
+            (&[0x1001, 0x1042], "block"),
+            (&[0x1003, 0x1043], "console"),
+            (&[0x1005, 0x1044], "rng"),
+            (&[0x1002, 0x1045], "balloon"),
+            (&[0x1004, 0x1048], "scsi"),
+            (&[0x1009, 0x1049], "9p"),
+            (&[0x1050], "gpu"),
+            (&[0x1052], "input"),
+            (
+                &[
+                    0x1006, 0x100a, 0x1012, 0x1013, 0x1051, 0x1053, 0x1058, 0x107f,
+                ],
+                "other",
+            ),
+        ] {
+            for &id in ids {
+                assert_eq!(
+                    virtio_kind::identify(virtio_vendor, id).unwrap().name(),
+                    expected
+                );
+                assert_eq!(virtio_kind::identify(0x8086, id), None);
+            }
+        }
+        assert_eq!(virtio_kind::identify(virtio_vendor, 0x0fff), None);
+        assert_eq!(virtio_kind::identify(virtio_vendor, 0x1080), None);
+    }
+
+    /// QEMU-style layout, descending chain and several 0x09 capabilities.
+    /// MSI-X and the PCI_CFG proxy do not describe the MMIO structures.
+    fn fixture() -> (pci_function, [u32; 64]) {
+        let mut function = pci_function {
+            address: 0x8000_0800,
+            vendor: virtio_vendor,
+            device: 0x1042,
+            class: 0x0100_0001,
+            header: 0,
+            multifunction: false,
+            regions: [pci_region::default(); super::super::pci::max_regions],
+            sizing: pci_sizing::measured,
+            capabilities: [pci_capability::default(); super::super::pci::max_capabilities],
+            capability_count: 6,
+            chain: pci_chain::complete,
+        };
+        function.regions[4] = pci_region {
+            base: 0x8000_0000,
+            length: 0x4000,
+            wide: true,
+            prefetchable: false,
+        };
+        let mut words = [0; 64];
+        for (index, (at, data)) in [
+            (0x98, &[0x0000_8411][..]),
+            (0x84, &[0x0514_7009]),
+            (0x70, &[0x0214_6009, 4, 0x3000, 0x1000, 4]),
+            (0x60, &[0x0410_5009, 4, 0x2000, 0x200]),
+            (0x50, &[0x0310_4009, 4, 0x1000, 1]),
+            (0x40, &[0x0110_0009, 4, 0, 56]),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let start = usize::from(at) / 4;
+            words[start..start + data.len()].copy_from_slice(data);
+            function.capabilities[index] = pci_capability {
+                id: data[0] as u8,
+                offset: at,
+            };
+        }
+        (function, words)
+    }
+
+    fn parse(
+        function: &pci_function,
+        words: &[u32; 64],
+    ) -> Result<virtio_common_config, virtio_error> {
+        parse_common_config(function, |at| {
+            assert_eq!(at & 3, 0);
+            words[usize::from(at) / 4]
+        })
     }
 
     #[test]
-    fn parse_vring_capability_rejects_non_virtio() {
-        let mut bytes = make_cap_bytes(capability_common, 4, 0x100, 0x3c);
-        bytes[2] = 0x00; // not virtio
-        let result = parse_virtio_capability(&bytes);
-        assert_eq!(result, None);
+    fn modern_structures_work_on_both_pci_id_forms() {
+        let (mut function, words) = fixture();
+        for id in [0x1001, 0x1042] {
+            function.device = id;
+            let config = parse(&function, &words).unwrap();
+            assert_eq!(
+                config.common,
+                virtio_capability {
+                    bar: 4,
+                    offset: 0,
+                    length: 56
+                }
+            );
+            assert_eq!(config.notify.offset, 0x3000);
+            assert_eq!(config.notify.length, 0x1000);
+            assert_eq!(config.notify_offset_multiplier, 4);
+            assert_eq!(config.isr.offset, 0x1000);
+            assert_eq!(config.device.unwrap().offset, 0x2000);
+        }
     }
 
     #[test]
-    fn parse_vring_capability_short_input() {
-        let bytes = [0u8; 15];
-        assert_eq!(parse_virtio_capability(&bytes), None);
+    fn legacy_only_and_unrelated_pci_capabilities_do_not_imply_a_modern_transport() {
+        let (mut function, words) = fixture();
+        function.device = 0x1000;
+        // These are PCI capability IDs, not Virtio structure types.
+        for (index, entry) in function.capabilities[..4].iter_mut().enumerate() {
+            entry.id = (index + 1) as u8;
+        }
+        function.capability_count = 4;
+        assert_eq!(
+            parse_common_config(&function, |_| panic!()),
+            Err(virtio_error::missing_capability)
+        );
+        function.device = 0x1080;
+        assert_eq!(parse(&function, &words), Err(virtio_error::not_virtio));
+    }
+
+    #[test]
+    fn modern_discovery_declines_legacy_and_incomplete_chains_without_reads() {
+        let (mut function, _) = fixture();
+        for (chain, error) in [
+            (pci_chain::absent, virtio_error::missing_capability),
+            (pci_chain::malformed, virtio_error::malformed_capability),
+        ] {
+            function.device = 0x1001;
+            function.chain = chain;
+            assert_eq!(parse_common_config(&function, |_| panic!()), Err(error));
+        }
+        function.chain = pci_chain::complete;
+        function.sizing = pci_sizing::declined;
+        assert_eq!(
+            parse_common_config(&function, |_| panic!()),
+            Err(virtio_error::unmeasured_regions)
+        );
+    }
+
+    #[test]
+    fn modern_discovery_rejects_short_overlapping_or_wrapping_capabilities() {
+        let (mut function, mut words) = fixture();
+        for header in [0x0210_6009, 0x0215_6009, 0x0214_6001] {
+            words[0x70 / 4] = header;
+            assert_eq!(
+                parse(&function, &words),
+                Err(virtio_error::malformed_capability)
+            );
+        }
+        function.capabilities[2].offset = 0xfc;
+        assert_eq!(
+            parse_common_config(&function, |at| {
+                if at == 0x84 {
+                    return 0x0514_7009;
+                }
+                assert_eq!(at, 0xfc);
+                0x0214_6009
+            }),
+            Err(virtio_error::malformed_capability)
+        );
+    }
+
+    #[test]
+    fn unmeasured_io_unassigned_and_short_bars_cannot_supply_modern_transport() {
+        let (function, words) = fixture();
+        for (offset, value) in [
+            (0x44, 6),
+            (0x44, 0),
+            (0x48, 2),
+            (0x4c, 55),
+            (0x5c, 0),
+            (0x78, u32::MAX - 1),
+            (0x7c, 0x1001),
+            (0x80, 3),
+        ] {
+            let mut bad = words;
+            bad[offset / 4] = value;
+            assert_eq!(
+                parse(&function, &bad),
+                Err(virtio_error::missing_capability)
+            );
+        }
+        let mut function = function;
+        function.regions[4].base = 0;
+        assert_eq!(
+            parse(&function, &words),
+            Err(virtio_error::missing_capability)
+        );
+    }
+
+    #[test]
+    fn ignores_unsupported_variants_and_accepts_absent_device_specific_config() {
+        let (mut function, mut words) = fixture();
+        function.device = 0x1005;
+        words[0x60 / 4] = 0xfe10_5009;
+        words[0x80 / 4] = 0;
+        function.capabilities[0] = pci_capability {
+            id: 9,
+            offset: 0x98,
+        };
+        words[0x98 / 4] = 0x0218_8409;
+        words[0x9c / 4] = 7;
+        let config = parse(&function, &words).unwrap();
+        assert_eq!(config.device, None);
+        assert_eq!(config.notify_offset_multiplier, 0);
+        assert_eq!(config.notify.offset, 0x3000);
     }
 
     #[test]
@@ -766,24 +952,5 @@ mod tests {
         assert_eq!(align_up(4096, 4096), Some(4096));
         assert_eq!(align_up(4097, 4096), Some(8192));
         assert_eq!(align_up(8191, 4096), Some(8192));
-    }
-
-    #[test]
-    fn virtio_device_rejects_non_virtio_vendor() {
-        let function = pci_function {
-            address: 0x0,
-            vendor: 0x8086, // Intel, not virtio
-            device: 0x1005,
-            class: 0,
-            header: 0,
-            multifunction: false,
-            regions: [super::super::pci::pci_region::default(); super::super::pci::max_regions],
-            sizing: super::super::pci::pci_sizing::measured,
-            capabilities: [super::super::pci::pci_capability { id: 0, offset: 0 };
-                super::super::pci::max_capabilities],
-            capability_count: 0,
-            chain: super::super::pci::pci_chain::complete,
-        };
-        assert!(virtio_descriptor::from_function(&function).is_none());
     }
 }

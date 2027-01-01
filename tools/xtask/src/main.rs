@@ -6969,6 +6969,16 @@ fn inspect_normal_feature_exclusion(
     verify_input_wait_bytes_absent(&bytes)?;
     verify_memory_bytes_absent(&bytes)?;
     verify_interrupt_bytes_absent(&bytes)?;
+    for marker in ["platform.ahci.", "platform.virtio.", "platform.probe."] {
+        if bytes
+            .windows(marker.len())
+            .any(|part| part == marker.as_bytes())
+        {
+            return Err(format!(
+                "normal kernel unexpectedly contains {marker} diagnostics"
+            ));
+        }
+    }
     verify_display_vessel_bytes_absent(&bytes)?;
     verify_supervised_renderer_bytes_absent(&bytes)?;
     verify_semantic_presentation_bytes_absent(&bytes, semantic_presentation_body)?;
@@ -7807,33 +7817,27 @@ fn run_qemu(image: &Path, smoke_test: bool) -> Result<(), String> {
     }
 }
 
-/// Exercise the read-only platform report against real firmware.
-///
-/// Two standalone virtio devices are attached so the capability walk has
-/// something real to find: a virtio device's registers are described entirely
-/// by its vendor-specific capabilities, which is what ADR 0395 depends on.
-/// Neither needs a backing file, so the run provisions no storage.
+/// Keep the SATA boot image and empty CD-ROM on ports 0 and 2.
+/// Only the middle boot adds a disk to port 4. Its null backend has no host
+/// backing. The final boot changes the PCI layout and disables HPET.
 fn run_qemu_platform_probe_smoke(image: &Path) -> Result<(), String> {
-    let mut command = qemu_command(image)?;
-    command
-        .arg("-display")
-        .arg("none")
-        .arg("-monitor")
-        .arg("none")
-        // Two processors, so the MADT's enabled-processor count is exercised
-        // rather than trivially reading one on a uniprocessor machine.
-        .arg("-smp")
-        .arg("2")
-        .arg("-device")
-        .arg("virtio-rng-pci")
-        .arg("-device")
-        .arg("virtio-balloon-pci")
-        .arg("-device")
-        .arg("isa-debug-exit,iobase=0xf4,iosize=0x04");
-    run_qemu_smoke(
-        command,
-        smoke_timeout,
-        &[
+    for (extra_disk, modern) in [(false, false), (true, false), (false, true)] {
+        let mut command = qemu_command(image)?;
+        command.args([
+            "-display",
+            "none",
+            "-monitor",
+            "none",
+            "-smp",
+            "2",
+            "-nic",
+            "none",
+            "-drive",
+            "if=ide,index=2,media=cdrom",
+            "-device",
+            "isa-debug-exit,iobase=0xf4,iosize=0x04",
+        ]);
+        let mut required = vec![
             ready_event,
             platform_probe_begin_event,
             platform_acpi_anchor_event,
@@ -7846,12 +7850,99 @@ fn run_qemu_platform_probe_smoke(image: &Path) -> Result<(), String> {
             platform_apic_redirection_timer_event,
             platform_apic_redirection_keyboard_event,
             platform_pci_scan_event,
-            platform_pci_scan_event_expected,
-            platform_pci_virtio_capability_event,
-            platform_pci_ahci_region_event,
             platform_probe_completed_event,
-        ],
-    )
+        ];
+        if modern {
+            // Neither NIC has a peer. The GPU is a deliberate refusal:
+            // sizing any display function would risk the inherited console.
+            command.args([
+                "-machine",
+                "hpet=off",
+                "-drive",
+                "if=none,id=virtio_probe,format=raw,file=null-co://,readonly=on",
+                "-device",
+                "virtio-blk-pci,drive=virtio_probe,disable-legacy=on",
+                "-device",
+                "virtio-net-pci,disable-legacy=on",
+                "-device",
+                "virtio-serial-pci,disable-legacy=on",
+                "-device",
+                "virtio-gpu-pci",
+            ]);
+            required.extend([
+                r#""functions":9,"measured":7,"declined":2,"malformed_chains":0,"unstable":0}"#,
+                r#""device_id":"0x1042","kind":"block","transport":"modern""#,
+                r#""device_id":"0x1041","kind":"network","transport":"modern""#,
+                r#""device_id":"0x1043","kind":"console","transport":"modern""#,
+                r#""device_id":"0x1050","kind":"gpu","reason":"unmeasured_regions"}"#,
+                r#""block":1,"network":1,"discovered":3,"mapped":0,"failed":1}"#,
+            ]);
+        } else {
+            command.args([
+                "-device",
+                "e1000e",
+                "-device",
+                "virtio-rng-pci",
+                "-device",
+                "virtio-balloon-pci",
+            ]);
+            required.extend([
+                platform_pci_scan_event_expected,
+                platform_pci_virtio_capability_event,
+                platform_pci_ahci_region_event,
+                r#""device_id":"0x1005","kind":"rng","transport":"modern""#,
+                r#""device_id":"0x1002","kind":"balloon","transport":"modern""#,
+                r#""block":0,"network":0,"discovered":2,"mapped":0,"failed":0}"#,
+            ]);
+        }
+        if extra_disk {
+            command.args([
+                "-drive",
+                "if=none,id=sata_probe,format=raw,file=null-co://",
+                "-device",
+                "ide-hd,drive=sata_probe,bus=ide.4",
+            ]);
+        }
+        run_qemu_with_transcript(command, smoke_timeout, |status, transcript| {
+            verify_smoke_output(status, transcript, &required)?;
+            verify_probe_devices(transcript, extra_disk, modern)
+        })?;
+    }
+    Ok(())
+}
+
+fn verify_probe_devices(transcript: &str, extra_disk: bool, modern: bool) -> Result<(), String> {
+    let (linked, empty) = if extra_disk { (21, 42) } else { (5, 58) };
+    let expected = format!(
+        r#"{{"schema":1,"event":"platform.ahci.ports","level":"info","address":2147547648,"version":65536,"implemented":63,"linked":{linked},"empty":{empty},"unmapped":true}}"#
+    );
+    let mut ports = transcript
+        .lines()
+        .filter(|line| line.contains("platform.ahci."));
+    if ports.next() != Some(expected.as_str()) || ports.next().is_some() {
+        return Err(format!(
+            "expected exactly one AHCI report matching {expected}"
+        ));
+    }
+    let mut devices = 0;
+    let mut failed = 0;
+    for line in transcript.lines() {
+        if line.contains("platform.virtio.device") {
+            if !line.ends_with(r#""mapped":false,"initialized":false}"#) {
+                return Err("Virtio discovery exceeded its read-only boundary".into());
+            }
+            devices += 1;
+        }
+        if line.contains("platform.virtio.failed") {
+            failed += 1;
+        }
+    }
+    if (devices, failed) != if modern { (3, 1) } else { (2, 0) } {
+        return Err(format!(
+            "unexpected Virtio discovery counts {devices}/{failed}"
+        ));
+    }
+    Ok(())
 }
 
 fn run_qemu_fault_smoke(image: &Path) -> Result<(), String> {

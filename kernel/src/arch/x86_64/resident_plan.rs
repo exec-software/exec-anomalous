@@ -8,9 +8,7 @@
 //! stack is covered, and retain ownership/lifetimes of all borrowed storage.
 
 use super::mapping_plan::{mapping_plan, table_frame_capacity, table_level};
-use super::paging::{
-    self, cache_policy, no_execute, page_permissions, page_size, present, writable,
-};
+use super::paging::{self, no_execute, page_permissions, page_size, present, writable};
 
 pub(super) const resident_capacity: usize = 8;
 pub(super) const resident_limit: u64 = 2 * 1024 * 1024;
@@ -290,6 +288,7 @@ fn missing_ancestry(user: &mapping_plan) -> [Option<table_level>; 3] {
 #[cfg(test)]
 mod tests {
     use super::super::mapping_plan::{mapping_budget, mapping_request};
+    use super::super::paging::cache_policy;
     use super::super::paging::{huge_page, ownership_marker, user_accessible};
     use super::*;
 
