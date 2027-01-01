@@ -384,6 +384,10 @@ def exec_anomalous_uniscreen_check_session(vm):
     vm.key("ctrl", "shift", "p", frames=3)
     vm.screen("recovery-palette", (251, 123, 0xA2463C), (257, 183, 0xDFDCD5))
     vm.key("esc")
+    # Return to the original theme before the full-frame comparison.
+    # Canvas survives a new service while card moves and bindings reset.
+    vm.key("j")
+    vm.wait("workspace.canvas_applied", 2)
     vm.key("q", frames=0)
     vm.wait('"reason":"task_exit"')
     vm.wait('"resources_restored":true')
@@ -702,6 +706,12 @@ def exec_anomalous_uniscreen_check_motion(vm):
     vm.screen("motion-command", palette_edge, palette_selection)
     vm.key("ret")
     vm.screen("motion-command-paused", first_card, quiet=True)
+    # Ignore the elapsed phase. Only explicit motion and source changes
+    # produce settings, including a remapped key and a palette command.
+    profiles = [json.loads(line)["profile"] & ~0x3fe for line in vm.log.read_text().splitlines()
+                if '"event":"workspace.canvas_applied"' in line]
+    if profiles != [0x43415000, 0x43414000, 0x43415000, 0x43411000, 0x43415000, 0x43411000]:
+        raise RuntimeError(f"unexpected Canvas edits during motion {profiles}")
     vm.key("q", frames=0)
     vm.wait('"reason":"task_exit"')
     vm.wait('"resources_restored":true')

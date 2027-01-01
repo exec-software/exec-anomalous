@@ -32,6 +32,9 @@ use core::sync::atomic::{AtomicBool, AtomicPtr, Ordering};
 #[cfg(feature = "workspace_display_probe")]
 #[path = "display_pci.rs"]
 mod display_pci;
+#[cfg(feature = "workspace_display_probe")]
+#[path = "workspace_canvas.rs"]
+mod workspace_canvas;
 #[path = "workspace_mailbox.rs"]
 mod workspace_mailbox;
 #[cfg(feature = "workspace_gpu_queue")]
@@ -79,6 +82,8 @@ struct runtime {
     presenter: framebuffer_presenter,
     #[cfg(feature = "workspace_gpu_queue")]
     queue: Option<workspace_queue::queue<'static>>,
+    #[cfg(feature = "workspace_display_probe")]
+    canvas: workspace_canvas::canvas,
     frames: u64,
     progress_tick: u64,
     controlled_fault: u64,
@@ -88,13 +93,22 @@ struct runtime {
 
 pub(super) fn run(framebuffer: framebuffer_info, timing: [u64; 2]) -> ! {
     let mut serial = serial_port::com1();
+    #[cfg(feature = "workspace_display_probe")]
+    let mut profile = None;
     loop {
         if !interrupts::interrupts_enabled() || !active.load(Ordering::Acquire).is_null() {
             fatal("workspace_entry_state");
         }
         interrupts::disable_interrupts();
-        let result =
-            memory::with_frame_allocator(|allocator| run_owned(allocator, framebuffer, timing));
+        let result = memory::with_frame_allocator(|allocator| {
+            run_owned(
+                allocator,
+                framebuffer,
+                timing,
+                #[cfg(feature = "workspace_display_probe")]
+                &mut profile,
+            )
+        });
         let (reason, frames) = match result {
             Ok(Ok(value)) => value,
             Ok(Err(reason)) => fatal(reason),
@@ -142,6 +156,7 @@ fn run_owned(
     allocator: &mut frame_allocator<'_>,
     framebuffer: framebuffer_info,
     _timing: [u64; 2],
+    #[cfg(feature = "workspace_display_probe")] profile: &mut Option<u32>,
 ) -> Result<(&'static str, u64), &'static str> {
     let initial = allocator.accounting();
     let kernel_cr3 = paging::read_cr3();
@@ -266,6 +281,8 @@ fn run_owned(
     #[cfg(feature = "workspace_gpu_queue")]
     let queue;
     #[cfg(feature = "workspace_display_probe")]
+    let canvas = workspace_canvas::canvas::from_seed(profile.unwrap_or_else(canvas_seed));
+    #[cfg(feature = "workspace_display_probe")]
     {
         // The development service starts with six SysV integer arguments.
         // This observation neither identifies the owner of the boot surface
@@ -281,7 +298,7 @@ fn run_owned(
         context.data = u64::from(class) | (last << 32);
         context.counter = u64::from(header) | (last & high);
         context.register_8 = u64::from(board);
-        context.register_9 = u64::from(state);
+        context.register_9 = u64::from(state) | (u64::from(canvas.applied) << 32);
         #[cfg(feature = "workspace_gpu_queue")]
         {
             queue = workspace_queue::attach(&root, framebuffer, state == 1 && id == 0x1111_1234);
@@ -392,6 +409,8 @@ fn run_owned(
         presenter,
         #[cfg(feature = "workspace_gpu_queue")]
         queue,
+        #[cfg(feature = "workspace_display_probe")]
+        canvas,
         frames: 0,
         progress_tick: 0,
         controlled_fault: image_address + fault_offset,
@@ -509,6 +528,11 @@ fn run_owned(
     // SAFETY: IF remains clear on the BSP and no framebuffer writer remains.
     if !unsafe { crate::console::restore_retired_interrupt_failure_surface(framebuffer) } {
         return Err("workspace_failure_surface_restore");
+    }
+    // Only carry the last verified display preference across service lifetimes.
+    #[cfg(feature = "workspace_display_probe")]
+    {
+        *profile = Some(state.canvas.applied);
     }
     Ok((reason, frames))
 }
@@ -662,6 +686,19 @@ unsafe extern "C" fn x86_64_workspace_rite_dispatch(
     frame
 }
 
+#[cfg(feature = "workspace_display_probe")]
+fn canvas_seed() -> u32 {
+    use super::fw_cfg::{firmware_ports, hardware_ports, select_file};
+    // Once per boot on the sole BSP with IF clear, before service publication.
+    let mut ports = hardware_ports;
+    let mut bytes = [0; 4];
+    if select_file(&mut ports, 4, b"opt/anomalous/uniscreen-canvas").is_err() {
+        return 0;
+    }
+    ports.read_bytes(&mut bytes);
+    u32::from_le_bytes(bytes)
+}
+
 #[cfg(feature = "workspace_gpu_queue")]
 fn queue_wake_initialize() -> bool {
     use super::fw_cfg::{firmware_ports, hardware_ports, select_file};
@@ -790,6 +827,14 @@ fn handle_call(state: &mut runtime) -> Result<bool, &'static str> {
         let size = admission.payload_size();
         let stage = state.stage.as_mut().ok_or("workspace_stage_missing")?;
         let rejection = match patch.version() {
+            #[cfg(feature = "workspace_display_probe")]
+            3 => {
+                let started = stage.rows_staged() != 0;
+                #[cfg(feature = "workspace_gpu_queue")]
+                let started = started || state.queue.as_ref().is_some_and(|link| link.assembling());
+                (!state.canvas.stage(&state.scratch[..size as usize], started))
+                    .then_some(rite_status::bad_payload)
+            }
             #[cfg(feature = "workspace_gpu_queue")]
             2 => {
                 if stage.rows_staged() != 0 {
@@ -873,6 +918,13 @@ fn handle_call(state: &mut runtime) -> Result<bool, &'static str> {
                     serial,
                     r#"{{"schema":1,"event":"workspace_service.frame_presented","level":"info","sequence":{sequence},"rows":768,"width":1024,"height":768}}"#
                 );
+                #[cfg(feature = "workspace_display_probe")]
+                if let Some(profile) = state.canvas.presented() {
+                    let _ = writeln!(
+                        serial,
+                        r#"{{"schema":1,"event":"workspace.canvas_applied","level":"info","sequence":{sequence},"profile":{profile}}}"#
+                    );
+                }
                 state.stage = Some(
                     state
                         .stage
