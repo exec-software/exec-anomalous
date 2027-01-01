@@ -489,13 +489,96 @@ Pointer has two clipped corners. Drag through the exposed upper-right
 or lower-left triangle to reach the surface behind it. Its lower-right
 grip still resizes the card.
 
-The guest keeps **two named views per app** until you return to the
-shell. Use up to 20 letters A–Z, digits and spaces. Names within an
-app must be distinct regardless of case. To try it, save a wider card
-as `nova`, restore **Default view**, then search for `nova` and press
-**Enter**. [Desks](#remember-desk-layouts) can restore the resulting
-arrangement on relaunch. The names and unused views expire with the
-session. Existing two-desk records still work.
+### Permissions and live instruments
+
+Click the UNIBAR shield, choose **Settings → Permissions**, or search for
+`permissions` in the command palette. **P** also works on the guest desk
+when unassigned. Use Up and Down to browse or click a category. The
+[session choices](adr/0405-atom-controls-permissions-and-tutor.md) start
+fresh with each presenter launch.
+
+| Area | What you can do in the guest |
+| --- | --- |
+| Data access | Press **Y** or click **Allow for session** to show scene counters. Press **N** to block both readings on both desks. |
+| Workflow actions | Block or allow creation, replacement and removal of saved workbenches. Opening existing views and changing the live desk remain available. |
+| Agents | Inspect Atoma's connection. Agent requests are unavailable while the service is offline. |
+| Settings | Open desktop preferences. |
+
+Click Session's gear near the top of its dial. Pick **Draw commands** or
+**Layers** with a click or Left and Right. Escape returns to the desk. The
+meter uses the last completed frame, including desktop controls. Watch it
+change as panels open and close. The guest does not measure processor busy
+time. The hosted Linux Monitor supplies aggregate CPU and memory readings
+after its own explicit permission review.
+
+Each desk keeps its own dial source and card options during the session.
+Press **Ctrl+comma** on a selected card to edit it. Geometry and Pointer
+swap in a settings face. Session and Keyboard use a full desktop inlay.
+**Ctrl+F** in Keyboard filters current shortcuts. Enter on a result opens
+its remapping control. An assigned global shortcut takes precedence.
+
+Press **S** twice to keep one Settings page open. With it open, **Alt+S**
+opens a temporary second view. Escape or **View 2** restores the first.
+A specifically assigned Alt chord takes precedence. The hosted UI also
+accepts Alt-click and Alt+Enter on eligible system app launches.
+
+### Tutor
+
+Use the book in the UNIBAR, Reactor or Settings, or press **F1**. Type
+`how do I remap a key` and select a guide. Tutor outlines the current
+target. Use the actual control to continue. Escape or the tip's close
+button stops the guide. The first Escape leaves the current view in place.
+
+| Key | Launch argument | Guide |
+| --- | --- | --- |
+| F1 | `--tutor library` | Find a task |
+| F2 | `--tutor card-settings` | Configure the selected card |
+| F3 | `--tutor display` | Identify the active renderer |
+| F4 | `--tutor shortcuts` | Remap a command |
+| F5 | `--tutor workbench` | Save or update the project layout |
+
+The QEMU queue runner accepts the argument only in interactive `run`
+mode. For example, after building the queue image, run
+`python3 -IB scripts/uniscreen-queue.py run --tutor card-settings`.
+A caller selects a known guide. The guest owns its text and steps.
+A general file-creation service and database-backed guide library are
+still pending.
+
+### Workbench strip
+
+Use the row just below the UNIBAR to switch layouts on the current
+desk. The tabs above switch between live desks. Each of the two built-in
+apps can keep one project view and up to two child views. Each view
+captures both cards, including their instruments, sizes and arrangement.
+
+Try this on a fresh Workspace desk.
+
+1. Click **New workbench**, type `Atlas` and press **Enter**. This saves
+   the current layout as the project view.
+2. Press **R**, type `input pointer` and press **Enter**. Pointer replaces
+   the selected card. Click **+** beside Atlas and save this child view
+   as `Inspect`.
+3. Click **Atlas** to return to the original layout, then **Inspect** to
+   bring back Pointer. The underline marks a matching saved layout.
+   Resizing a card changes the live desk and leaves both saved views intact.
+4. Press **R** and search for `workspace inspect` to find the child or
+   `project atlas` to find the root. **Enter** recalls the result.
+   If you have saved the other app's project, its name at the far right
+   of the strip also opens it on this desk.
+
+| Task | Control |
+| --- | --- |
+| Recall a saved layout from the desk | **Ctrl+0** selects the project. **Ctrl+1** and **Ctrl+2** select the children in strip order. An assigned global shortcut takes precedence. |
+| Save or update the project | Use **New workbench** or the pencil beside the project name. **Ctrl+Enter** on the desk or on an application row in Reactor opens the project editor. |
+| Replace a child | Use the pencil beside its row in Reactor or select the saved result and press **Ctrl+Enter**. **Enter** saves the name and the current desk arrangement together. |
+| Remove a saved layout | In its editor, choose **Remove saved layout** or press **Delete**, then confirm with **Y** or **Remove**. **Esc** cancels. |
+
+Names accept up to 20 letters A–Z, digits and spaces. Two children
+of the same app need distinct names, ignoring case. Children can exist
+before you name a project. Removing a project leaves them available.
+Removing the first child moves the second into its place. Neither action
+changes the live cards. See [Remember Reactor views](#remember-reactor-views)
+to keep the library across QEMU boots.
 
 ### Built-in canvas shader
 
@@ -553,7 +636,7 @@ with its divider where you left it. Undo history and shortcuts start fresh.
 
 To restore both desks across QEMU boots, build the queue image above and
 choose a dedicated file for the [pair](adr/0400-restore-two-uniscreen-desks.md).
-Use either profile by itself or both together.
+Choose separate paths for Desks, Canvas and Views. Each works on its own.
 
 ```sh
 state="${XDG_STATE_HOME:-$HOME/.local/state}/anomalous"
@@ -571,6 +654,38 @@ round trip with temporary files. Append the queue host and its usual
 renderer flags to stop the GPU on release and verify CPU replay. The
 linked host accepts the same four unsigned decimal words, separated by
 commas, in `ANOMALOUS_RADEON_DESKS`.
+
+### Remember Reactor views
+
+Press **Q** and type `desktop` at the shell to relaunch. The supervisor
+retains the [saved projects and child views](adr/0403-remember-reactor-views.md)
+for this boot. Loading the library leaves both live desks in place.
+Use **R** to search for a saved name or choose it on the
+[workbench strip](#workbench-strip).
+
+To keep these names and arrangements across QEMU boots, give the
+launcher a dedicated Views path. The following example keeps all three
+profiles. Omit the Desks and Canvas options to restore only the library.
+
+```sh
+./djinn run -- uniscreen-queue-image
+state="${XDG_STATE_HOME:-$HOME/.local/state}/anomalous"
+python3 -I -B scripts/uniscreen-queue.py run \
+  --views-profile "$state/Views" --desks-profile "$state/Desks" \
+  --canvas-profile "$state/Canvas"
+```
+
+Close QEMU normally and reopen with the same path. The launcher saves a
+changed library in a private 196-byte file after a confirmed presentation.
+A missing or malformed file starts with an empty library. The launcher
+refuses to overwrite an unrecognized file or one another session changed.
+A forced exit can lose changes from this boot.
+
+Run `python3 -I -B scripts/uniscreen-queue.py views-check` to save and
+replace a mixed view, relaunch the service, then recall it after a cold
+boot. The check uses temporary profiles. For the linked Radeon host,
+`ANOMALOUS_RADEON_VIEWS` accepts the 24 decimal words from a
+`workspace.views_applied` record, separated by commas.
 
 ## Hosted Radeon renderer
 

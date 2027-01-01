@@ -40,8 +40,8 @@ display_paths = {
     "sdm1": "061aa46e1d2488e74ca42d8e406217b9756fe34c29c56ed7b5b6ab1cb5deb441",
     "sdm2": "c5a66842767b100b769cf77a8d7cd2b4f35ec0563827147f30d59aa8eeea89bf",
     # Loss occurs over Iris at phase 511. The later reopened page uses the field.
-    "tide-cpu": "6e04d57fa36eb8e3dbfeae5e80934c210d805d18e7a936a522cf6743930bd7a2",
-    "tide-retired": "442e94cfc82f9dff039ce72e0ef240b00d042045b32df7068308f1319ce770f0",
+    "tide-cpu": "7de4e92ddb5aad00beb4ab6ce5dcb4739609e0fd39705a1e8010c4c3d37699f1",
+    "tide-retired": "ea0cb2ca030501a42476c4d0b25e3daad78c5287645e9bcbbe047a56ec74c7ba",
     "retired": "d19a65db21c8d30f1d858010426c56a0ab70ae4710c68e092c71ac51b00c8fac",
 }
 
@@ -148,27 +148,30 @@ def exec_anomalous_uniscreen_canvas_load(path):
 
 
 desks_struct = struct.Struct("<4s4Q")
+views_struct = struct.Struct("<4s24Q")
 
 
-def exec_anomalous_uniscreen_desks_valid(words):
-    # UDK1 stores the original free rectangles even while a split or stage is visible.
-    for bounds in words:
+def exec_anomalous_uniscreen_desk_valid(left, right):
+    # Live desks and saved views both retain free bounds under a split or stage.
+    for bounds in (left, right):
         x, y, width, height = ((bounds >> shift) & 1023 for shift in (0, 10, 20, 30))
         if (x < 8 or y < 56 or width < 235 or height < 230
                 or x + width > 1016 or y + height > 712):
             return False
-    for left, right in (words[:2], words[2:]):
-        if left >> 58 or right >> 40 or (left >> 40) & 3 == (left >> 42) & 3:
-            return False
-        layout = (left >> 44) & 3
-        home = (left >> 46) & 1
-        edge = left >> 48
-        if not (layout == 0 and not home and not edge
-                or layout == 1 and 267 <= edge <= 757
-                or layout == 2 and 314 <= edge <= 462
-                or layout == 3 and not edge):
-            return False
-    return True
+    if left >> 58 or right >> 40 or (left >> 40) & 3 == (left >> 42) & 3:
+        return False
+    layout = (left >> 44) & 3
+    home = (left >> 46) & 1
+    edge = left >> 48
+    return (layout == 0 and not home and not edge
+            or layout == 1 and 267 <= edge <= 757
+            or layout == 2 and 314 <= edge <= 462
+            or layout == 3 and not edge)
+
+
+def exec_anomalous_uniscreen_desks_valid(words):
+    return (len(words) == 4 and exec_anomalous_uniscreen_desk_valid(*words[:2])
+            and exec_anomalous_uniscreen_desk_valid(*words[2:]))
 
 
 def exec_anomalous_uniscreen_desks_load(path):
@@ -176,6 +179,51 @@ def exec_anomalous_uniscreen_desks_load(path):
     if len(data) == desks_struct.size and data.startswith(b"UDK1"):
         words = desks_struct.unpack(data)[1:]
         if exec_anomalous_uniscreen_desks_valid(words):
+            return words
+    return None
+
+
+def exec_anomalous_uniscreen_views_name_valid(first, second):
+    # Two banks of ten six-bit symbols. Require a nonempty name with
+    # single interior spaces. Zeroes may only pad the end.
+    if first >> 60 or second >> 60:
+        return False
+    packed = first | second << 60
+    space = True
+    while packed:
+        token = packed & 63
+        if token == 0 or token == 28 or token > 38 or (token == 27 and space):
+            return False
+        space = token == 27
+        packed >>= 6
+    return not space
+
+
+def exec_anomalous_uniscreen_views_valid(words):
+    if len(words) != 24:
+        return False
+    for index in range(0, 24, 4):
+        left, right, name, tail = words[index:index + 4]
+        if not (left or right or name or tail):
+            continue
+        if not exec_anomalous_uniscreen_desk_valid(left, right):
+            return False
+        if not exec_anomalous_uniscreen_views_name_valid(name, tail):
+            return False
+        # Each application's two children stay compact and distinct.
+        # The last two slots are independent project roots.
+        if index in (4, 12):
+            first_name = tuple(words[index - 2:index])
+            if first_name == (0, 0) or first_name == (name, tail):
+                return False
+    return True
+
+
+def exec_anomalous_uniscreen_views_load(path):
+    data = exec_anomalous_uniscreen_profile_read(path, views_struct.size, "Views")
+    if len(data) == views_struct.size and data.startswith(b"UVW1"):
+        words = views_struct.unpack(data)[1:]
+        if exec_anomalous_uniscreen_views_valid(words):
             return words
     return None
 
@@ -196,57 +244,84 @@ desks_applied = re.compile(
     rb'([1-9][0-9]{0,17}),([1-9][0-9]{0,12})\]\}\r?\n')
 
 
-def exec_anomalous_uniscreen_profiles_latest(log):
-    canvas = desks = pending = None
-    after_canvas = False
+views_applied = re.compile(
+    rb'\{"schema":1,"event":"workspace\.views_applied","level":"info",'
+    rb'"sequence":([1-9][0-9]{0,19}),"views":\['
+    + b','.join([rb'(0|[1-9][0-9]{0,18})'] * 24) + rb'\]\}\r?\n')
+
+
+def exec_anomalous_uniscreen_profiles_read(log):
+    canvas = desks = views = pending = None
+    # Allow for the bounded header and 24 integer fields of up to 19 digits.
+    line_limit = 640
     with log.open("rb") as stream:
-        while line := stream.readline(256):
+        while line := stream.readline(line_limit):
             if not line.endswith(b"\n"):
                 # Never parse a suffix of an overlong serial line.
                 while line and not line.endswith(b"\n"):
-                    line = stream.readline(256)
+                    line = stream.readline(line_limit)
                 pending = None
                 continue
             if any(error in line for error in (
                     b'"level":"fatal"', b'"reason":"user_fault"', b'"reason":"frame_readback"',
                     b'"reason":"controlled_fault"', b'"reason":"watchdog"')):
-                return None, None
+                return None, None, None
             frame = canvas_frame.fullmatch(line)
             if frame:
                 pending = frame[1] if int(frame[1]) < 1 << 64 else None
-                after_canvas = False
+                after_canvas = after_desks = False
                 continue
             if pending is None:
                 continue
-            # The supervisor emits Canvas first if a frame carries both records.
+            # A frame may have any subset of Canvas, Desks and Views, once
+            # each, in that order. A gap or mismatch ends this frame's records.
             applied = canvas_applied.fullmatch(line)
-            if not after_canvas and applied and applied[1] == pending:
+            if not after_canvas and not after_desks and applied and applied[1] == pending:
                 word = int(applied[2])
                 if exec_anomalous_uniscreen_canvas_valid(word):
                     canvas = word
                     after_canvas = True
                     continue
             pair = desks_applied.fullmatch(line)
-            if pair and pair[1] == pending:
+            if not after_desks and pair and pair[1] == pending:
                 words = tuple(map(int, pair.groups()[1:]))
                 if exec_anomalous_uniscreen_desks_valid(words):
                     desks = words
+                    after_desks = True
+                    continue
+            library = views_applied.fullmatch(line)
+            if library and library[1] == pending:
+                words = tuple(map(int, library.groups()[1:]))
+                if exec_anomalous_uniscreen_views_valid(words):
+                    views = words
             pending = None
-    return canvas, desks
+    return canvas, desks, views
+
+
+def exec_anomalous_uniscreen_profiles_latest(log):
+    return exec_anomalous_uniscreen_profiles_read(log)[:2]
+
+
+def exec_anomalous_uniscreen_views_latest(log):
+    return exec_anomalous_uniscreen_profiles_read(log)[2]
 
 
 def exec_anomalous_uniscreen_canvas_latest(log):
     return exec_anomalous_uniscreen_profiles_latest(log)[0]
 
 
-def exec_anomalous_uniscreen_profiles_save(canvas_profile, canvas, log, desks_profile=None, desks=None):
-    word, pair = exec_anomalous_uniscreen_profiles_latest(log)
+def exec_anomalous_uniscreen_profiles_save(canvas_profile, canvas, log, desks_profile=None, desks=None,
+                                          views_profile=None, views=None):
+    word, pair, library = exec_anomalous_uniscreen_profiles_read(log)
     if canvas_profile is not None and word is not None and word != canvas:
         exec_anomalous_uniscreen_profile_write(
             canvas_profile, canvas, word.to_bytes(4, "little"), exec_anomalous_uniscreen_canvas_load, "Canvas")
     if desks_profile is not None and pair is not None and pair != desks:
         exec_anomalous_uniscreen_profile_write(
             desks_profile, desks, desks_struct.pack(b"UDK1", *pair), exec_anomalous_uniscreen_desks_load, "Desks")
+    if views_profile is not None and library is not None and library != views:
+        exec_anomalous_uniscreen_profile_write(
+            views_profile, views, views_struct.pack(b"UVW1", *library), exec_anomalous_uniscreen_views_load, "Views")
 
 
 def exec_anomalous_uniscreen_profile_write(path, seed, payload, load, name):
@@ -278,10 +353,10 @@ def exec_anomalous_uniscreen_profile_write(path, seed, payload, load, name):
 
 @contextmanager
 def exec_anomalous_uniscreen_queue_boot(fd, interactive=False, *, wake=None, canvas_profile=None,
-                                       desks_profile=None):
-    if (canvas_profile is not None and desks_profile is not None
-            and canvas_profile.resolve() == desks_profile.resolve()):
-        raise ValueError("Canvas and Desks require distinct profile paths")
+                                       desks_profile=None, views_profile=None):
+    paths = [path.resolve() for path in (canvas_profile, desks_profile, views_profile) if path is not None]
+    if len(set(paths)) != len(paths):
+        raise ValueError("Canvas, Desks and Views require distinct profile paths")
     devices = descriptors = ()
     if fd is not None:
         devices = ("-object", f"memory-backend-file,id=scene,mem-path=/proc/self/fd/{fd},"
@@ -294,7 +369,7 @@ def exec_anomalous_uniscreen_queue_boot(fd, interactive=False, *, wake=None, can
                     "-fw_cfg", "name=opt/anomalous/uniscreen-wake,string=com2")
         descriptors += (wake.fileno(),)
     with ExitStack() as stack:
-        canvas = desks = None
+        canvas = desks = views = None
         seeds = {}
         if canvas_profile is not None:
             canvas = exec_anomalous_uniscreen_canvas_load(canvas_profile)
@@ -303,6 +378,10 @@ def exec_anomalous_uniscreen_queue_boot(fd, interactive=False, *, wake=None, can
             desks = exec_anomalous_uniscreen_desks_load(desks_profile)
             if desks is not None:
                 seeds["desks"] = desks_struct.pack(b"UDK1", *desks)
+        if views_profile is not None:
+            views = exec_anomalous_uniscreen_views_load(views_profile)
+            if views is not None:
+                seeds["views"] = views_struct.pack(b"UVW1", *views)
         for name, payload in seeds.items():
             source = os.memfd_create(name, os.MFD_CLOEXEC | os.MFD_ALLOW_SEALING)
             stack.callback(os.close, source)
@@ -315,8 +394,9 @@ def exec_anomalous_uniscreen_queue_boot(fd, interactive=False, *, wake=None, can
         with uniscreen.boot(image, *devices, pass_fds=descriptors,
                              display="gtk" if interactive else "none") as vm:
             yield vm
-            if vm.process.poll() == 0 and (canvas_profile is not None or desks_profile is not None):
-                exec_anomalous_uniscreen_profiles_save(canvas_profile, canvas, vm.log, desks_profile, desks)
+            if vm.process.poll() == 0 and paths:
+                exec_anomalous_uniscreen_profiles_save(
+                    canvas_profile, canvas, vm.log, desks_profile, desks, views_profile, views)
 
 
 @contextmanager
@@ -367,7 +447,9 @@ def exec_anomalous_uniscreen_queue_desktop(vm, source, cpu, queue):
                     path = {bytes(4): "radeon", sdma_tag: "sdm1", sdma_va_tag: "sdm2"}[tag]
             if name == "at-loss":
                 path = "tide-" + path
-            mask = bytes(pixels[(y * 1024 + x) * 3] >= 128
+            # Keep the ink mask stable over both card outlines on the brighter Tide field.
+            threshold = 133 if name == "at-loss" else 128
+            mask = bytes(pixels[(y * 1024 + x) * 3] >= threshold
                          for left, top, right, bottom in display_regions
                          for y in range(top, bottom) for x in range(left, right))
             if sha256(mask).hexdigest() != display_paths[path]:
@@ -836,10 +918,149 @@ def exec_anomalous_uniscreen_desks_check(queue=None, wake=None):
     print("Desk resize, cancelled drag, undo, redo, shell relaunch, cold boot and held split passed")
 
 
+def exec_anomalous_uniscreen_views_check(queue=None, wake=None):
+    def close(vm):
+        vm.command("quit")
+        if vm.process.wait(timeout=10) != 0:
+            raise RuntimeError("QEMU did not close cleanly")
+
+    def keys(vm, *codes):
+        for key in codes:
+            vm.key(key)
+
+    def recall(vm, label):
+        keys(vm, "r", *"atlas", "spc", "2")
+        vm.screen(label + "-search", uniscreen.reactor_result)
+        vm.key("ret")
+        pixels = vm.screen(label, (113, 221, 0xBDBAB6), uniscreen.session_caption, quiet=True)
+        latest = exec_anomalous_uniscreen_profiles_latest(vm.log)[1]
+        if not latest or latest[:2] != mixed:
+            raise RuntimeError(f"{label} did not recall the mixed pair")
+        return pixels
+
+    # A saved Workspace initially holds Geometry and Session. Replace it
+    # with Pointer and Session, then restore the live desk to its default.
+    left = 62 | 195 << 10 | 430 << 20 | 398 << 30 | 1 << 42
+    right = 532 | 195 << 10 | 430 << 20 | 398 << 30
+    mixed = (left | 2 << 40, right)
+    atlas = 1 | 20 << 6 | 12 << 12 | 1 << 18 | 19 << 24
+    atlas_two = atlas | 27 << 30 | 31 << 36
+    # Seed an Input child named Lab and an independent Workspace project
+    # named Core. Neither may change when the Workspace child is replaced.
+    lab = 12 | 1 << 6 | 2 << 12
+    core = 3 | 15 << 6 | 18 << 12 | 5 << 18
+    inputs = (left | 2 << 40 | 3 << 42, right, lab, 0)
+    project = (left, right, core, 0)
+    empty = (0,) * 4
+    siblings = empty + inputs + empty + project + empty
+    seed = views_struct.pack(b"UVW1", *empty, *siblings)
+    expected = (*mixed, atlas_two, 0) + siblings
+    applied = "workspace.views_applied"
+    with tempfile.TemporaryDirectory(prefix="uniscreen-views-") as directory:
+        path = Path(directory) / "Views"
+        path.write_bytes(seed)
+        fd = queue[1] if queue else None
+        with exec_anomalous_uniscreen_queue_boot(fd, wake=wake, views_profile=path) as vm:
+            vm.frame()
+            keys(vm, "r", "right", "down", "down", "down", "ret", *"atlas", "ret", "esc")
+            if exec_anomalous_uniscreen_views_latest(vm.log) != (left, right, atlas, 0) + siblings:
+                raise RuntimeError("saved view did not capture the original desk")
+            keys(vm, "r", *"poi", "ret", "r", *"atlas")
+            vm.key("ctrl", "ret", frames=2)
+            keys(vm, "spc", "2")
+            vm.screen("views-draft", quiet=True)
+            if vm.log.read_text().count(applied) != 1:
+                raise RuntimeError("draft changed the published library")
+            if queue:
+                completed = vm.count
+                vm.wait('"event":"workspace.queue_complete"', completed)
+                with exec_anomalous_uniscreen_queue_renderer_pause(queue[0]):
+                    vm.key("ret")
+                    vm.wait('"event":"workspace.queue_retired"')
+                exec_anomalous_uniscreen_queue_late_reply(fd, completed)
+            else:
+                vm.key("ret")
+            keys(vm, "esc", "r", "right", "down", "ret")
+            if exec_anomalous_uniscreen_views_latest(vm.log) != expected or path.read_bytes() != seed:
+                raise RuntimeError("replacement lost the mixed view or wrote before clean close")
+            vm.key("q", frames=0)
+            vm.wait('"resources_restored":true')
+            vm.wait("bootstrap_shell.prompt")
+            for key in "desktop":
+                vm.key(key, frames=0)
+            vm.key("ret")
+            vm.wait('"kind":"desktop","status":"ok"')
+            first = recall(vm, "views-relaunched")
+            if vm.log.read_text().count(applied) != 2:
+                raise RuntimeError("replay, restore or recall changed the view library")
+            close(vm)
+        if exec_anomalous_uniscreen_views_load(path) != expected:
+            raise RuntimeError("clean close lost the named view")
+        before = path.stat()
+        with exec_anomalous_uniscreen_queue_boot(None, views_profile=path) as vm:
+            vm.frame()
+            if recall(vm, "views-restored") != first:
+                raise RuntimeError("cold boot changed the recalled composition")
+            # The named project is itself a destination. Its child may
+            # select a different instrument without changing either name.
+            for key, label, pair in (("0", "project", project[:2]), ("1", "child", mixed)):
+                vm.key("ctrl", key, frames=7)
+                vm.screen("views-" + label, quiet=True)
+                if exec_anomalous_uniscreen_profiles_latest(vm.log)[1][:2] != pair:
+                    raise RuntimeError(f"workbench {label} restored the wrong composition")
+            if applied in vm.log.read_text():
+                raise RuntimeError("recall emitted a view edit")
+            close(vm)
+        if not os.path.samestat(before, path.stat()):
+            raise RuntimeError("recall replaced the saved library")
+
+        with exec_anomalous_uniscreen_queue_boot(None, views_profile=path) as vm:
+            vm.frame()
+            # Save the default layout as a second child. Cancel removal
+            # once, then verify compaction and preservation of both owners.
+            keys(vm, "r", "right", *("down",) * 4, "ret", *"art", "ret", "esc")
+            art = (left, right, 1 | 18 << 6 | 20 << 12, 0)
+            both = expected[:4] + art + expected[8:]
+            if exec_anomalous_uniscreen_views_latest(vm.log) != both:
+                raise RuntimeError("saving the second child disturbed another slot")
+            vm.key("ctrl", "1", frames=7)
+            vm.key("ctrl", "2", frames=7)
+            if exec_anomalous_uniscreen_profiles_latest(vm.log)[1][:2] != art[:2]:
+                raise RuntimeError("second child did not restore the original instruments")
+            for answer in ("esc", "y"):
+                keys(vm, "r", *"core", "spc", *"atlas")
+                vm.key("ctrl", "ret", frames=2)
+                keys(vm, "delete", answer, "esc")
+                remaining = both if answer == "esc" else art + siblings
+                if exec_anomalous_uniscreen_views_latest(vm.log) != remaining:
+                    raise RuntimeError(f"unexpected collection after removal choice {answer}")
+            if vm.log.read_text().count(applied) != 2:
+                raise RuntimeError("navigation or cancelled removal edited the library")
+            close(vm)
+        if exec_anomalous_uniscreen_views_load(path) != art + siblings:
+            raise RuntimeError("deleting the first child failed to promote its sibling")
+    print("Reactor save, replace, relaunch, cold boot, workbench navigation and removal passed")
+
+
+# The guest owns guide contents. A host launch can request one fixed
+# function key, never a path, a command or a sequence of text input.
+tutor_keys = {"library": "f1", "card-settings": "f2", "display": "f3",
+              "shortcuts": "f4", "workbench": "f5"}
+
+
+def exec_anomalous_uniscreen_queue_run(vm, tutor):
+    if tutor is not None:
+        key = tutor_keys[tutor]
+        vm.frame()
+        vm.key(key)
+    return vm.process.wait()
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("mode", choices=("run", "smoke", "reference", "guest-check", "canvas-check", "desks-check"),
-                        help="open GTK, test Radeon or Mesa, or check the guest, Canvas or Desks profile")
+    parser.add_argument("mode", choices=("run", "smoke", "reference", "guest-check",
+                                         "canvas-check", "desks-check", "views-check"),
+                        help="open GTK, test Radeon or Mesa, or check the guest, Canvas, Desks or Views")
     parser.add_argument("binary", type=Path, nargs="?", help="path to the Linux Vesper Radeon queue-host (omit for a CPU run)")
     required = parser.add_mutually_exclusive_group()
     required.add_argument("--require-sdma", action="store_true",
@@ -853,7 +1074,15 @@ def main():
                              "omit the renderer binary for CPU)")
     parser.add_argument("--desks-profile", type=Path, metavar="PATH",
                         help="restore both card arrangements and save committed edits on clean close (run only)")
+    parser.add_argument("--views-profile", type=Path, metavar="PATH",
+                        help="restore named Reactor views and save confirmed edits on clean close (run only)")
+    parser.add_argument("--tutor", choices=tutor_keys,
+                        help="open one Tutor guide after the desktop presents its first frame (run only)")
     args = parser.parse_args()
+    if args.tutor is not None and args.mode != "run":
+        parser.error("--tutor requires run")
+    if args.views_profile is not None and args.mode != "run":
+        parser.error("--views-profile requires run")
     if args.desks_profile is not None and args.mode != "run":
         parser.error("--desks-profile requires run")
     if args.canvas_profile is not None and args.mode != "run":
@@ -865,7 +1094,8 @@ def main():
             parser.error("guest-check takes no renderer or options")
         exec_anomalous_uniscreen_queue_guest_check()
         return 0
-    profile_check = {"desks-check": exec_anomalous_uniscreen_desks_check,
+    profile_check = {"views-check": exec_anomalous_uniscreen_views_check,
+                     "desks-check": exec_anomalous_uniscreen_desks_check,
                      "canvas-check": exec_anomalous_uniscreen_canvas_check}.get(args.mode)
     if profile_check and not args.binary:
         if args.require_sdma or args.require_sdma_va or args.timer_only:
@@ -877,8 +1107,8 @@ def main():
             print("Close the QEMU window to stop. The guest is using its CPU renderer.", flush=True)
             with exec_anomalous_uniscreen_queue_boot(
                     None, interactive=True, canvas_profile=args.canvas_profile,
-                    desks_profile=args.desks_profile) as vm:
-                return vm.process.wait()
+                    desks_profile=args.desks_profile, views_profile=args.views_profile) as vm:
+                return exec_anomalous_uniscreen_queue_run(vm, args.tutor)
         parser.error("a queue-host binary is required")
     with exec_anomalous_uniscreen_queue_session(
             args.binary, args.mode, timer_only=args.timer_only) as (queue, wake):
@@ -895,8 +1125,8 @@ def main():
                   flush=True)
             with exec_anomalous_uniscreen_queue_boot(
                     fd, interactive=True, wake=wake, canvas_profile=args.canvas_profile,
-                    desks_profile=args.desks_profile) as vm:
-                return vm.process.wait()
+                    desks_profile=args.desks_profile, views_profile=args.views_profile) as vm:
+                return exec_anomalous_uniscreen_queue_run(vm, args.tutor)
         cpu = {}
         with uniscreen.boot(image) as vm:
             exec_anomalous_uniscreen_queue_check(vm, "cpu", cpu)
