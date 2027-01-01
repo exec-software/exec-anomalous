@@ -64,6 +64,7 @@ mod owned_workspace;
 mod owned_workspace_cpu;
 mod pcie_smoke;
 mod program_manifest;
+mod rtc_smoke;
 mod shared_veil_smoke;
 mod source_execute_artifact;
 mod source_execute_smoke;
@@ -3434,6 +3435,12 @@ fn run() -> Result<(), String> {
             build_and_inspect_normal_image()?;
             let image = build_image(&["interrupt_test"])?;
             run_qemu_interrupt_smoke(&image)
+        }
+        Some("rtc-smoke") => {
+            reject_extra_arguments(arguments)?;
+            build_and_inspect_normal_image()?;
+            let image = build_image(&["rtc_test"])?;
+            rtc_smoke::run(&image)
         }
         Some("timebase-smoke") => {
             reject_extra_arguments(arguments)?;
@@ -7030,6 +7037,9 @@ fn inspect_normal_feature_exclusion(
         "platform.tsc.",
         "opt/anomalous/timebase",
         "q35-hpet-v1",
+        "platform.rtc.",
+        "opt/anomalous/rtc",
+        "q35-rtc-v1",
         "opt/anomalous/apic",
         "q35-timer-v1",
     ] {
@@ -16937,6 +16947,7 @@ Usage:\n\
   cargo xtask verify-memory-transcript LOG KERNEL_ELF [SECOND_LOG] verify captured memory proof; optional 96M then 320M pair\n\
   cargo xtask memory-smoke prove bounded memory ownership at two RAM sizes\n\
   cargo xtask interrupt-smoke prove bounded IRQ, time, input, and loss delivery\n\
+  cargo xtask rtc-smoke verify fixed q35 calendar samples and refused access\n\
   cargo xtask timebase-smoke observe a temporary HPET calibration with PIT delivery\n\
   cargo xtask apic-routing-smoke verify the q35 PIT transfer and PIC restoration\n\
   cargo xtask platform-probe-smoke report ACPI topology and PCI devices read-only\n\

@@ -391,6 +391,8 @@ pub fn report(serial: &mut impl Write) {
         report_apic(serial);
         #[cfg(feature = "timebase")]
         super::clock::report_calibration(serial);
+        #[cfg(feature = "rtc_test")]
+        super::rtc::report(serial);
     });
     #[cfg(feature = "apic_routing")]
     match apic::exercise() {

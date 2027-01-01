@@ -676,10 +676,13 @@ mod pcie;
 #[cfg(any(
     test,
     feature = "timebase",
+    feature = "rtc_test",
     feature = "dma_recovery_test",
     feature = "apic_routing"
 ))]
 mod platform_permit;
+#[cfg(any(test, feature = "rtc_test"))]
+mod rtc;
 
 // Feature-only consumer of the firmware and device descriptions.
 #[cfg(all(feature = "platform_probe", not(test)))]
