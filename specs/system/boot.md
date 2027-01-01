@@ -107,14 +107,20 @@ copies all descriptors into kernel-owned fixed storage. Only kind 1 with exactly
 the enabled volatile attribute may contribute frames; every other enabled kind
 blocks overlaps during normalization.
 
-Framebuffer presence is similarly a publication contract rather than a hint.
-The kernel independently rejects advertised invalid geometry, extent, color
-channels that exceed the declared bit depth or overlap one another,
-identity-map bounds, or overlap with low and kernel memory. A safely validated
-packed-pixel aperture carries a human-visible memory-failure surface; otherwise
-the rejection remains attributable over COM1 and VGA text. This keeps the
-machine and human failure projections aligned without trusting an invalid
-framebuffer address.
+The kernel checks the complete pitched framebuffer extent, geometry,
+nonoverlapping color channels, identity-map bounds, low memory and kernel
+extent. Both diagnostic output and normal use also require a validated
+copy of the memory map. A PCI window may be absent from the map or
+described as plain reserved memory (kind 2, attributes 1). Any other
+enabled nonempty descriptor overlapping even one byte of the framebuffer
+forces rejection, including when another entry labels that range reserved.
+See [ADR 0411](../../docs/adr/0411-exclude-system-memory-before-framebuffer-output.md).
+
+Memory rejection first reports the fatal reason on COM1. The kernel uses
+the fixed VGA text fallback when the advertised framebuffer cannot be
+trusted. After the diagnostic draw routine returns, `boot.memory.diagnostic`
+identifies the attempted surface as `vga_text` or `framebuffer`. A graphics
+mode can hide VGA text, so the serial record remains authoritative.
 
 All referenced bootstrap memory must fit inside the first four GiB identity
 map. New fields append to the structure, the size field gates access, and

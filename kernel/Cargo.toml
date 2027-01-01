@@ -28,14 +28,15 @@ interrupt_test = ["smoke_test"]
 # A read-only ACPI and PCI report (ADRs 0390, 0391). Sizing writes PCI
 # configuration state, so the normal image never carries this.
 platform_probe = ["smoke_test"]
-# ADR 0400. Opt-in QEMU-only receive-engine proof, with a second empty HBA.
+# ADRs 0400 and 0401. QEMU-only secondary HBA, empty or with a disposable disk.
 dma_recovery_test = ["platform_probe"]
-# Turn on the IOAPIC routing that ADR 0392 qualifies (ADRs 0390, 0391). When
-# the firmware reports a usable IOAPIC and local APIC, this replaces the
-# 8259's delivery of IRQ0 and IRQ1 with IOAPIC redirection entries. The 8259
-# pair stays programmed and masked on the lines it no longer owns.
+# ADR 0403. Transfer the PIT on a spare vector during an isolated q35
+# test, verify LAPIC service, and restore the PIC before boot continues.
 apic_routing = ["platform_probe"]
 timebase = ["platform_probe"]
+# ADR 0405. Opt-in QEMU calendar observation only.
+rtc_test = ["platform_probe"]
+radeon_owner_test = ["platform_probe"]
 scheduler_test = ["smoke_test"]
 dispatcher_test = ["scheduler_test"]
 owned_dispatcher_test = ["dispatcher_test"]

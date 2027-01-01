@@ -1,10 +1,8 @@
 # ADR 0392 — Program interrupt routing through the APIC
 
-Accepted for the enable step; gated behind `feature = "apic_routing"`. The
-register logic and its read-only report are qualified against q35 (QEMU 8.2.2),
-and the enable step compiles for `x86_64-unknown-none` and passes its host
-fixtures; the enable path has not yet been run against real firmware or in the
-boot path, and is therefore gated as described below.
+Superseded by [ADR 0403](0403-verify-the-pit-route-before-retiring-the-pic.md).
+The historical selector, interrupt-base, polarity and enablement claims
+below were incorrect. Use the later decision and boot checks for routing.
 
 ## Context
 

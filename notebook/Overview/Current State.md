@@ -13,21 +13,38 @@ domain: foundations
 ## Device support
 
 The [driver inventory](../Development/2026-12-30%20Driver%20Inventory.md)
-separates kernel discovery from active drivers. The q35 diagnostic reports
-ACPI and PCI topology, APIC identity and proposed routes, HPET capabilities,
-AHCI port links and modern Virtio register descriptions. See
-[ADR 0397](../../docs/adr/0397-probe-storage-and-virtio-without-activation.md)
-and [ADR 0398](../../docs/adr/0398-read-hpet-capabilities-before-calibration.md).
+records the QEMU q35 checks and their limits. The discovery image reports
+ACPI and PCI topology, I/O APIC identity and route plans,
+[AHCI links and Virtio register descriptions](../../docs/adr/0397-probe-storage-and-virtio-without-activation.md)
+and [HPET capabilities](../../docs/adr/0398-read-hpet-capabilities-before-calibration.md).
+It cross-checks [PCIe configuration and MSI-X extents](../../docs/adr/0402-read-pcie-resources-without-resizing.md)
+through ECAM. Resizable BAR decoding has host fixtures only. Discovery
+leaves interrupt tables, BAR sizes and device queues unchanged.
 
-A separate [DMA diagnostic](../../docs/adr/0400-fence-dma-ownership-through-ahci-recovery.md)
-on q35 exercises one receive frame on a second empty ICH9. Withholding stop
-confirmation keeps the frame charged and unavailable to the CPU. An observed
-stop, restored address and verified scrub allow reuse. An inconclusive final
-stop leaves the frame bound until reboot.
+Separate boot images require explicit host opt-in before they can run
+the following operations.
 
-Ordinary boots still use the PIT and PIC. The private ATA PIO fixture remains
-the native durable-document path. No AHCI commands, Virtio queues, general
-storage capability or production driver service have been qualified here.
+- On a second ICH9, [receive-engine recovery](../../docs/adr/0400-fence-dma-ownership-through-ahci-recovery.md)
+  keeps a frame bound until a stop and detachment are confirmed. The
+  [command test](../../docs/adr/0401-verify-one-ahci-sector-on-a-disposable-disk.md)
+  identifies a disposable disk and verifies one sector at LBA 7. Missing
+  read completion leaves the page bound until VM exit, without a retry.
+- The [PIT handoff](../../docs/adr/0403-verify-the-pit-route-before-retiring-the-pic.md)
+  verifies at least eight timer interrupts through I/O APIC pin 2, then
+  at least three through the restored PIC. Keyboard routing stays on the PIC.
+- The [TSC measurement](../../docs/adr/0404-measure-tsc-against-an-idle-q35-hpet.md)
+  uses three samples against an idle HPET and verifies restoration. The
+  [RTC diagnostic](../../docs/adr/0405-read-a-stable-q35-rtc-without-changing-time.md)
+  checks two matching calendar samples, including battery status, using
+  the century register named by firmware.
+- The [Radeon owner proof](../../docs/adr/0406-hold-radeon-apertures-through-recovery.md)
+  exercises the freestanding Ny resize policy against a simulated device
+  in q35. On uncertain completion the PCI owner holds both BAR0 extents.
+
+Ordinary boots keep PIT delivery through the PIC. The private ATA PIO
+fixture remains the native durable-document path. These checks offer no
+application access to device registers, DMA, storage or clock controls.
+Virtio queues, general block I/O and physical hardware remain unqualified.
 
 ## Native application milestone
 
@@ -2964,15 +2981,15 @@ its fail-closed handoff boundary.
 The kernel does not yet have a heap or general-purpose allocator, production
 scheduler, general user address spaces, process isolation, general IPC,
 filesystem, package manager, or secure user shell. It has no general task/circle
-runtime or production vessel supervisor. It also has no ACPI/APIC topology,
-SMP interrupt routing, calibrated or wall-clock time, deadlines, general
-preemption policy,
-or user-space device/input model. Outside fixed test features, Rust code
-executes with kernel privilege and exceptions are fatal rather than recoverable.
-NMI remains masked, and the fixed exception and scheduler privilege stacks have
-no guard pages. The legacy interrupt backend, provisional keyboard layout, and
-bootstrap interpreter are bring-up aids, not production platform support, a
-full input stack, or Canticle. The boot image is integrity-checked but not
+runtime or production vessel supervisor. The q35 diagnostics above leave
+ordinary boots without general ACPI-based interrupt routing, SMP interrupt
+delivery, a calibrated system clock, trusted wall time, TSC deadlines,
+general preemption policy or a user-space device/input model. Outside
+fixed test features, Rust code executes with kernel privilege and exceptions
+are fatal rather than recoverable. Threshold requests NMI masking. The fixed
+exception and scheduler privilege stacks have no guard pages. The legacy
+interrupt backend, provisional keyboard layout and bootstrap interpreter
+remain bring-up aids. The boot image is integrity-checked but not
 cryptographically verified.
 
 The accepted host session and router models are not production kernel paths.

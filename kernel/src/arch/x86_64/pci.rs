@@ -13,6 +13,9 @@
 //! No consumer exists yet; ADR 0390 establishes the mechanism ahead of the
 //! mapping, DMA and interrupt-routing boundaries that a driver also needs.
 #![allow(dead_code)]
+// ADR 0406. A separate resource ledger. No device backend is installed.
+#[cfg(any(test, feature = "platform_probe"))]
+pub(super) mod aperture;
 
 /// A fully formed, aligned configuration address carries this enable bit.
 pub(super) const selector: u32 = 0x8000_0000;

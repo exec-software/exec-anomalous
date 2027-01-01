@@ -14,8 +14,6 @@ use crate::input::{
 use super::{descriptors, idt};
 
 #[cfg(all(feature = "apic_routing", not(test)))]
-use super::acpi;
-#[cfg(all(feature = "apic_routing", not(test)))]
 use super::apic;
 
 const pic_master_command_port: u16 = 0x20;
@@ -318,6 +316,8 @@ impl ps2_ports for hardware_ps2_ports {
 }
 
 static initialization: AtomicU8 = AtomicU8::new(initialization_uninitialized);
+#[cfg(all(feature = "apic_routing", not(test)))]
+static pic_timer_completions: AtomicU64 = AtomicU64::new(0);
 static master_mask: AtomicU8 = AtomicU8::new(pic_all_masked);
 static slave_mask: AtomicU8 = AtomicU8::new(pic_all_masked);
 static ps2_configured: AtomicBool = AtomicBool::new(false);
@@ -388,48 +388,6 @@ const interrupt_stubs: [unsafe extern "C" fn(); pic_vector_count] = [
     x86_64_interrupt_stub_46,
     x86_64_interrupt_stub_47,
 ];
-
-/// Read the MADT and construct the interrupt topology from firmware. Returns
-/// `None` when the firmware provides no MADT or the tables cannot be read,
-/// which is the normal fall-off to the PIC-only path. The caller runs with
-/// interrupts disabled, so the configuration access is exclusive.
-#[cfg(all(feature = "apic_routing", not(test)))]
-fn read_interrupt_topology() -> Option<acpi::interrupt_topology> {
-    let mut read = acpi::physical_reader();
-    let anchor = acpi::find_anchor(&mut read).ok()?;
-    let mut madt = None;
-    let walked = acpi::tables(&mut read, &anchor, |table| {
-        if table.signature == *b"APIC" {
-            madt = Some(*table);
-        }
-    });
-    if walked.is_err() {
-        return None;
-    }
-    let table = madt?;
-    acpi::interrupt_topology(&mut read, &table).ok()
-}
-
-/// Attempt to move IRQ0 and IRQ1 from the 8259 pair to the IOAPIC, if firmware
-/// described a usable local APIC and IOAPIC.
-/// On success the two lines are delivered through the IOAPIC's redirection
-/// table instead of — and masked on — the 8259 pair. The 8259 remains fully
-/// programmed: the mask bits that cover the routed lines are set, so the pair
-/// stays silent on those sources without losing the rest of its state.
-///
-/// On failure the caller falls through to the PIC-only path, which is the
-/// behavior this record had before routing existed. Routing is all-or-nothing
-/// per call: a register that refuses to read or write aborts the step and
-/// leaves every IOAPIC entry masked, because a half-applied redirection whose
-/// vector matches the IDT is a spurious-interrupt trap, not a graceful
-/// degradation.
-#[cfg(all(feature = "apic_routing", not(test)))]
-fn route_legacy_lines(topology: acpi::interrupt_topology) -> bool {
-    match apic::apply_routing(&topology) {
-        Ok(count) => count == apic::routed_lines,
-        Err(_) => false,
-    }
-}
 
 /// Probe for a TSC+HPET timebase and arm the TSC deadline timer as the
 /// periodic interrupt source. When this succeeds, the PIT's IRQ0 line is
@@ -534,6 +492,14 @@ pub fn initialize_external_interrupts() -> Result<external_interrupt_state, exte
         }
     }
 
+    #[cfg(all(feature = "apic_routing", not(test)))]
+    // SAFETY: Only the BSP writes the one-shot diagnostic IDT with IF clear
+    // and NMI masked. Its resident spurious handler does not acknowledge.
+    if !unsafe { apic::install_spurious() } {
+        mask_all_pic_lines();
+        initialization.store(initialization_failed, Ordering::Release);
+        return Err(external_interrupt_error::gate_installation_failed);
+    }
     initialize_pic();
     initialize_pit();
     let input_status = initialize_ps2();
@@ -550,22 +516,8 @@ pub fn initialize_external_interrupts() -> Result<external_interrupt_state, exte
     ps2_configured.store(input_status.available(), Ordering::Release);
     input_available.store(input_status.available(), Ordering::Release);
 
-    // When the firmware describes a usable local APIC and IOAPIC, move IRQ0
-    // and IRQ1 to the IOAPIC and mask them on the 8259 pair so they cannot
-    // fire through both paths. The IOAPIC entries are written masked, so the
-    // PIC lines stay silent regardless of which wins; the caller unmasks the
-    // IOAPIC entry by entry when a handler is ready to receive it. If routing
-    // is not compiled in or the firmware has no IOAPIC, this is the PIC-only
-    // path this function had before.
-    #[cfg(all(feature = "apic_routing", not(test)))]
-    let routed = read_interrupt_topology().is_some_and(route_legacy_lines);
-    #[cfg(all(feature = "apic_routing", not(test)))]
-    if routed {
-        let routed_master_mask = selected_master_mask | pic_timer_mask | pic_keyboard_mask;
-        write_master_mask(routed_master_mask);
-        master_mask.store(routed_master_mask, Ordering::Release);
-    }
-
+    // A route plan never masks live PIC sources. The separate diagnostic
+    // transfers one pin only after both controllers have been verified.
     // ADR 0398 qualifies the HPET identity and period only. The probe
     // keeps the PIT until a running reference and deadline route are owned.
     #[cfg(all(feature = "timebase", not(test)))]
@@ -1492,6 +1444,8 @@ unsafe extern "C" fn x86_64_interrupt_dispatch(
             // of a PIC EOI. When the timebase feature is not compiled in, or
             // the probe failed, fall through to the PIC EOI.
             unsafe { handle_timer_end_of_interrupt() };
+            #[cfg(all(feature = "apic_routing", not(test)))]
+            increment_saturating(&pic_timer_completions);
             #[cfg(all(
                 any(
                     feature = "scheduler_test",
@@ -1533,6 +1487,8 @@ unsafe extern "C" fn x86_64_interrupt_dispatch(
             pointer::interrupt(irq);
             acknowledge(interrupt_acknowledgement::slave_then_master);
         }
+        #[cfg(all(feature = "apic_routing", not(test)))]
+        5 if apic::acknowledge() => {}
         7 => {
             let in_service = read_pic_in_service(pic_master_command_port);
             let acknowledgement = acknowledgement_for(irq, in_service);
@@ -3181,4 +3137,58 @@ pub(super) fn restrict_to_interactive_input() -> bool {
     master_mask.load(Ordering::Acquire) == mask
         && slave_mask.load(Ordering::Acquire) == pic_all_masked
         && !interrupts_enabled()
+}
+
+/// Transfer source delivery for one diagnostic interval. Restore the original
+/// masks only after the APIC route has been retired with IF clear.
+#[cfg(all(feature = "apic_routing", not(test)))]
+pub(super) fn test_timer_transfer(
+    operation: impl FnOnce() -> Result<(), &'static str>,
+) -> Result<(), &'static str> {
+    if !interrupts_enabled() || initialization.load(Ordering::Acquire) != initialization_ready {
+        return Err("inactive");
+    }
+    disable_interrupts();
+    let saved = master_mask.load(Ordering::Acquire);
+    if saved & pic_timer_mask != 0
+        || slave_mask.load(Ordering::Acquire) != pic_all_masked
+        || read_port(pic_master_data_port) != saved
+        || read_port(pic_slave_data_port) != pic_all_masked
+    {
+        if !enable_external_interrupts() {
+            interrupt_fatal(interrupt_fatal_reason::source_not_armed);
+        }
+        return Err("pic_profile");
+    }
+    write_master_mask(pic_all_masked);
+    let result = if read_port(pic_master_data_port) == pic_all_masked {
+        operation()
+    } else {
+        Err("pic_mask")
+    };
+    if interrupts_enabled()
+        || matches!(
+            result,
+            Err("route_restore" | "selector_restore" | "unmap_failed")
+        )
+    {
+        interrupt_fatal(interrupt_fatal_reason::source_not_armed);
+    }
+    write_master_mask(saved);
+    if read_port(pic_master_data_port) != saved || !enable_external_interrupts() {
+        interrupt_fatal(interrupt_fatal_reason::source_not_armed);
+    }
+    // A restored mask alone cannot demonstrate working PIT delivery.
+    let before = pic_timer_completions.load(Ordering::Acquire);
+    for _ in 0..8_000_000 {
+        if pic_timer_completions
+            .load(Ordering::Acquire)
+            .saturating_sub(before)
+            >= 3
+        {
+            return result;
+        }
+        core::hint::spin_loop();
+    }
+    Err("pic_timeout")
 }

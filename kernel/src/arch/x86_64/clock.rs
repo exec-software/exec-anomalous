@@ -1,9 +1,15 @@
-//! HPET counter frequency and bounded TSC calibration (ADRs 0393 and 0398).
+//! HPET counter frequency and bounded TSC calibration (ADRs 0398 and 0404).
 //!
-//! The diagnostic image reads the capabilities register only. A measured
-//! frequency does not establish a live counter, invariant TSC or LAPIC route.
-//! The separate timebase experiment therefore keeps PIT delivery until an
-//! owner can supply that full handoff.
+//! Discovery reads capabilities only. An explicit q35 opt-in permits a
+//! temporary measurement, independent of the PIT interrupt source. A
+//! calibration sample can never arm the deadline timer.
+
+#[cfg(all(feature = "timebase", not(test)))]
+mod hardware;
+#[cfg(any(feature = "timebase", test))]
+mod measurement;
+#[cfg(all(feature = "timebase", not(test)))]
+pub(super) use hardware::report_calibration;
 
 #[cfg(feature = "timebase")]
 use core::arch::asm;
@@ -148,8 +154,17 @@ fn calibrate(
     reference: reference_clock<'_>,
     target_rate: u32,
 ) -> Result<tsc_time_source, clock_error> {
+    calibrate_window(reference, target_rate, calibration_min_advance)
+}
+
+#[cfg(any(feature = "timebase", test))]
+fn calibrate_window(
+    reference: reference_clock<'_>,
+    target_rate: u32,
+    minimum_advance: u32,
+) -> Result<tsc_time_source, clock_error> {
     let hpet_hz = hpet_frequency(reference.period_fs).ok_or(clock_error::hpet_absent)?;
-    if target_rate == 0 {
+    if target_rate == 0 || minimum_advance < calibration_min_advance {
         return Err(clock_error::tsc_unavailable);
     }
     let (start, tsc_start) = (reference.sample)();
@@ -168,7 +183,7 @@ fn calibrate(
             return Err(clock_error::hpet_stopped);
         }
         last = delta;
-        if delta < calibration_min_advance {
+        if delta < minimum_advance {
             continue;
         }
         let elapsed = tsc - tsc_start;
@@ -208,8 +223,8 @@ fn select_timebase(
 }
 
 /// ACPI describes an address, never a grant to access a running counter.
-/// No such reference or deadline route is admitted yet. Preserve PIT delivery
-/// even if the diagnostic image subsequently reports a valid HPET period.
+/// The temporary measurement is retired before the report, with no deadline
+/// route or long-lived clock authority. Always retain PIT delivery here.
 #[cfg(any(feature = "timebase", test))]
 pub(super) fn probe(target_rate: u32) -> Result<timebase, clock_error> {
     select_timebase(target_rate, None)
