@@ -107,7 +107,7 @@ Keep `./djinn run -- android-ndk-guest-smoke` for the freestanding NDK entry and
 Rust editor comparison. Use `./djinn run -- android-ndk-inspect` for the separate
 four-image process plan.
 
-[ADR 0400](../../docs/adr/0400-map-bionics-first-allocator-page.md) ·
+[ADR 0403](../../docs/adr/0403-map-bionics-first-allocator-page.md) ·
 [Run the checks](https://github.com/exec-software/exec-anomalous-tools-android-ndk/blob/57d75c0ed5ec0960343b2e6348f2020aa83cc489/README.md) ·
 [Linker measurements](../Development/2026-12-31%20Android%20Linker%20Allocator%20Page.md)
 

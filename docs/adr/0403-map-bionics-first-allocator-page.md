@@ -1,4 +1,4 @@
-# ADR 0400 — Map Bionic's first allocator page
+# ADR 0403 — Map Bionic's first allocator page
 
 - Status — Accepted for the Android 16 x86-64 fixture
 - Date — 2026-12-31

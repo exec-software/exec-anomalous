@@ -1,4 +1,4 @@
-# ADR 0401 — Inherit setup priority before feature expansion
+# ADR 0404 — Inherit setup priority before feature expansion
 
 - Status — Accepted for the host qualification tools
 - Date — 2026-12-31

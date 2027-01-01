@@ -12,7 +12,7 @@ its two thread queries. Its next instruction sequence asks the kernel
 to name that page `bionic_alloc_small_objects`. The guest holds the
 naming request and retires the caller.
 
-[Decision](../../docs/adr/0400-map-bionics-first-allocator-page.md) ·
+[Decision](../../docs/adr/0403-map-bionics-first-allocator-page.md) ·
 [Previous launch](2026-12-30%20Android%20Linker%20Thread%20Queries.md) ·
 [Fixture guide](https://github.com/exec-software/exec-anomalous-tools-android-ndk/blob/57d75c0ed5ec0960343b2e6348f2020aa83cc489/README.md) ·
 [Source](https://github.com/exec-software/exec-anomalous/commit/6981b775f0c05dd33d36bd9f21f329a6c786292e)

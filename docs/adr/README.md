@@ -392,8 +392,11 @@ Anomalous. [ADR 0000](0000-adr-process.md) defines the process and statuses.
 - [0388 — Remember the applied Uniscreen Canvas](0388-remember-the-applied-uniscreen-canvas.md) — Retain one verified desktop choice across service relaunches and optionally across QEMU boots.
 - [0389 — Check live desktop boot records before replay](0389-check-live-desktop-boot-records-before-replay.md) — Check live network reports and preserve the separate Ny archive replay path.
 - [0399 — Pass explicit inputs to Darwin main](0399-pass-explicit-inputs-to-darwin-main.md) — Construct argument and environment vectors for a returning C client and verify its launch file on replay.
-- [0400 — Map Bionic's first allocator page](0400-map-bionics-first-allocator-page.md) — Keep the guarded stack and earlier allocations live through a fourth mapping.
-- [0401 — Inherit setup priority before feature expansion](0401-inherit-setup-priority-before-feature-expansion.md) — Match raw mixed requests to setup through native and ELF profile selection.
+- [0400 — Restore both Uniscreen desks after presentation](0400-restore-two-uniscreen-desks.md) — Restore committed card, instrument and split choices as one validated pair.
+- [0401 — Browse applications on Uniscreen](0401-browse-applications-on-uniscreen.md) — Browse shipped layouts, session choices and tools by application in Reactor.
+- [0402 — Separate Reactor navigation from placement](0402-separate-reactor-navigation-from-placement.md) — Browse applications and live desks, recall named session views and use each widget's outline for drawing and input.
+- [0403 — Map Bionic's first allocator page](0403-map-bionics-first-allocator-page.md) — Keep the guarded stack and earlier allocations live through a fourth mapping.
+- [0404 — Inherit setup priority before feature expansion](0404-inherit-setup-priority-before-feature-expansion.md) — Match raw mixed requests to setup through native and ELF profile selection.
 
 ### Decision numbers in earlier branches
 
@@ -458,3 +461,7 @@ They are 0380 through 0383 here, in the same order.
 The Darwin C process input record used 0389 on its review branch. It is
 0399 here to keep the desktop replay record and the intervening platform
 records distinct.
+
+The Android allocator page and mixed setup records used 0400 and 0401
+on the review branch. They are 0403 and 0404 here so the Uniscreen
+records retain their mainline numbers.

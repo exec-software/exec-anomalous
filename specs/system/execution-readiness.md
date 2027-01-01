@@ -465,7 +465,7 @@ loading, APKs and framework services remain open.
 [ADR 0279](../../docs/adr/0279-name-the-android-linker-bss.md) ·
 [ADR 0366](../../docs/adr/0366-protect-bionic-libc-globals.md) ·
 [ADR 0367](../../docs/adr/0367-recheck-bionic-thread-identity.md) ·
-[ADR 0400](../../docs/adr/0400-map-bionics-first-allocator-page.md) ·
+[ADR 0403](../../docs/adr/0403-map-bionics-first-allocator-page.md) ·
 [Reproduction](https://github.com/exec-software/exec-anomalous-tools-android-ndk/blob/57d75c0ed5ec0960343b2e6348f2020aa83cc489/README.md) ·
 [Measurements](../../notebook/Development/2026-12-31%20Android%20Linker%20Allocator%20Page.md)
 
