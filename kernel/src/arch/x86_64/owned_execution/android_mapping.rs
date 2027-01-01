@@ -1,4 +1,4 @@
-//! Thread storage, named random state and additional stacks for a suspended launch.
+//! Thread storage, named random state, guarded stacks and allocator storage for a suspended launch.
 //! A proposal records placement and identity. Only a live, prepared scheduler
 //! reply can publish it, using the same retained root and allocator.
 use super::*;
@@ -27,6 +27,7 @@ const state_start: u64 = 5 << 30;
 pub(in crate::arch::x86_64) const stack_length: u64 = 12 * page_size;
 pub(in crate::arch::x86_64) const stack_guard_length: u64 = 4 * page_size;
 const stack_start: u64 = 6 << 30;
+pub(in crate::arch::x86_64) const allocator_start: u64 = 7 << 30;
 const budget: runtime_budget = runtime_budget {
     virtual_pages: 3,
     data_pages: 3,
@@ -51,6 +52,14 @@ pub(in crate::arch::x86_64) struct bss_update {
     pub(in crate::arch::x86_64) label: [u8; 5],
 }
 
+// Bind all name transitions to the prepared reply that produced them.
+pub(in crate::arch::x86_64) struct prepared_names {
+    ticket: [u64; 4],
+    state: name::binding,
+    stack: name::stack_binding,
+    bss: Option<name::bss_binding>,
+}
+
 pub(super) struct retained {
     pub(super) proposal: proposal,
     owner: runtime_mapping<()>,
@@ -58,6 +67,7 @@ pub(super) struct retained {
     fingerprint: u64,
     state: Option<sibling>,
     stack: Option<sibling>,
+    allocator_page: Option<sibling>,
     relro_ticket: Option<[u64; 4]>,
     globals: Option<(change, globals::ticket)>,
     bss_name: Option<name::bss_binding>,
@@ -134,6 +144,10 @@ impl retained {
         self.stack.is_some()
     }
 
+    pub(super) fn has_allocator_page(&self) -> bool {
+        self.allocator_page.is_some()
+    }
+
     pub(super) fn composition<'a>(
         &'a self,
         caller: &'a staged_mapping,
@@ -145,9 +159,13 @@ impl retained {
             .ok_or(user_copy_error::owner_unavailable)?;
         // Only the newest edge authenticates the complete composed tree.
         let state_view = state.admitted()?;
-        let ((graft, anonymous), older) = match &self.stack {
-            Some(stack) => (stack.admitted()?, Some(state_view)),
-            None => (state_view, None),
+        let ((graft, anonymous), older, oldest) = match (&self.stack, &self.allocator_page) {
+            (Some(stack), Some(page)) => {
+                (page.admitted()?, Some(stack.admitted()?), Some(state_view))
+            }
+            (Some(stack), None) => (stack.admitted()?, Some(state_view), None),
+            (None, None) => (state_view, None, None),
+            (None, Some(_)) => return Err(user_copy_error::owner_unavailable),
         };
         Ok((
             graft,
@@ -157,6 +175,7 @@ impl retained {
                 primary_mapping,
                 anonymous,
                 older,
+                oldest,
             },
         ))
     }
@@ -166,6 +185,16 @@ impl retained {
             && self.proposal.caller == caller
             && self.proposal.root == root
             && self.admitted().is_ok()
+            && self.allocator_page.as_ref().is_none_or(|page| {
+                self.stack.as_ref().is_some_and(|stack| {
+                    stack.stack_name.is_some()
+                        && page.name.is_none()
+                        && page.stack_name.is_none()
+                        && page.proposal.address == allocator_start
+                        && page.proposal.requested == page_size
+                        && page.attached(self.proposal, stack.live)
+                })
+            })
             && match &self.state {
                 None => self.stack.is_none(),
                 Some(state) => {
@@ -185,8 +214,9 @@ impl retained {
 
     pub(super) fn successor(&self, call: &scheduler_call_authorization) -> bool {
         let previous = self
-            .stack
+            .allocator_page
             .as_ref()
+            .or(self.stack.as_ref())
             .or(self.state.as_ref())
             .map_or(self.proposal.correlation, |entry| {
                 entry.proposal.correlation
@@ -211,6 +241,12 @@ impl owned_execution_group<3> {
         self.android_mapping
             .as_ref()
             .is_some_and(retained::has_stack)
+    }
+
+    pub(in crate::arch::x86_64) fn has_android_allocator_page(&self) -> bool {
+        self.android_mapping
+            .as_ref()
+            .is_some_and(retained::has_allocator_page)
     }
 
     pub(in crate::arch::x86_64) fn has_android_stack_guard(&self) -> bool {
@@ -361,22 +397,21 @@ impl owned_execution_group<3> {
 
     // Validate all live names under one suspended ticket. Publish the
     // metadata only after every permission and contents check has passed.
-    pub(in crate::arch::x86_64) fn commit_android_names(
+    pub(in crate::arch::x86_64) fn prepare_android_names(
         &mut self,
-        prepared: prepared_scheduler_call_reply<'_>,
+        prepared: &prepared_scheduler_call_reply<'_>,
         fresh: [u8; name::width],
         request: Option<[u64; 2]>,
         label: [u8; name::stack_width],
         bss: Option<bss_update>,
-        before_commit: impl FnOnce(&mut Self, &prepared_scheduler_call_reply<'_>),
-    ) {
+    ) -> prepared_names {
         let call = prepared.authorization();
         let ticket = call.correlation_words();
         let span = self
             .android_guarded_span(call)
             .unwrap_or_else(|| fail("android_stack_name_span"));
         let bss_name = self.next_bss_name(call, bss);
-        let (_, checked) = self.next_android_name(&prepared, fresh);
+        let (_, checked) = self.next_android_name(prepared, fresh);
         let slot = self.android_mapping.as_mut().unwrap();
         let stack = slot.stack.as_ref().unwrap();
         let named = match (stack.stack_name, request) {
@@ -387,14 +422,51 @@ impl owned_execution_group<3> {
             _ => None,
         }
         .unwrap_or_else(|| fail("android_stack_name_transition"));
-        before_commit(self, &prepared);
+        prepared_names {
+            ticket,
+            state: checked,
+            stack: named,
+            bss: bss_name,
+        }
+    }
+
+    // All live names advance together. If present, the new page is visible
+    // only on the same scheduler transition as its checked return address.
+    #[inline(never)]
+    pub(in crate::arch::x86_64) fn commit_android_names(
+        &mut self,
+        prepared: prepared_scheduler_call_reply<'_>,
+        names: prepared_names,
+        circles: &mut circle_table,
+        page: Option<(proposal, u64)>,
+    ) {
+        if names.ticket != prepared.authorization().correlation_words() {
+            fail("android_name_ticket");
+        }
+        if let Some((staged, result)) = page {
+            crate::memory::with_frame_allocator(|allocator| {
+                let plan = self.confirmed_android_plan(allocator, circles, &prepared, staged, result);
+                let base = self.launches[0].as_ref().unwrap().mapping();
+                let slot = self.android_mapping.as_mut().unwrap();
+                if staged.address != allocator_start || staged.requested != page_size
+                    || !matches!(slot.globals, Some((change::sealed, ticket))
+                        if crate::arch::x86_64::linux_loader_reply::follows_mapping(ticket, names.ticket, 3)) {
+                    fail("android_allocator_ticket");
+                }
+                slot.publish_sibling(base, plan, staged, allocator, circles, &mut self.access);
+            }).unwrap_or_else(|e| fail(e.reason()));
+        }
         let slot = self.android_mapping.as_mut().unwrap();
         let state = slot.state.as_mut().unwrap();
         let stack = slot.stack.as_mut().unwrap();
+        let published = page.map(|_| slot.allocator_page.as_mut().unwrap());
         prepared.commit();
-        state.name = Some(checked);
-        stack.stack_name = Some(named);
-        slot.bss_name = bss_name;
+        state.name = Some(names.state);
+        stack.stack_name = Some(names.stack);
+        slot.bss_name = names.bss;
+        if let Some(entry) = published {
+            entry.committed = true;
+        }
     }
 
     // Consume the next ticket only at commit. A refused result must leave
@@ -418,9 +490,11 @@ impl owned_execution_group<3> {
     ) -> frame_accounting {
         match &self.android_mapping {
             None => initial,
-            Some(slot) if slot.proposal.before == initial && slot.stack.is_none() => {
-                slot.state.as_ref().map_or(slot.live, |state| state.live)
-            }
+            Some(slot) if slot.proposal.before == initial && !slot.has_allocator_page() => slot
+                .stack
+                .as_ref()
+                .or(slot.state.as_ref())
+                .map_or(slot.live, |entry| entry.live),
             _ => fail("android_mapping_baseline"),
         }
     }
@@ -432,6 +506,7 @@ impl owned_execution_group<3> {
         }
         let thread;
         let both;
+        let three;
         let (occupied, address, requested, limit) = match &self.android_mapping {
             None => (&[][..], start, length, budget),
             Some(slot) if slot.live == before && !slot.has_state() => {
@@ -461,6 +536,33 @@ impl owned_execution_group<3> {
                     runtime_budget {
                         virtual_pages: stack_length / page_size,
                         data_pages: stack_length / page_size,
+                        table_frames: 4,
+                    },
+                )
+            }
+            Some(slot) if !slot.has_allocator_page() => {
+                let state = slot.state.as_ref().unwrap();
+                let stack = slot.stack.as_ref().unwrap();
+                if stack.live != before
+                    || stack.stack_name.is_none()
+                    || stack.guarded_span().is_none()
+                    || slot.bss_name.is_none()
+                    || !matches!(slot.globals, Some((change::sealed, _)))
+                {
+                    fail("android_allocator_baseline");
+                }
+                three = [
+                    slot.owner.geometry(),
+                    state.owner.geometry(),
+                    stack.owner.geometry(),
+                ];
+                (
+                    &three[..],
+                    allocator_start,
+                    page_size,
+                    runtime_budget {
+                        virtual_pages: 1,
+                        data_pages: 1,
                         table_frames: 4,
                     },
                 )
@@ -613,6 +715,7 @@ impl owned_execution_group<3> {
             primary_mapping: slot.owner.mapping(),
             anonymous: stack.owner.mapping(),
             older: Some((state.graft.as_ref().unwrap(), state.owner.mapping())),
+            oldest: None,
         };
         let graft = stack.graft.as_mut().unwrap();
         // SAFETY: The prepared reply holds the inactive caller under sole-BSP
@@ -668,6 +771,7 @@ impl owned_execution_group<3> {
             fingerprint,
             state: None,
             stack: None,
+            allocator_page: None,
             relro_ticket: None,
             globals: None,
             bss_name: None,
@@ -755,9 +859,6 @@ impl owned_execution_group<3> {
         allocator: &mut frame_allocator<'_>,
         circles: &mut circle_table,
     ) {
-        // SAFETY: Restore the launch before detaching any of its live grafts.
-        // Bootstrap exclusion covers the complete reverse transition.
-        unsafe { self.restore_android_protections(allocator) };
         let slot = self.android_mapping.as_mut().unwrap();
         if !self.access.is_current()
             || interrupts::interrupts_enabled()
@@ -766,6 +867,16 @@ impl owned_execution_group<3> {
         {
             fail("android_mapping_release");
         }
+        if slot.has_allocator_page() {
+            // SAFETY: Remove only the newest edge under terminal exclusion.
+            // The two image reductions and guarded stack remain in force.
+            let base = self.launches[0].as_ref().unwrap().mapping();
+            unsafe { slot.release_latest(base, allocator, circles, &mut self.access) };
+        }
+        // SAFETY: The original three mappings are still retained. Restore
+        // the protections under the same bootstrap exclusion as withdrawal.
+        unsafe { self.restore_android_protections(allocator) };
+        let slot = self.android_mapping.as_mut().unwrap();
         let base = self.launches[0].as_ref().unwrap().mapping();
         while slot.has_state() {
             // SAFETY: The same terminal exclusion covers every detachment.
@@ -867,14 +978,14 @@ impl retained {
         circles: &mut circle_table,
         access: &mut bootstrap_physical_access_group<3>,
     ) {
-        if self.stack.is_some() || !self.attached(staged.caller, 0, staged.root) {
+        if self.has_allocator_page() || !self.attached(staged.caller, 0, staged.root) {
             fail("android_sibling_owner");
         }
-        let (target, older) = match staged.requested {
+        let (target, older, oldest) = match staged.requested {
             state_length if self.state.is_none() && staged.before == self.live => {
-                (&mut self.state, None)
+                (&mut self.state, None, None)
             }
-            stack_length => {
+            stack_length if self.stack.is_none() => {
                 let state = self
                     .state
                     .as_ref()
@@ -882,6 +993,20 @@ impl retained {
                     .unwrap_or_else(|| fail("android_stack_owner"));
                 (
                     &mut self.stack,
+                    Some((state.graft.as_ref().unwrap(), state.owner.mapping())),
+                    None,
+                )
+            }
+            page_size if staged.address == allocator_start => {
+                let state = self.state.as_ref().unwrap();
+                let stack = self
+                    .stack
+                    .as_ref()
+                    .filter(|stack| stack.live == staged.before && stack.stack_name.is_some())
+                    .unwrap_or_else(|| fail("android_allocator_owner"));
+                (
+                    &mut self.allocator_page,
+                    Some((stack.graft.as_ref().unwrap(), stack.owner.mapping())),
                     Some((state.graft.as_ref().unwrap(), state.owner.mapping())),
                 )
             }
@@ -905,6 +1030,7 @@ impl retained {
             primary_mapping,
             anonymous: entry.owner.mapping(),
             older,
+            oldest,
         };
         // SAFETY: All owners are retained, inactive and exclusively
         // controlled by the prepared reply. Verify the empty sibling slot.
@@ -924,6 +1050,7 @@ impl retained {
                     primary_mapping,
                     anonymous: mapping,
                     older,
+                    oldest,
                 };
                 graft
                     .publish(view, allocator, access)
@@ -938,6 +1065,7 @@ impl retained {
             primary_mapping,
             anonymous: entry.owner.mapping(),
             older,
+            oldest,
         };
         // SAFETY: All directories and the original caller tree remain
         // pinned. Only the composed caller root can be selected on commit.
@@ -961,15 +1089,25 @@ impl retained {
         if !self.attached(self.proposal.caller, 0, self.proposal.root) {
             fail("android_sibling_binding");
         }
-        let (target, older, previous) = if self.stack.is_some() {
+        let (target, older, oldest, previous) = if self.allocator_page.is_some() {
+            let state = self.state.as_ref().unwrap();
+            let stack = self.stack.as_ref().unwrap();
+            (
+                &mut self.allocator_page,
+                Some((stack.graft.as_ref().unwrap(), stack.owner.mapping())),
+                Some((state.graft.as_ref().unwrap(), state.owner.mapping())),
+                stack.live,
+            )
+        } else if self.stack.is_some() {
             let state = self.state.as_ref().unwrap();
             (
                 &mut self.stack,
                 Some((state.graft.as_ref().unwrap(), state.owner.mapping())),
+                None,
                 state.live,
             )
         } else {
-            (&mut self.state, None, self.live)
+            (&mut self.state, None, None, self.live)
         };
         let entry = target.as_mut().unwrap();
         if entry.live != allocator.accounting() {
@@ -982,6 +1120,7 @@ impl retained {
             primary_mapping: self.owner.mapping(),
             anonymous: entry.owner.mapping(),
             older,
+            oldest,
         };
         let graft = entry.graft.as_mut().unwrap();
         view.verify_leases(allocator)

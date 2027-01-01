@@ -18,13 +18,27 @@ pub(in crate::arch::x86_64) struct owners<'a> {
     pub primary: &'a pdpt_graft,
     pub primary_mapping: &'a staged_mapping,
     pub anonymous: &'a staged_mapping,
+    // Published siblings in admission order. Only the Android fixture may
+    // retain both state and guarded stacks beside its newest page.
+    #[cfg(any(test, feature = "android_linker_test"))]
+    pub oldest: Option<(&'a anonymous_graft, &'a staged_mapping)>,
     pub older: Option<(&'a anonymous_graft, &'a staged_mapping)>,
 }
 
-impl owners<'_> {
+impl<'a> owners<'a> {
+    fn predecessors(self) -> impl Iterator<Item = (&'a anonymous_graft, &'a staged_mapping)> {
+        [
+            #[cfg(any(test, feature = "android_linker_test"))]
+            self.oldest,
+            self.older,
+        ]
+        .into_iter()
+        .flatten()
+    }
+
     fn independent_root(self, memory: &impl mapping_memory) -> Result<(), graft_error> {
         require_inactive(self.caller, self.primary_mapping, memory)?;
-        if let Some((_, older)) = self.older {
+        for (_, older) in self.predecessors() {
             require_inactive(self.caller, older, memory)?;
         }
         require_inactive(self.caller, self.anonymous, memory)
@@ -40,13 +54,17 @@ impl owners<'_> {
                 .map_err(graft_error::mapping)?;
         }
         require_disjoint(self.caller, self.anonymous)?;
-        if let Some((_, older)) = self.older {
+        for (_, older) in self.predecessors() {
             older
                 .verify_ownership(allocator)
                 .map_err(graft_error::mapping)?;
             require_disjoint(self.caller, older)?;
             require_disjoint(self.primary_mapping, older)?;
             require_disjoint(older, self.anonymous)?;
+        }
+        #[cfg(any(test, feature = "android_linker_test"))]
+        if let (Some((_, oldest)), Some((_, older))) = (self.oldest, self.older) {
+            require_disjoint(oldest, older)?;
         }
         require_disjoint(self.primary_mapping, self.anonymous)
     }
@@ -69,7 +87,7 @@ pub(in crate::arch::x86_64) struct anonymous_graft {
     phase: graft_phase,
     admitted: bool,
     // The plan and its complete data lease stay intact. Only this prefix of
-    // the newest window is unavailable to hardware and checked copies.
+    // this window is unavailable to hardware and checked copies.
     #[cfg(any(test, feature = "android_linker_test"))]
     guard_pages: u16,
 }
@@ -132,6 +150,16 @@ impl anonymous_graft {
             .ok_or(graft_error::invalid_geometry)?;
         let window = region.extent().start()..region.extent().end();
         let slot = paging::indexes(window.start).directory_pointer;
+        #[cfg(any(test, feature = "android_linker_test"))]
+        if owners.oldest.is_some()
+            && (owners.primary.kind != graft_kind::anonymous
+                || owners
+                    .older
+                    .is_none_or(|(stack, _)| stack.guard_length() == 0)
+                || window.end - window.start != page_size)
+        {
+            return Err(graft_error::invalid_geometry);
+        }
         if !candidate.is_ready()
             || candidate.residency.is_some()
             || candidate.hardware_used
@@ -144,8 +172,8 @@ impl anonymous_graft {
             || window.start / directory_bytes != (window.end - 1) / directory_bytes
             || slot == parent_slot
             || owners
-                .older
-                .is_some_and(|(older, _)| older.edge.slot == slot)
+                .predecessors()
+                .any(|(older, _)| older.edge.slot == slot)
             || owners.caller.plan.regions().any(|region| {
                 window.start < region.extent().end() && region.extent().start() < window.end
             })
@@ -200,17 +228,21 @@ impl anonymous_graft {
         owners
             .primary
             .validate_identity(owners.caller, owners.primary_mapping)?;
-        if let Some((older, mapping)) = owners.older {
+        let mut previous = None;
+        for (older, mapping) in owners.predecessors() {
             if older.phase != graft_phase::published || !older.admitted {
                 return Err(graft_error::invalid_state);
             }
-            // The older graft must itself have been admitted directly beside
-            // this primary. No omitted or reordered predecessor is accepted.
+            // Each admitted graft binds its immediate predecessor. Replay
+            // that chain from the primary to reject omissions and reordering.
             older.verify_edge(owners {
                 anonymous: mapping,
-                older: None,
+                #[cfg(any(test, feature = "android_linker_test"))]
+                oldest: None,
+                older: previous,
                 ..owners
             })?;
+            previous = Some((older, mapping));
         }
         self.verify_edge(owners)
     }
@@ -264,6 +296,20 @@ impl anonymous_graft {
                 permitted: accessed,
                 ..older.edge
             };
+            #[cfg(any(test, feature = "android_linker_test"))]
+            if let Some((oldest, mapping)) = owners.oldest {
+                // SAFETY: The first sibling is also authenticated and retained.
+                unsafe { oldest.verify_anonymous_tables(mapping, memory) }?;
+                let first = directory_edge {
+                    permitted: accessed,
+                    ..oldest.edge
+                };
+                let edges = [primary, first, previous, current];
+                // SAFETY: Only the current edge may be absent.
+                return unsafe {
+                    verify_caller_tree(owners.caller, memory, &edges[..3 + installed])
+                };
+            }
             let edges = [primary, previous, current];
             // SAFETY: Only the current edge may be absent in this composition.
             unsafe { verify_caller_tree(owners.caller, memory, &edges[..2 + installed]) }
@@ -410,10 +456,11 @@ impl anonymous_graft {
         if self.guard_pages != 0 || self.phase != graft_phase::published || !self.admitted {
             return Err(graft_error::invalid_state);
         }
-        // This operation is only admitted on the final sibling of an
+        // This operation is only admitted on the second sibling of an
         // anonymous primary. It cannot overlap a file permission change.
         if owners.primary.kind != graft_kind::anonymous
             || owners.older.is_none()
+            || owners.oldest.is_some()
             || address != self.window.start
             || bytes == 0
             || !bytes.is_multiple_of(page_size)
@@ -517,14 +564,14 @@ impl anonymous_graft {
         owners: owners<'_>,
         memory: &mut impl mapping_memory,
     ) -> Result<[[u64; 4]; 2], graft_error> {
-        let Some((older, mapping)) = owners.older else {
+        let Some((older, mapping)) = owners.predecessors().next() else {
             // SAFETY: Only the two thread pages have been attached.
             return unsafe { self.observe_two_pages(owners, memory) };
         };
         if older.window.end - older.window.start != 2 * page_size {
             return Err(graft_error::invalid_geometry);
         }
-        // SAFETY: Verify both retained anonymous trees before reading either.
+        // SAFETY: Verify every retained anonymous tree before reading either.
         unsafe { self.verify_selection(owners, memory) }?;
         // SAFETY: The authenticated older allocation owns both endpoints.
         unsafe { older.read_endpoints(owners.caller, mapping, memory) }
@@ -689,9 +736,9 @@ impl anonymous_graft {
                 Some(self)
             } else {
                 owners
-                    .older
+                    .predecessors()
                     .map(|(older, _)| older)
-                    .filter(|older| older.window.contains(&cursor))
+                    .find(|older| older.window.contains(&cursor))
             };
             let range = if let Some(graft) = anonymous {
                 #[cfg(any(test, feature = "android_linker_test"))]

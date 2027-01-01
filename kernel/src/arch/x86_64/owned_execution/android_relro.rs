@@ -193,7 +193,7 @@ impl owned_execution_group<3> {
 
     /// # Safety
     /// The independent bootstrap root is current and all tasks and their
-    /// continuations have irrevocably retired. No owner has been detached.
+    /// continuations have retired. The three pre-protection mappings stay attached.
     pub(super) unsafe fn restore_android_protections(&mut self, allocator: &frame_allocator<'_>) {
         let current = paging::read_cr3();
         // An interrupted launch can retire during the writable interval.

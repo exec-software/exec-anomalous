@@ -2023,16 +2023,20 @@ unsafe fn initialize_owners(
     // SAFETY: initialize has reserved the aligned storage exclusively. Write
     // each owner in place before activation or forming a runtime reference.
     unsafe {
-        ptr::addr_of_mut!((*pointer).circles).write(
-            if anonymous_reply::heap_scenario(scenario) || (android_profile && scenario >= 11) {
+        ptr::addr_of_mut!((*pointer).circles).write(match scenario {
+            #[cfg(feature = "android_linker_test")]
+            19.. if android_profile => circle_table::new_android_allocator_runtime(),
+            _ if anonymous_reply::heap_scenario(scenario)
+                || (android_profile && scenario >= 11) =>
+            {
                 circle_table::new_loader_heap_runtime()
-            } else if (android_profile && scenario >= 8) || matches!(scenario, 13..=last_scenario) {
+            }
+            _ if (android_profile && scenario >= 8) || matches!(scenario, 13..=last_scenario) => {
                 // Nine original regions plus two independently retained mappings.
                 circle_table::new_loader_anonymous_runtime()
-            } else {
-                circle_table::new_loader_runtime()
-            },
-        );
+            }
+            _ => circle_table::new_loader_runtime(),
+        });
         ptr::addr_of_mut!((*pointer).tasks).write(task_table::new());
         ptr::addr_of_mut!((*pointer).scheduler).write(scheduler_table::new(3).unwrap());
         ptr::addr_of_mut!((*pointer).execution).write(owned_execution_group::new());

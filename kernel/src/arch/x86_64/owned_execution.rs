@@ -1166,7 +1166,9 @@ impl<const task_count: usize> owned_execution_group<task_count> {
             not(feature = "source_mapping_execute_test")
         ))]
         let validate_binding = if let Some(slot) = self.android_caller_mapping(index, launch)? {
-            if slot.has_stack() {
+            if slot.has_allocator_page() {
+                super::user_copy::validate_android_allocator_copy_binding
+            } else if slot.has_stack() {
                 super::user_copy::validate_loader_heap_copy_binding
             } else if slot.has_state() {
                 super::user_copy::validate_loader_anonymous_copy_binding
@@ -1495,7 +1497,9 @@ impl<const task_count: usize> owned_execution_group<task_count> {
             if !slot.successor(authorization) {
                 return Err(user_copy_error::task_binding);
             }
-            if slot.has_stack() {
+            if slot.has_allocator_page() {
+                super::user_copy::validate_android_allocator_suspended_copy_binding
+            } else if slot.has_stack() {
                 super::user_copy::validate_loader_heap_suspended_copy_binding
             } else if slot.has_state() {
                 super::user_copy::validate_loader_anonymous_suspended_copy_binding

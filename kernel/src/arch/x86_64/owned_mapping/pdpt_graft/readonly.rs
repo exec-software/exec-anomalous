@@ -148,6 +148,8 @@ impl pdpt_graft {
                 primary,
                 primary_mapping: candidate,
                 anonymous,
+                #[cfg(any(test, feature = "android_linker_test"))]
+                oldest: None,
                 older: None,
             };
             // SAFETY: All active and retained owner bindings stay fixed.

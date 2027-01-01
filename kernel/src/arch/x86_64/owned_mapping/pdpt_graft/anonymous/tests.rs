@@ -105,6 +105,7 @@ fn composed<'a>(
         primary,
         primary_mapping,
         anonymous,
+        oldest: None,
         older: None,
     }
 }
@@ -115,6 +116,7 @@ fn with_newer<'a>(
     newest: &'a staged_mapping,
 ) -> owners<'a> {
     owners {
+        oldest: previous.older,
         older: Some((older, previous.anonymous)),
         anonymous: newest,
         ..previous
@@ -867,6 +869,11 @@ fn android_stack_guard_denies_only_the_first_four_pages_and_keeps_the_backing() 
 }
 
 #[test]
+fn android_fourth_mapping_preserves_the_guard_and_all_three_live_owners() {
+    android_mapping_lifecycle(stack_case::allocator_page);
+}
+
+#[test]
 fn android_stack_guard_fences_uncertain_stores_and_failed_invalidations_until_withdrawal() {
     for case in [
         stack_case::store_failed,
@@ -882,6 +889,7 @@ enum stack_case {
     absent,
     writable,
     guarded,
+    allocator_page,
     store_failed,
     flush_failed,
     readback_failed,
@@ -1162,8 +1170,25 @@ unsafe fn exercise_android_stacks(
         }
         memory.set(data.base, 0, 0xaaaa);
         memory.set(data.base + 11 * page_size, 0, 0xbbbb);
+        if case == stack_case::allocator_page {
+            // The fourth allocation must wait for confirmed guard installation.
+            let mut early = prepare_extent(prior.caller, allocator, memory, 7 << 30, 1);
+            assert!(matches!(
+                anonymous_graft::prepare(
+                    with_newer(view, &third, early.mapping()),
+                    allocator,
+                    memory
+                ),
+                Err(graft_error::invalid_geometry)
+            ));
+            early.cleanup(allocator, memory).unwrap();
+            assert_eq!(allocator.accounting(), active);
+        }
         if case != stack_case::writable {
             exercise_guard(&mut third, view, allocator, memory, table, case);
+            if case == stack_case::allocator_page {
+                exercise_android_page(view, &third, allocator, memory, table);
+            }
             assert_eq!(allocator.accounting(), active);
             assert_eq!(memory.get(data.base, 0), 0xaaaa);
             assert_eq!(memory.get(data.base + 11 * page_size, 0), 0xbbbb);
@@ -1258,7 +1283,7 @@ unsafe fn exercise_guard(
             graft.guard_prefix(view, allocator, memory, request, |_| unreachable!()),
             Err(graft_error::invalid_state)
         );
-        if case != stack_case::guarded {
+        if !matches!(case, stack_case::guarded | stack_case::allocator_page) {
             assert!(result.is_err());
             assert_eq!(graft.phase(), graft_phase::uncertain);
             assert!(graft.verify_selection(view, memory).is_err());
@@ -1337,5 +1362,173 @@ unsafe fn exercise_guard(
             }
         }
         assert_eq!(graft.verify_selection(view, memory), Ok(root));
+    }
+}
+
+/// Exercise a one-page allocation while the guarded stack, state and TLS
+/// must remain independently owned and reachable through the same caller.
+unsafe fn exercise_android_page(
+    prior: owners<'_>,
+    stack: &anonymous_graft,
+    allocator: &mut frame_allocator<'_>,
+    memory: &mut model_memory,
+    guard_table: u64,
+) {
+    let before = allocator.accounting();
+    let root = prior.caller.root_address().unwrap();
+    let base = 7 << 30;
+    let (state, state_mapping) = prior.older.unwrap();
+    // SAFETY: Every owner stays pinned and fenced in the private model until
+    // its edge has been detached and invalidation has been confirmed.
+    unsafe {
+        // The oldest sibling still owns its entire directory. A fresh
+        // directory is eligible only for the one-page fourth allocation.
+        for (address, pages) in [(anonymous_base + page_size, 1), (base, 2)] {
+            let mut rejected = prepare_extent(prior.caller, allocator, memory, address, pages);
+            assert!(matches!(
+                anonymous_graft::prepare(
+                    with_newer(prior, stack, rejected.mapping()),
+                    allocator,
+                    memory
+                ),
+                Err(graft_error::invalid_geometry)
+            ));
+            rejected.cleanup(allocator, memory).unwrap();
+            assert_eq!(allocator.accounting(), before);
+        }
+        let mut page = prepare_extent(prior.caller, allocator, memory, base, 1);
+        let data = page.mapping().data_range(0).unwrap();
+        let live = allocator.accounting();
+        assert_eq!(live.data_owned, before.data_owned + 1);
+        assert_eq!(live.table_owned, before.table_owned + 4);
+        assert_eq!(live.active_leases, before.active_leases + 2);
+        assert_eq!(live.bound_leases, before.bound_leases + 2);
+
+        let mut fourth =
+            anonymous_graft::prepare(with_newer(prior, stack, page.mapping()), allocator, memory)
+                .unwrap();
+        page.publish(|mapping, _, _| {
+            fourth
+                .publish(with_newer(prior, stack, mapping), allocator, memory)
+                .unwrap();
+            publication_result::published
+        })
+        .unwrap();
+        let view = with_newer(prior, stack, page.mapping());
+        assert_eq!(fourth.admit_hardware_use(view, allocator, memory), Ok(root));
+        assert!(stack.verify_selection(prior, memory).is_err());
+        for wrong in [
+            owners {
+                oldest: None,
+                ..view
+            },
+            owners {
+                older: None,
+                ..view
+            },
+            owners {
+                oldest: view.older,
+                older: view.oldest,
+                ..view
+            },
+            owners {
+                oldest: Some((state, prior.anonymous)),
+                ..view
+            },
+        ] {
+            assert!(fourth.verify_selection(wrong, memory).is_err());
+        }
+        assert!(
+            owners {
+                oldest: view.older,
+                ..view
+            }
+            .verify_leases(allocator)
+            .is_err()
+        );
+        for private in [state_mapping, prior.anonymous, page.mapping()] {
+            memory.active = private.root_address().unwrap();
+            assert_eq!(
+                fourth.verify_selection(view, memory),
+                Err(graft_error::active_root)
+            );
+        }
+
+        for (direction, active) in [
+            (copy_direction::to_user, root),
+            (copy_direction::from_user, other_root),
+        ] {
+            memory.active = active;
+            let mut copy = |address, length| {
+                let origin = if active == root {
+                    copy_origin::current_caller
+                } else {
+                    copy_origin::suspended_under(other_root)
+                };
+                fourth.preflight_user_copy(view, memory, origin, direction, address, length)
+            };
+            for (start, mapping, guard) in [
+                (window_base, prior.primary_mapping, 0),
+                (anonymous_base, state_mapping, 0),
+                (6 << 30, prior.anonymous, 4 * page_size),
+                (base, page.mapping(), 0),
+            ] {
+                let range = mapping.data_range(0).unwrap();
+                for index in 0..range.length / page_size {
+                    let offset = index * page_size;
+                    let spans = copy(start + offset, page_size as usize);
+                    if offset < guard {
+                        assert_eq!(spans.err(), Some(user_copy_error::permission_denied));
+                    } else {
+                        assert_eq!(
+                            spans.unwrap().ranges(),
+                            &[physical_range::new(range.base + offset, page_size)]
+                        );
+                    }
+                }
+                assert_eq!(
+                    copy(start + range.length - 1, 2).err(),
+                    Some(user_copy_error::unmapped)
+                );
+            }
+        }
+
+        // Both predecessors still participate in a copy from the newest page.
+        for (table, slot) in [
+            (guard_table, 0),
+            (prior.primary.parent_table_address(), anonymous_slot),
+        ] {
+            let word = memory.get(table, slot);
+            memory.set(table, slot, word ^ writable);
+            assert_eq!(
+                fourth
+                    .preflight_user_copy(
+                        view,
+                        memory,
+                        copy_origin::suspended_under(other_root),
+                        copy_direction::from_user,
+                        base,
+                        8,
+                    )
+                    .err(),
+                Some(user_copy_error::translation_mismatch)
+            );
+            memory.set(table, slot, word);
+        }
+        assert_eq!(fourth.verify_selection(view, memory), Ok(root));
+        memory.set(data.base, 0, 0xcccc);
+        fourth.detach(view, memory).unwrap();
+        assert_eq!(
+            fourth.verify_selection(view, memory),
+            Err(graft_error::invalid_state)
+        );
+        assert_eq!(allocator.accounting(), live);
+        fourth.confirm_invalidation(view, memory).unwrap();
+        page.confirm_withdrawal().unwrap();
+        page.cleanup(allocator, memory).unwrap();
+        assert_eq!(allocator.accounting(), before);
+        assert_eq!(memory.get(data.base, 0), 0);
+        assert_eq!(stack.verify_selection(prior, memory), Ok(root));
+        assert!((0..4).all(|slot| memory.get(guard_table, slot) == 0));
     }
 }

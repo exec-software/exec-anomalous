@@ -259,6 +259,19 @@ impl circle_table {
         }
     }
 
+    /// Nine launch mappings plus TLS, state, guarded stacks and one allocator
+    /// page. The Android controller selects this limit before admission.
+    #[cfg(all(
+        feature = "android_linker_test",
+        not(feature = "source_mapping_execute_test")
+    ))]
+    pub(crate) const fn new_android_allocator_runtime() -> Self {
+        Self {
+            records: [circle_record::empty(); circle_capacity],
+            mapping_capacity: 13,
+        }
+    }
+
     pub(crate) fn create(&mut self) -> Result<circle_id, circle_error> {
         let mut saw_inactive = false;
         let mut candidate = None;
@@ -823,6 +836,8 @@ mod tests {
             (circle_table::new_loader_runtime(), 10),
             (circle_table::new_loader_anonymous_runtime(), 11),
             (circle_table::new_loader_heap_runtime(), 12),
+            #[cfg(feature = "android_linker_test")]
+            (circle_table::new_android_allocator_runtime(), 13),
         ] {
             let caller = table.create().unwrap();
             let kind = circle_child_kind::mapping;
