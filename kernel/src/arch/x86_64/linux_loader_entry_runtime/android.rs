@@ -61,7 +61,7 @@ use anomalous_veil_protocol::{
 };
 pub(super) use mapping::stage_mapping;
 
-pub(super) const last_launch: u64 = 18;
+pub(super) const last_launch: u64 = 19;
 
 #[derive(Default)]
 pub(super) struct observation {
@@ -76,6 +76,7 @@ pub(super) struct observation {
     mapping: mapping::receipt,
     state_mapping: mapping::receipt,
     stack_mapping: mapping::receipt,
+    allocator_mapping: mapping::receipt,
     guard: guard::event,
     altstack: binding::registration,
     tid: tid::event,
@@ -111,6 +112,7 @@ pub(super) fn terminal_sequence(scenario: u64) -> u64 {
         16 => 18,
         17 => 21,
         18 => 23,
+        19 => 24,
         _ => fail("android_scenario"),
     }
 }
@@ -227,7 +229,7 @@ pub(super) fn check_operation(state: &runtime, value: scheduler_frame) {
         (2, 16..=last_launch, 77, request_operation) => state.authenticated_request(18),
         // Each globals change and thread query takes a refusal, a successful
         // completion and a request for the successor. No staging token.
-        (2, 17..=last_launch, 78..=86, operation) | (2, 18, 87..=92, operation) => {
+        (2, 17..=last_launch, 78..=86, operation) | (2, 18..=last_launch, 87..=92, operation) => {
             let offset = state.calls - 78;
             let sequence = 18 + offset / 3;
             if offset % 3 == 2 {
@@ -238,7 +240,13 @@ pub(super) fn check_operation(state: &runtime, value: scheduler_frame) {
                     && args == [sequence, value.source_index, 0, 0, 0, 0]
             }
         }
-        (2, 18, 93, complete_operation)
+        (2, 19, 93..=95, anonymous_mapping_operation) => state.authenticated_request(23),
+        (2, 19, 96 | 97, complete_operation) => {
+            state.authenticated_request(23) && args == [23, value.source_index, 0, 23, 0, 0]
+        }
+        (2, 19, 98, request_operation) => state.authenticated_request(24),
+        (2, 19, 99, complete_operation)
+        | (2, 18, 93, complete_operation)
         | (2, 17, 87, complete_operation)
         | (2, 16, 78, complete_operation)
         | (2, 15, 75, complete_operation)
@@ -498,6 +506,7 @@ pub(super) fn reject_completion(
         (3..=last_launch, 17, 4, 4)
         | (8..=last_launch, 47, 9, 9)
         | (11..=last_launch, 59, 12, 12)
+        | (19, 96, 23, 23)
             if current == stack.base =>
         {
             mapping::reject_base(state, value.source_index)
@@ -538,7 +547,7 @@ pub(super) fn reject_completion(
         {
             bss::reject_globals(state, value.source_index)
         }
-        (18, 87, 21, 0) | (18, 90, 22, 0) if current == stack.base => {
+        (18..=last_launch, 87, 21, 0) | (18..=last_launch, 90, 22, 0) if current == stack.base => {
             tid::reject_query(state, value.source_index)
         }
         _ => fail("android_rejection_phase"),
@@ -566,6 +575,7 @@ pub(super) fn complete(
     let installing_fs = resume && sequence == 1;
     let publishing = resume && sequence == 4 && state.scenario >= 3;
     let publishing_state = resume && sequence == 9 && state.scenario >= 8;
+    let publishing_page = resume && sequence == 23 && state.scenario >= 19;
     let publishing_stack = resume && sequence == 12 && state.scenario >= 11;
     let protecting = resume && sequence == 13 && state.scenario >= 12;
     let installing_stack = resume && sequence == 14 && state.scenario >= 13;
@@ -598,6 +608,7 @@ pub(super) fn complete(
     }
     if (publishing && !state.android.mapping.matches(value.source_index))
         || (publishing_state && !state.android.state_mapping.matches(value.source_index))
+        || (publishing_page && !state.android.allocator_mapping.matches(value.source_index))
         || (publishing_stack && !state.android.stack_mapping.matches(value.source_index))
     {
         return reject_completion(state, frame, value);
@@ -624,6 +635,11 @@ pub(super) fn complete(
     } else if publishing_stack {
         state.calls == 60
             && state.android.stack_mapping.ready()
+            && state.fs.update.storage_is_cleared()
+            && value.register_10 == sequence
+    } else if publishing_page {
+        state.calls == 97
+            && state.android.allocator_mapping.ready()
             && state.fs.update.storage_is_cleared()
             && value.register_10 == sequence
     } else if querying {
@@ -816,6 +832,24 @@ pub(super) fn complete(
             state.boundaries[11].result_bits,
         );
     }
+    if sequence == 24 {
+        state.android.allocator_mapping.inspect_allocator(
+            &mut state.execution,
+            &state.circles,
+            &prepared,
+            state.boundaries[22].result_bits,
+        );
+        if naming::observe::<27>(
+            &mut state.execution,
+            &state.circles,
+            &prepared,
+            state.android.access.window.unwrap(),
+            state.boundaries[23].arguments[4],
+        ) != *b"bionic_alloc_small_objects\0"
+        {
+            fail("android_allocator_label");
+        }
+    }
     if state.scenario >= 6 && matches!(sequence, 7 | 8) {
         state
             .android
@@ -823,7 +857,7 @@ pub(super) fn complete(
             .revalidate(&mut state.execution, &state.circles, &prepared, sequence);
     }
     // Validate the registered word under every successor ticket, including
-    // the prepared replies that publish the second and third allocations.
+    // the prepared replies that publish subsequent allocations.
     let next = (state.scenario >= 4 && sequence >= 5).then(|| {
         state.android.tid.prepare(
             &mut state.execution,
@@ -955,29 +989,31 @@ pub(super) fn complete(
             )
         });
         let bss_label = bss.as_ref().map(|update| update.label);
-        state.execution.commit_android_names(
-            prepared,
+        let names = state.execution.prepare_android_names(
+            &prepared,
             fresh,
             naming_stack.then_some([args[2], args[3]]),
             label,
             bss,
-            |execution, prepared| {
-                if changing_globals {
-                    let call = &state.boundaries[index];
-                    check.apply_globals(execution, prepared, call);
-                    state.android.globals_refused = None;
-                }
-                if state.scenario >= 15 && sequence >= 16 {
-                    let args = state.boundaries[15].arguments;
-                    state.android.relro.apply(
-                        execution,
-                        prepared,
-                        check,
-                        reducing.then_some([args[0], args[1], args[2]]),
-                    );
-                }
-            },
         );
+        if changing_globals {
+            check.apply_globals(&mut state.execution, &prepared, &state.boundaries[index]);
+            state.android.globals_refused = None;
+        }
+        if state.scenario >= 15 && sequence >= 16 {
+            let args = state.boundaries[15].arguments;
+            state.android.relro.apply(
+                &mut state.execution,
+                &prepared,
+                check,
+                reducing.then_some([args[0], args[1], args[2]]),
+            );
+        }
+        let page =
+            publishing_page.then(|| (state.android.allocator_mapping.take(), value.source_index));
+        state
+            .execution
+            .commit_android_names(prepared, names, &mut state.circles, page);
         if naming_bss {
             state.android.bss_name.committed(bss_label.unwrap());
         }
@@ -1100,6 +1136,7 @@ pub(super) fn qualified(state: &runtime) -> bool {
                     | (16, 80)
                     | (17, 89)
                     | (18, 95)
+                    | (19, 101)
             ) && state
                 .android
                 .stack
@@ -1120,6 +1157,7 @@ pub(super) fn qualified(state: &runtime) -> bool {
         && state.android.mapping.qualified(state)
         && state.android.state_mapping.state_qualified(state)
         && state.android.stack_mapping.stack_qualified(state)
+        && state.android.allocator_mapping.allocator_qualified(state)
         && state.android.guard.qualified(state)
         && altstack::qualified(state)
         && state.android.tid.qualified(state)
@@ -1343,6 +1381,9 @@ pub(super) fn emit(
                 state.android.tid.rejected_result,
             );
         }
+    }
+    if state.scenario >= 19 {
+        mapping::emit_allocator(state, serial);
     }
     let held = &state.boundaries[state.raw_calls as usize - 1];
     let _ = write!(

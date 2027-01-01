@@ -3,7 +3,7 @@
 //! owners and holds the sealed successor.
 use super::*;
 use crate::arch::x86_64::owned_execution::android_mapping::{
-    length, proposal, stack_length, state_length,
+    allocator_start, length, proposal, stack_length, state_length,
 };
 use crate::scheduler::prepared_scheduler_call_reply;
 use anomalous_veil_protocol::anonymous_mapping::anonymous_mapping_call;
@@ -24,16 +24,25 @@ impl observation {
         self.mapping.staged.is_some()
             || self.state_mapping.staged.is_some()
             || self.stack_mapping.staged.is_some()
+            || self.allocator_mapping.staged.is_some()
     }
 }
 
 fn placement(state: &runtime) -> proposal {
     let before = memory::with_frame_allocator(|allocator| allocator.accounting())
         .unwrap_or_else(|e| fail(e.reason()));
-    if state.execution.has_android_mapping() != matches!(state.sequence, 9 | 12)
-        || state.execution.has_android_state_mapping() != (state.sequence == 12)
-        || state.execution.android_state_named() != (state.sequence == 12)
-        || state.execution.has_android_stack_mapping()
+    let has_state = matches!(state.sequence, 12 | 23);
+    let has_stack = state.sequence == 23;
+    if state.execution.has_android_mapping() != matches!(state.sequence, 9 | 12 | 23)
+        || state.execution.has_android_state_mapping() != has_state
+        || state.execution.android_state_named() != has_state
+        || state.execution.has_android_stack_mapping() != has_stack
+        || state.execution.has_android_allocator_page()
+        || (has_stack
+            && (!state.execution.has_android_stack_guard()
+                || !state.execution.android_stack_named()
+                || !state.execution.android_bss_named()
+                || !bss::globals_qualified(state)))
         || before
             != state
                 .execution
@@ -78,6 +87,7 @@ pub(in super::super) fn stage_mapping(
         4 => (&mut state.android.mapping, 8192),
         9 => (&mut state.android.state_mapping, paging::page_size),
         12 => (&mut state.android.stack_mapping, 4 * paging::page_size),
+        23 => (&mut state.android.allocator_mapping, 2 * paging::page_size),
         _ => fail("android_mapping_sequence"),
     };
     let old = event.staged;
@@ -117,6 +127,10 @@ pub(super) fn reject_base(state: &mut runtime, result: u64) {
         12 => (
             &mut state.android.stack_mapping,
             state.boundaries[8].result_bits,
+        ),
+        23 => (
+            &mut state.android.allocator_mapping,
+            state.boundaries[11].result_bits,
         ),
         _ => fail("android_mapping_rejection_sequence"),
     };
@@ -185,6 +199,45 @@ impl receipt {
             && self.rejected_length == 4 * paging::page_size
             && state.boundaries[11].arguments[1] == stack_length
             && state.boundaries[12].arguments[0] == state.boundaries[11].result_bits
+    }
+
+    pub(super) fn allocator_qualified(&self, state: &runtime) -> bool {
+        if state.scenario < 19 {
+            return self == &Self::default() && !state.execution.has_android_allocator_page();
+        }
+        let allocation = &state.boundaries[22];
+        let name = &state.boundaries[23];
+        self.ready()
+            && self.staged.is_none()
+            && self.inspected
+            && state.execution.has_android_allocator_page()
+            && self.rejected_base == Some(state.boundaries[11].result_bits)
+            && self.rejected_length == 2 * paging::page_size
+            && allocation.number == 9
+            && allocation.arguments[1] == paging::page_size
+            && allocation.result_bits == allocator_start
+            && name.number == 157
+            && name.arguments[2] == allocation.result_bits
+            && name.arguments[3] == allocation.arguments[1]
+    }
+
+    pub(super) fn inspect_allocator(
+        &mut self,
+        execution: &mut owned_execution_group<3>,
+        circles: &circle_table,
+        prepared: &prepared_scheduler_call_reply<'_>,
+        base: u64,
+    ) {
+        if base != allocator_start
+            || !execution.has_android_allocator_page()
+            || !execution.has_android_stack_guard()
+            || self.staged.is_some()
+            || self.inspected
+        {
+            fail("android_allocator_successor");
+        }
+        inspect_extent(execution, circles, prepared, base, paging::page_size);
+        self.inspected = true;
     }
 
     pub(super) fn inspect_stack(
@@ -366,40 +419,82 @@ pub(super) fn emit_state(state: &runtime, serial: &mut serial_port) {
 }
 
 pub(super) fn emit_stack(state: &runtime, serial: &mut serial_port) {
-    let event = &state.android.stack_mapping;
-    let call = &state.boundaries[11];
+    emit_extent(
+        state,
+        serial,
+        11,
+        &state.android.stack_mapping,
+        "stack",
+        stack_length,
+    );
+}
+
+pub(super) fn emit_allocator(state: &runtime, serial: &mut serial_port) {
+    emit_extent(
+        state,
+        serial,
+        22,
+        &state.android.allocator_mapping,
+        "allocator",
+        paging::page_size,
+    );
+}
+
+fn emit_extent(
+    state: &runtime,
+    serial: &mut serial_port,
+    index: usize,
+    event: &receipt,
+    owner: &str,
+    bytes: u64,
+) {
+    let call = &state.boundaries[index];
     let _ = write!(
         serial,
-        r#"{{"schema":1,"event":"kernel.android_linker_test.stack_mapping_reply","level":"info","scenario":{},"sequence":{},"result_bits":{},"byte_length":{},"rounded_bytes":{},"stage_token":{},"stage_attempts":{},"stage_rejections":{},"rejected_length":{},"completion_rejections":1,"rejected_base":{},"fs_base":{},"added_data_frames":12,"added_table_frames":4,"added_leases":2,"thread_mapping_base":{},"state_mapping_base":{}"#,
+        r#"{{"schema":1,"event":"kernel.android_linker_test.{}_mapping_reply","level":"info","scenario":{},"sequence":{},"result_bits":{},"byte_length":{},"rounded_bytes":{},"stage_token":{},"stage_attempts":{},"stage_rejections":{},"rejected_length":{},"completion_rejections":1,"rejected_base":{},"fs_base":{},"added_data_frames":{},"added_table_frames":4,"added_leases":2,"thread_mapping_base":{},"state_mapping_base":{}"#,
+        owner,
         state.scenario,
         call.sequence,
         call.result_bits,
         call.arguments[1],
-        stack_length,
+        bytes,
         call.sequence,
         event.attempts,
         event.refusals,
         event.rejected_length,
         event.rejected_base.unwrap(),
         call.fs_base,
+        bytes / paging::page_size,
         state.boundaries[3].result_bits,
         state.boundaries[8].result_bits,
     );
+    if index == 22 {
+        let _ = write!(
+            serial,
+            r#","stack_mapping_base":{}"#,
+            state.boundaries[11].result_bits
+        );
+    }
     registration::emit_field(serial, "request_hex", &invocation_bytes(call));
     for (field, words) in ["frame_before_hex", "frame_after_hex"]
         .into_iter()
-        .zip(&state.reply_frames[11])
+        .zip(&state.reply_frames[index])
     {
         relro::emit_words(serial, field, &projection::frame(words, call.sequence));
     }
-    relro::emit_words(serial, "correlation_hex", &state.reply_correlations[11]);
+    relro::emit_words(serial, "correlation_hex", &state.reply_correlations[index]);
     relro::emit_words(
         serial,
         "next_correlation_hex",
-        &state.reply_correlations[12],
+        &state.reply_correlations[index + 1],
     );
+    let stack = if index == 22 {
+        r#","stack_mapping_preserved":true"#
+    } else {
+        ""
+    };
     let _ = writeln!(
         serial,
-        r#","zero_verified":true,"writable":true,"nonexecutable":true,"guard_refused":true,"thread_mapping_preserved":true,"state_mapping_preserved":true,"withdrawn":true,"resources_restored":true,"pending_preserved":true,"argument_count":6,"frame_projected":true}}"#
+        r#","zero_verified":true,"writable":true,"nonexecutable":true,"guard_refused":true,"thread_mapping_preserved":true,"state_mapping_preserved":true{stack},"withdrawn":true,"resources_restored":true,"pending_preserved":true,"argument_count":6,"frame_projected":true}}"#
     );
 }

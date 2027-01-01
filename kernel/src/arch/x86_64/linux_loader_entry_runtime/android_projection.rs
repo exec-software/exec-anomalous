@@ -37,6 +37,10 @@ pub(in crate::arch::x86_64) fn arguments(sequence: u64, raw: [u64; 6]) -> Option
         21 | 22 => Some([0; 6]),
         // Only expose all six words for the exact one-page allocation.
         23 if raw == [0, 4096, 3, 0x22, 0xffff_ffff, 0] => Some(raw),
+        // Only the label of the mapped page is expected here. R9 is scratch.
+        24 if matches!(raw, [0x5356_4d41, 0, 0x1_c000_0000, 4096, 0x6000_9406, _]) => {
+            Some([raw[0], raw[1], raw[2], raw[3], raw[4], 0])
+        }
         _ => None,
     }
 }
@@ -48,7 +52,7 @@ pub(super) fn argument_count(sequence: u64) -> u64 {
         13 | 16 | 18..=20 => 3,
         21 | 22 => 0,
         14 => 2,
-        15 | 17 => 5,
+        15 | 17 | 24 => 5,
         _ => unreachable!(),
     }
 }
@@ -183,6 +187,25 @@ mod tests {
         assert_eq!(arguments(18, input), None);
         let words = core::array::from_fn(|i| i as u64 + 1);
         assert_eq!(frame(&words, 17), frame(&words, 15));
+    }
+
+    #[test]
+    fn allocator_name_projection_masks_the_unused_register_and_pins_all_inputs() {
+        let input = [0x5356_4d41, 0, 0x1_c000_0000, 4096, 0x6000_9406, u64::MAX];
+        let mut expected = input;
+        expected[5] = 0;
+        assert_eq!(arguments(24, input), Some(expected));
+        for index in 0..5 {
+            for bit in 0..64 {
+                let mut changed = input;
+                changed[index] ^= 1 << bit;
+                assert_eq!(arguments(24, changed), None);
+            }
+        }
+        assert_eq!(arguments(15, input), None);
+        assert_eq!(arguments(17, input), None);
+        let words = core::array::from_fn(|i| i as u64 + 1);
+        assert_eq!(frame(&words, 24), frame(&words, 15));
     }
 
     #[test]

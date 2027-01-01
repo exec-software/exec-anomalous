@@ -361,6 +361,42 @@ mod tests {
     use super::*;
 
     #[test]
+    fn mixed_inherits_setup_precedence_before_dependency_expansion() {
+        let setup = native_setup_smoke::feature;
+        assert!(build_feature_dependencies(&[feature]).contains(&setup));
+        assert!(native_manifest_smoke::selected(&[feature]));
+        assert!(!native_application_smoke::selected(&[
+            feature,
+            native_application_smoke::feature
+        ]));
+        assert!(!native_program_smoke::selected(&[
+            feature,
+            native_program_smoke::feature
+        ]));
+        assert!(!desktop_dev::selected(&[feature, desktop_dev::feature]));
+        // These higher profiles filter out the complete setup family before
+        // asking whether their underlying native application may run.
+        for (other, selected) in [
+            (
+                elf_application_smoke::feature,
+                elf_application_smoke::selected as fn(&[&str]) -> bool,
+            ),
+            (elf_document_smoke::feature, elf_document_smoke::selected),
+            (
+                native_document_smoke::feature,
+                native_document_smoke::selected,
+            ),
+            (
+                native_relaunch_smoke::feature,
+                native_relaunch_smoke::selected,
+            ),
+        ] {
+            assert!(selected(&[other, setup]), "{other}");
+            assert!(selected(&[other, feature]), "{other}");
+        }
+    }
+
+    #[test]
     fn mixed_refusal_checks_exact_receipt_and_cleared_authority() {
         let refusal = &cases[1];
         let report = expected_report(refusal);

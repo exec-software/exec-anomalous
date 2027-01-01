@@ -33,6 +33,7 @@ pub(super) fn selected(features: &[&str]) -> bool {
                         && *value != "native_manifest_test"
                         && *value != native_execution_smoke::feature
                         && *value != native_setup_smoke::feature
+                        && *value != native_mixed_smoke::feature
                         && *value != native_setup_state_smoke::feature
                         && *value != native_setup_completion_smoke::feature
                         && *value != native_setup_bridge_smoke::feature

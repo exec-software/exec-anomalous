@@ -399,6 +399,8 @@ Anomalous. [ADR 0000](0000-adr-process.md) defines the process and statuses.
 - [0404 — Navigate workbenches below the UNIBAR](0404-workbench-strip.md) — Switch between a project and its child views and keep the guest within its existing image limits.
 - [0405 — Let cards own controls and keep decisions in Permissions](0405-atom-controls-permissions-and-tutor.md) — Present shape-specific controls, meter completed scenes and anchor Tutor to user actions.
 - [0408 — Return a bounded result from a reviewed console task](0408-return-a-bounded-console-result.md) — Collect up to 64 KiB from a stopped expanded task before clearing its private state.
+- [0411 — Map Bionic's first allocator page](0411-map-bionics-first-allocator-page.md) — Keep the guarded stack and earlier allocations live through a fourth mapping.
+- [0412 — Inherit setup priority before feature expansion](0412-inherit-setup-priority-before-feature-expansion.md) — Match raw mixed requests to setup through native and ELF profile selection.
 
 ### Decision numbers in earlier branches
 
@@ -463,3 +465,7 @@ They are 0380 through 0383 here, in the same order.
 The Darwin C process input record used 0389 on its review branch. It is
 0399 here to keep the desktop replay record and the intervening platform
 records distinct.
+
+The Android allocator page and mixed setup records first used 0400 and
+0401, then 0403 and 0404 during review. They are 0411 and 0412 here to
+keep both Uniscreen releases and the allocator label follow-up distinct.

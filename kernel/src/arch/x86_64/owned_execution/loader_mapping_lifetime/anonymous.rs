@@ -224,6 +224,8 @@ fn composition<'a>(
         primary: slot.graft.as_ref().ok_or(graft_error::invalid_state)?,
         primary_mapping: slot.owner.mapping(),
         anonymous,
+        #[cfg(any(test, feature = "android_linker_test"))]
+        oldest: None,
         older,
     })
 }
@@ -697,6 +699,8 @@ impl owned_execution_group<3> {
             primary,
             primary_mapping,
             anonymous: secondary.owner.mapping(),
+            #[cfg(any(test, feature = "android_linker_test"))]
+            oldest: None,
             older,
         };
         // SAFETY: Three inactive owners and a separately live alias remain held.
@@ -726,6 +730,8 @@ impl owned_execution_group<3> {
                         primary,
                         primary_mapping,
                         anonymous: candidate,
+                        #[cfg(any(test, feature = "android_linker_test"))]
+                        oldest: None,
                         older,
                     },
                     allocator,
@@ -746,6 +752,8 @@ impl owned_execution_group<3> {
             primary,
             primary_mapping,
             anonymous: candidate,
+            #[cfg(any(test, feature = "android_linker_test"))]
+            oldest: None,
             older,
         };
         let candidate_root = candidate.root_address().ok_or(native_status::denied)?;
@@ -904,6 +912,8 @@ impl owned_execution_group<3> {
             primary,
             primary_mapping: slot.owner.mapping(),
             anonymous: candidate,
+            #[cfg(any(test, feature = "android_linker_test"))]
+            oldest: None,
             older,
         };
         let mut parent_after = 0;
