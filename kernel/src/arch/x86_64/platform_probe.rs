@@ -3,7 +3,9 @@
 //!
 //! The diagnostic reads firmware tables and device metadata. The temporary
 //! AHCI mapping is removed before reporting (ADR 0397). No device is
-//! activated and no interrupt route changes.
+//! activated by discovery and no interrupt route changes. The distinct
+//! dma_recovery_test image can also exercise an explicitly granted empty
+//! secondary controller after discovery (ADR 0400).
 //!
 //! It runs behind its own feature so the normal image carries none of it. PCI
 //! sizing writes configuration state, which no ordinary boot should do.
@@ -320,7 +322,11 @@ fn report_pci(serial: &mut impl Write) {
     let mut discovered: u32 = 0;
     let mut failed: u32 = 0;
 
+    #[cfg(feature = "dma_recovery_test")]
+    let mut candidate = super::dma_recovery::candidate::default();
     let scan = pci::scan(|function| {
+        #[cfg(feature = "dma_recovery_test")]
+        candidate.observe(function);
         let sized = function.sizing == pci::pci_sizing::measured;
         let _ = writeln!(
             serial,
@@ -440,6 +446,8 @@ fn report_pci(serial: &mut impl Write) {
         r#"{{"schema":1,"event":"platform.virtio.summary","level":"info","functions":{},"block":{},"network":{},"discovered":{},"mapped":0,"failed":{}}}"#,
         scan.functions, found_block, found_net, discovered, failed
     );
+    #[cfg(feature = "dma_recovery_test")]
+    candidate.report(serial, scan);
 }
 
 /// Write the whole platform report. Runs with external interrupts disabled,
