@@ -558,7 +558,7 @@ pub fn initialize_external_interrupts() -> Result<external_interrupt_state, exte
     // is not compiled in or the firmware has no IOAPIC, this is the PIC-only
     // path this function had before.
     #[cfg(all(feature = "apic_routing", not(test)))]
-    let routed = read_interrupt_topology().map_or(false, route_legacy_lines);
+    let routed = read_interrupt_topology().is_some_and(route_legacy_lines);
     #[cfg(all(feature = "apic_routing", not(test)))]
     if routed {
         let routed_master_mask = selected_master_mask | pic_timer_mask | pic_keyboard_mask;
@@ -566,12 +566,8 @@ pub fn initialize_external_interrupts() -> Result<external_interrupt_state, exte
         master_mask.store(routed_master_mask, Ordering::Release);
     }
 
-    // Probe for a TSC+HPET timebase (ADR 0393). When the firmware provides
-    // a usable HPET and invariant TSC, the TSC deadline timer replaces the
-    // PIT for the periodic interrupt. The PIT stays programmed but its IRQ0
-    // line is masked on the 8259 pair, so the two timers cannot fire
-    // concurrently. If the probe fails or is not compiled in, the PIT
-    // retains its existing role as the sole timer.
+    // ADR 0398 qualifies the HPET identity and period only. The probe
+    // keeps the PIT until a running reference and deadline route are owned.
     #[cfg(all(feature = "timebase", not(test)))]
     let tsc_deadline_active = probe_timebase();
     #[cfg(all(feature = "timebase", test))]
