@@ -91,6 +91,21 @@ class component_tests(unittest.TestCase):
     def calls(self):
         return [json.loads(line) for line in self.log.read_text().splitlines()]
 
+    def test_component_presence_is_independent_of_version_filename(self):
+        (self.root / ".gitmodules").touch()
+        for component, marker in (("oculus", "VERSION"), ("eidolon", "version")):
+            folder = self.root / component
+            target = component + "-clean"
+            with mock.patch.object(components, "_" + component) as dispatch:
+                self.assertEqual(self.invoke(target), 1)
+                self.assertIn("Missing " + component, self.err.getvalue())
+                dispatch.assert_not_called()
+                (folder / marker).write_text("v7\n")
+                manifest = folder / f"djinn.anomalous-grimoire-{component}.nildata"
+                manifest.write_text(f'    versionFile is "{marker}"\n')
+                self.assertEqual(self.invoke(target), 0)
+                dispatch.assert_called_once()
+
     def test_registry_and_untrusted_arguments(self):
         names = components.targets()
         self.assertEqual(len(names), 68)
@@ -109,7 +124,12 @@ class component_tests(unittest.TestCase):
                 self.assertEqual(self.invoke(f"{component}-check"), 1)
                 self.assertIn("./setup.sh --components", self.err.getvalue())
                 run.assert_not_called()
-                (self.root / component / marker).touch()
+                folder = self.root / component
+                manifest = folder / f"djinn.anomalous-grimoire-{component}.nildata"
+                manifest.write_text(f'    versionFile is "{marker}"\n')
+                self.assertEqual(self.invoke(f"{component}-check"), 1)
+                run.assert_not_called()
+                (folder / marker).touch()
                 self.assertEqual(self.invoke(f"{component}-check"), 0, self.err.getvalue())
                 run.assert_called_once()
 

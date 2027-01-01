@@ -392,6 +392,9 @@ Anomalous. [ADR 0000](0000-adr-process.md) defines the process and statuses.
 - [0388 — Remember the applied Uniscreen Canvas](0388-remember-the-applied-uniscreen-canvas.md) — Retain one verified desktop choice across service relaunches and optionally across QEMU boots.
 - [0389 — Check live desktop boot records before replay](0389-check-live-desktop-boot-records-before-replay.md) — Check live network reports and preserve the separate Ny archive replay path.
 - [0399 — Pass explicit inputs to Darwin main](0399-pass-explicit-inputs-to-darwin-main.md) — Construct argument and environment vectors for a returning C client and verify its launch file on replay.
+- [0400 — Restore both Uniscreen desks after presentation](0400-restore-two-uniscreen-desks.md) — Restore committed card, instrument and split choices as one validated pair.
+- [0401 — Browse applications on Uniscreen](0401-browse-applications-on-uniscreen.md) — Browse shipped layouts, session choices and tools by application in Reactor.
+- [0402 — Separate Reactor navigation from placement](0402-separate-reactor-navigation-from-placement.md) — Browse applications and live desks, recall named session views and use each widget's outline for drawing and input.
 
 ### Decision numbers in earlier branches
 
