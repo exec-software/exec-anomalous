@@ -40,9 +40,9 @@ UNITS = {
     "grimoire/effigy": unit("e0ed5963ffa77cb14ae43688b2ebc9ab6562ff43", None, False),
     "grimoire/matrix": unit("6fccf42111aaf8a383719dbd8067e9e752416311", None, False),
     "eidolon": unit("7d87b41978b850c72488db1fdcb424e3762e4f7b", "v1-rc.1", True),
-    "oculus": unit("8b91ab0630cad0d5532f8092dd6e25dd7f387978", "v6", True),
+    "oculus": unit("1be54cf452de87542fa88092ae4ff61f56c0ba0b", "v7", True),
     "vessels/cleanup": unit("aca96c4455038b35df35363b25922cae7e92fce1", "v1-rc.1", False),
-    "vesper/radeon": unit("567bec24b09c9c01feecef780070a186958e3945", "v15", False),
+    "vesper/radeon": unit("0ca971498a5f90dce6145a783515fd2a8046e54f", "v16", False),
     "vesper/edid": unit("0b0fcbd1b4465c3fd26ae667af8aa30c1f9d7d1e", "v1-rc.1", False),
     "vessels/atoma": unit("a4855a3a341368fe4b8c667eeb46d1573841e2d4", "v1-rc.1", False),
     "rite/covenant-plan": unit("5564a8fc3f5db22d84c20db6a4c220ff3efa2808", "v1-rc.1", False),
@@ -105,7 +105,7 @@ UNITS = {
     "vessels/supervised-renderer": unit(
         "6135e962d78fdaaa4399513ec016b2d71e2e82de", "v1-rc.1", True
     ),
-    "vessels/workspace-service": unit("c6aa387c301d62f12221f02a4783784379862920", "v10", True),
+    "vessels/workspace-service": unit("a13e39606268a297b4a586897f9073611b1ed7a1", "v11", True),
     "vessels/desktop-preferences-probe": unit(
         "5db433b791b3337e62d3e856d4b6ae08ac178052", "v1-rc.1", True
     ),

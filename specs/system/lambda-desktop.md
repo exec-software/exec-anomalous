@@ -53,6 +53,12 @@ dimension of the selected free card while the desktop owns focus.
 Stage, split and Wiring views keep their own geometry. **Home** reveals
 the editable desk while retaining the stage. See [ADR 0254](../../docs/adr/0254-resize-free-cards.md).
 
+The [development guest](../../docs/adr/0400-restore-two-uniscreen-desks.md)
+restores the last verified arrangements of Workspace and Input together.
+Both cards keep their free bounds under an active or held stage. Start on
+Workspace with empty undo and redo histories. A saved pair contains no
+pointer capture, preview, transient overlay or live application handle.
+
 ## Split dividers
 
 A split starts centred. Drag the shared edge to resize the two panes

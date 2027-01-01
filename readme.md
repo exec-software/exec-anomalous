@@ -135,8 +135,10 @@ search for `tune` in the palette. **Up** and **Down** cycle through
 Copper, Lagoon and Iris. Press **Space** to play or pause, or drag the
 timeline to stop on a frame. **Enter** applies the preview. **Escape**
 keeps your existing backdrop. Type `desktop` at the shell to relaunch
-with the applied Canvas. To keep your choice when closing QEMU, use a
-[Canvas profile](docs/optional-runtime.md#remember-canvas-settings).
+with the applied Canvas and both desk arrangements. To keep them across
+QEMU boots, use [Canvas](docs/optional-runtime.md#remember-canvas-settings)
+and [Desks](docs/optional-runtime.md#remember-desk-layouts) profiles.
+Each profile can be used independently.
 
 [Oculus](https://github.com/exec-software/exec-anomalous-grimoire-oculus/blob/main/readme.md#boot-the-uniscreen-in-anomalous) composites
 the desktop on the CPU by default. **Settings → Display** shows the

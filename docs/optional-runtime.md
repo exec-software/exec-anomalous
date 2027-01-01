@@ -474,7 +474,7 @@ uses instruction-relative addressing within the existing fixed workspace.
 Both desks share the theme, backdrop, motion, Ember tide colour and
 phase. **Q** returns to the shell. Type `desktop` to start another
 service with the last [verified Canvas](adr/0388-remember-the-applied-uniscreen-canvas.md).
-Other desk state starts fresh. A moving background resumes from the
+Both desk arrangements also survive a relaunch. A moving background resumes from the
 last explicit edit. Preview, Cancel and idle animation never save a frame.
 
 To keep this preference across QEMU boots, use a trusted x86-64 Linux
@@ -503,6 +503,35 @@ queue image built above. Append a Radeon queue-host executable to
 python3 -I -B -m unittest discover -s scripts -p test_uniscreen_canvas.py
 python3 -I -B scripts/uniscreen-queue.py canvas-check
 ```
+
+### Remember desk layouts
+
+Resize a free card with its lower-right grip or **Shift+Arrow**. Press
+**Tab** and change the other desk. Return to the shell with **Q** and
+type `desktop`. Workspace opens first. Both desks retain their card
+bounds, instruments and arrangement. **H** can bring back a held split
+with its divider where you left it. Undo history and shortcuts start fresh.
+
+To restore both desks across QEMU boots, build the queue image above and
+choose a dedicated file for the [pair](adr/0400-restore-two-uniscreen-desks.md).
+Use either profile by itself or both together.
+
+```sh
+state="${XDG_STATE_HOME:-$HOME/.local/state}/anomalous"
+python3 -I -B scripts/uniscreen-queue.py run --desks-profile "$state/Desks" --canvas-profile "$state/Canvas"
+```
+
+Close the QEMU window normally. The launcher saves both desks in one
+private 36-byte file only after a verified edit. Tab, an interrupted
+drag and an idle restart leave the file untouched. A malformed profile
+falls back to defaults and the launcher refuses to overwrite it. Use a
+different file if another session is editing that layout.
+
+Run `python3 -I -B scripts/uniscreen-queue.py desks-check` for a headless
+round trip with temporary files. Append the queue host and its usual
+renderer flags to stop the GPU on release and verify CPU replay. The
+linked host accepts the same four unsigned decimal words, separated by
+commas, in `ANOMALOUS_RADEON_DESKS`.
 
 ## Hosted Radeon renderer
 
