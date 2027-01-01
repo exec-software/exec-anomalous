@@ -278,9 +278,9 @@ defines the guest boundary and [ADR 0309](../../docs/adr/0309-check-darwin-bsd-r
 defines the two replies. General descriptor handling, external program
 loading and dynamic linking remain open.
 
-## Android 16 linker allocator page (2026-12-31)
+## Android 16 linker allocator name (2027-01-01)
 
-The pinned x86-64 `linker64` runs twenty times per boot at 96 and 320 MiB
+The pinned x86-64 `linker64` runs 21 times per boot at 96 and 320 MiB
 with the API 35 PIE mapped alongside it. The first four launches hold
 `ARCH_SET_FS`, `getpid`, `mmap` and `set_tid_address` respectively.
 
@@ -423,7 +423,7 @@ The twentieth launch answers that request. The caller still owns its
 thread storage, random state and guarded signal stack. The supervisor
 refuses an 8 KiB proposal, a duplicate stage and a completion returning
 the stack base. It then publishes one zeroed, writable, non-executable
-page at `0x1c0000000`. Only this caller reaches thirteen mappings.
+page at `0x1c0000000`. This brings the caller to thirteen mappings.
 The observer keeps three.
 
 Sequence 24 holds `prctl(PR_SET_VMA, PR_SET_VMA_ANON_NAME, …)` at
@@ -433,7 +433,19 @@ at `0x60009406`. The guest checks all 27 bytes. Replay checks the same
 bytes against the retained interpreter and requires the unused argument
 to be zero. No name is assigned. Teardown withdraws this page before
 restoring the image permissions and releasing the three older mappings.
-Replay accepts at most 512 KiB per boot and 4 KiB per record.
+
+The [twenty-first launch](../../docs/adr/0409-name-bionics-first-allocator-page.md)
+reaches the same naming request. The supervisor refuses result 1 and
+preserves the ticket. Result 0 installs the label for the exact first
+page and advances the three older name bindings. Bionic can now use
+the page. The next request must see the original label bytes, the same
+writable page with inaccessible neighbours and the guarded stack.
+
+Sequence 25 repeats the six arguments of sequence 23 at the same
+instruction and stack pointer. The new ticket is distinct. The guest
+holds this request and withdraws the named page before restoring the
+image permissions. No second page is staged. The 578 records must fit
+within 576 KiB per boot and 4 KiB per record.
 
 From the fifth launch onward the caller retains its thread pointer and
 both links to the separate 12 KiB allocation. The registered word remains 1 until

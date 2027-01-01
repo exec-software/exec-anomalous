@@ -17,10 +17,10 @@ open.
 
 ### Android linker
 
-[Bionic's first allocator page](adr/0403-map-bionics-first-allocator-page.md)
-is live alongside thread storage, random state and the guarded signal
-stack in launch twenty. Next, bind the requested name to that page
-and follow the interpreter to its next call.
+Bionic [names its first allocator page](adr/0409-name-bionics-first-allocator-page.md)
+and uses it before requesting another page from the same instruction.
+Next, give the second allocation its own address and lifetime while the
+first page, signal stack guard and older bindings remain live.
 Signal delivery and application entry remain separate milestones.
 
 ### Desktop and file model

@@ -91,25 +91,25 @@ ran one ROT13 process through 4,097 writes and a final EOF under KVM.
 ASCII chunks up to the preceding write count.
 Recovery from a processor exception remains open.
 
-## Current Android checkpoint — Bionic gets its first allocator page
+## Current Android checkpoint — Bionic names and uses its first allocator page
 
-`./djinn run -- android-linker-smoke` runs twenty launches. The
-nineteenth stops at a one-page allocation after two thread queries.
-The twentieth returns `0x1c0000000` and holds the request to name that
-page `bionic_alloc_small_objects`. The two read-only image ranges,
-stack guard and three earlier allocations survive the return.
+`./djinn run -- android-linker-smoke` runs 21 launches. The twentieth
+returns `0x1c0000000` and holds the request to name that page. The
+twenty-first installs `bionic_alloc_small_objects`. Bionic writes to the
+page, then asks for another 4 KiB from the same instruction. The request
+stays pending at sequence 25.
 
-Next, apply the name to this allocation. Signal delivery remains
-untested. The dynamic API 35 program has only printed its 21 bytes on
-the stock emulator.
+Next, support a distinct second page while preserving the first. Signal
+delivery remains untested. The dynamic API 35 program has only printed
+its 21 bytes on the stock emulator.
 
 Keep `./djinn run -- android-ndk-guest-smoke` for the freestanding NDK entry and
 Rust editor comparison. Use `./djinn run -- android-ndk-inspect` for the separate
 four-image process plan.
 
-[ADR 0403](../../docs/adr/0403-map-bionics-first-allocator-page.md) ·
-[Run the checks](https://github.com/exec-software/exec-anomalous-tools-android-ndk/blob/57d75c0ed5ec0960343b2e6348f2020aa83cc489/README.md) ·
-[Linker measurements](../Development/2026-12-31%20Android%20Linker%20Allocator%20Page.md)
+[ADR 0409](../../docs/adr/0409-name-bionics-first-allocator-page.md) ·
+[Run the checks](https://github.com/exec-software/exec-anomalous-tools-android-ndk/blob/f7265c40ccaa48bd3a78aec7cb1586e76c68e266/README.md) ·
+[Linker measurements](../Development/2027-01-01%20Android%20Linker%20Allocator%20Name.md)
 
 Keep Linux as a regression while Android work continues. The Windows
 console experiment runs independently of Android and the Apple work.

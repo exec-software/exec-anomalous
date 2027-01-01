@@ -238,7 +238,7 @@ it. Searches and changes to the view preserve the file's identity and history.
   writes a line, and [`cat`](docs/adr/0211-copy-linux-standard-input-through-cat.md)
   copies binary and text input. General Linux applications remain unsupported.
 - The [Android NDK test](https://github.com/exec-software/exec-anomalous-tools-android-ndk/blob/57d75c0ed5ec0960343b2e6348f2020aa83cc489/README.md) runs x86-64 startup code
-  and a syscall in the guest. The [Android 16 linker test](docs/adr/0403-map-bionics-first-allocator-page.md)
+  and a syscall in the guest. The [Android 16 linker test](docs/adr/0409-name-bionics-first-allocator-page.md)
   sets up the initial thread, supplies 40 bytes from guest RDRAND and
   names the page used for Bionic's random state. The linker receives
   48 KiB for additional stacks. The guest protects the first 16 KiB
@@ -247,8 +247,9 @@ it. Searches and changes to the view preserve the file's identity and history.
   and names the next segment's 112 KiB zero-fill range `.bss`. It
   protects 16 KiB of libc globals, reopens them for initialization
   and makes them read-only again. Bionic gets the same thread ID from
-  two more `gettid()` calls. It receives a 4 KiB allocator page and
-  asks to name it `bionic_alloc_small_objects`. The guest holds that request.
+  two more `gettid()` calls. It names its first 4 KiB allocator page
+  `bionic_alloc_small_objects` and writes to it. The guest holds the
+  next request for another page.
   The dynamic program has yet to enter. Anomalous cannot launch APKs.
 - Six x86-64 Mach-O profiles exercise Darwin calls from user
   space. The [raw caller](https://github.com/exec-software/exec-anomalous-tools-darwin/blob/6185e6610318c714295665de7a0156e5f7b68fb4/README.md)
