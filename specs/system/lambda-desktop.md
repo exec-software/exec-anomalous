@@ -43,8 +43,18 @@ move it or the lower-right grip to resize it. Capture the card, mode,
 original rectangle and pointer anchor together. Preview from that anchor
 and keep the top-left corner fixed during resize. Bound each dimension
 independently so that the controls stay usable and the card fits its field.
-Use the resulting rectangle for painting, picking and subsequent moves.
+Use the resulting rectangle for layout, resize limits and subsequent moves.
 Snap uses the current dimensions of both cards and acts only on moves.
+
+An instrument can choose a frame inside those bounds. Draw and hit-test
+the same outline. For a tool drop, test the current instrument's frame
+and preview the incoming instrument's frame. Leave excluded pixels
+available to content underneath.
+In the [development guest](../../docs/adr/0402-separate-reactor-navigation-from-placement.md)
+Pointer cuts 40 pixels from the upper-right and lower-left corners.
+Geometry, Session and Keyboard keep rectangular frames. The outline
+follows the instrument through a change of card, resize or split.
+The card's bounds and the instrument's semantic identity remain intact.
 
 Release commits the final preview as one edit. A stationary gesture or
 one that returns to the same rectangle preserves history. Escape, loss
@@ -204,17 +214,33 @@ A package can reproduce a familiar IDE layout while leaving its editor,
 debugger and output individually available.
 
 Reactor groups shipped views, personal workbenches and exposed tools
-by application identity. Search across all three. A disclosure control
-opens an application without placing it. Dragging its header into free
-view uses the same shipped view as **Default**. Prefer the declared
-default and fall back to the first shipped view. If there are no views,
+by application identity. Search across all three. Clicking an application
+or pressing **Enter** on its row toggles its children. A **Desks** entry
+switches tabs. Choosing a view places it on the active desk. Dragging
+the application header onto a free desk uses the same shipped view
+as **Default view**. Prefer the declared default and fall back to the
+first shipped view. If there are no views,
 offer the tools alone. A drop must fit and be authorized as one edit,
 including when a one-card view also has an individual tool command.
 Never infer package identity from a display title.
 
-The [development toolbox](../../docs/adr/0401-browse-applications-on-uniscreen.md)
-implements two built-in groups and one session slot per group. The
-following workflow describes the full package model.
+In the hosted Dimension SDK, `anomalous.reactor` exposes `palette_tree`.
+It projects a typed tree from a live palette and the host's visible tabs.
+The same tab can have distinct entries under **Custom views** and
+**Desks**. Keep the nodes separate by ID and parent. The host owns
+disclosure state, verifies the current target and authorizes each action.
+
+The [booted Reactor](../../docs/adr/0402-separate-reactor-navigation-from-placement.md)
+uses the built-in Workspace and Input groups. Each has a free default,
+one split and two tools. A custom view captures the current composition,
+including tools from either group. Each group can hold two named views
+until service exit. Saving, browsing or cancelling a view leaves the
+desk history intact. Applying a changed view is one edit. Keep session
+names out of the [two-desk record](../../docs/adr/0400-restore-two-uniscreen-desks.md).
+The Reactor tree is a navigation aid. Native files retain their
+[single root and tags](filesystem.md) regardless of where a view appears.
+
+The following workflow describes the full package model.
 
 1. Open the Reactor and select an application. Choose a shipped view to
    place the developer's arrangement or inspect its pieces.

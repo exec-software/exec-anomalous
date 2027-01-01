@@ -141,9 +141,11 @@ and [Desks](docs/optional-runtime.md#remember-desk-layouts) profiles.
 Each profile can be used independently.
 
 Press **R** for the [Reactor toolbox](docs/optional-runtime.md#reactor-toolbox).
-Open the Input chevron to see its layouts and tools. Drag the app name
-onto the free desk to preview both cards, or type `pointer` and press
-**Enter** to place just Pointer. **Ctrl+Z** undoes the placement.
+Click **Input** under **Applications** to explore its views and tools.
+Choose **Default view** to put Pointer and Keyboard on the current desk,
+or type `pointer` and press **Enter** to place just Pointer. **Ctrl+Z**
+undoes the placement. Choose **Input** under **Desks** to switch tabs.
+Each app can keep two named custom views until the desktop service exits.
 
 [Oculus](https://github.com/exec-software/exec-anomalous-grimoire-oculus/blob/main/readme.md#boot-the-uniscreen-in-anomalous) composites
 the desktop on the CPU by default. **Settings → Display** shows the

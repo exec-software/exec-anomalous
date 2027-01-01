@@ -412,7 +412,9 @@ def exec_anomalous_uniscreen_check_session(vm):
     vm.button(True)
     vm.button(False)
     vm.frame(card_frames - 1)
-    vm.screen("across", (233, 11, 0x994131), (490, 74, 0xAA4735), (532, 74, 0x3D3A37))
+    # Pointer's diagonal exposes the canvas opposite Session's square edge.
+    vm.screen("across", (233, 11, 0x994131), (490, 74, 0x312926),
+              (490, 110, 0xA14435), (532, 74, 0x3D3A37))
     # The two split panes fill the desk with a narrow central gap.
     exec_anomalous_uniscreen_check_display(
         vm, "display", (233, 202, 0xBC4C38), (322, 320, 0xC44E3A),
@@ -819,27 +821,31 @@ def exec_anomalous_uniscreen_pointer(vm):
     return move, click
 
 
+# App focus in the folded tree and result focus in a search are distinct.
+reactor_workspace = (656, 211, 0xC44E3A)
+reactor_result = (656, 185, 0xC44E3A)
+
+
 def exec_anomalous_uniscreen_reactor_search(vm, capture):
-    # The focus bar and the Default layout icon disappear on no matches.
-    # Enter must be inert. Escape clears the query before closing Reactor.
-    focus = (656, 185, 0xC44E3A)
-    default = (691, 272, 0xE8E5E0)
-    blank = (691, 272, 0x2A2826)
+    # Enter is inert on no matches. Escape clears the query first.
     vm.key("r")
-    capture("reactor-open", focus, default)
+    capture("reactor-open", reactor_workspace)
     for key in ("z", "z", "ret"):
         vm.key(key)
-    capture("reactor-empty", (656, 185, 0x2A2826), blank)
+    capture("reactor-empty", (656, 185, 0x2A2826), (656, 211, 0x2A2826))
     vm.key("esc")
-    capture("reactor-clear", focus, default)
+    capture("reactor-clear", reactor_workspace)
     for key in "poi":
         vm.key(key)
-    capture("reactor-pointer", focus, blank)
+    capture("reactor-pointer", reactor_result)
     vm.key("ret")
-    # Ink in Pointer and Session. A search places just one instrument.
-    capture("reactor-placed", first_card, (113, 221, 0xBDBAB6), (590, 216, 0xCECBC6))
+    # Only Pointer cuts the top-right and bottom-left corners.
+    capture("reactor-placed", first_card, (113, 221, 0xBDBAB6), (590, 216, 0xCECBC6),
+            (491, 199, 0x3F2D29), (62, 589, 0x29312E), (470, 215, 0xA74736),
+            (83, 572, 0x8D3F31), (491, 589, 0xB74B39))
     vm.key("ctrl", "z", frames=2)
-    capture("reactor-undo", first_card, (142, 216, 0xBCB9B6), (590, 216, 0xCECBC6))
+    capture("reactor-undo", first_card, (142, 216, 0xBCB9B6), (590, 216, 0xCECBC6),
+            (491, 199, 0xB94B39), (62, 589, 0x964133))
 
 
 def exec_anomalous_uniscreen_check_reactor(vm):
@@ -847,63 +853,82 @@ def exec_anomalous_uniscreen_check_reactor(vm):
     exec_anomalous_uniscreen_reactor_search(vm, vm.screen)
     move, click = exec_anomalous_uniscreen_pointer(vm)
     workspace = (first_card, (142, 216, 0xBCB9B6), (590, 216, 0xCECBC6))
-    inputs = (workspace_tab, (113, 221, 0xBDBAB6), (587, 216, 0xCECBC6))
+    inputs = ((113, 221, 0xBDBAB6), (587, 216, 0xCECBC6))
     normal = (491, 589, 0xB74B39)
-    wider = (501, 589, 0xB84C39)
+    wider = (501, 587, 0xB74B39)
+    preview = ((459, 365, 0xC44E3A), (500, 365, 0xC44E3A))
 
-    # Fold with the chevron, then apply the other app on this same desk.
+    def keys(*sequence):
+        for key in sequence:
+            vm.key(key)
+
+    # Enter opens the Input branch. Only its Default leaf applies the
+    # pair, and the active desk remains Workspace.
+    keys("r", "down", "ret", "down", "ret")
+    vm.screen("reactor-input", workspace_tab, *inputs)
+    # The clipped corner is canvas. A drag there must not move Pointer.
+    move(488, 201)
+    vm.button(True)
+    move(478, 201)
+    vm.button(False)
+    vm.screen("reactor-cutout", first_card, *inputs)
     vm.key("r")
-    click(974, 185)
-    for key in ("down", "right", "ret"):
-        vm.key(key)
-    vm.screen("reactor-input", *inputs)
+    click(780, 211)
+    vm.screen("reactor-expanded", reactor_workspace, (708, 246, 0xE8E5E0))
+    vm.key("left")
+    vm.screen("reactor-folded", reactor_workspace, (708, 246, 0x2A2826))
+    vm.key("esc")
+    vm.screen("reactor-header", workspace_tab, *inputs)
 
-    # Drag out and back onto the original header to cancel. A free
+    # Drag out and back onto the original folded header to cancel. A free
     # drop at (480,365) moves the two origins to (30,166) and (500,166).
     vm.key("r")
-    move(780, 185)
+    move(780, 211)
     vm.button(True)
     move(580, 280)
-    move(780, 185)
+    move(780, 211)
     vm.button(False)
-    vm.screen("reactor-invalid", (656, 185, 0xC44E3A))
+    vm.screen("reactor-invalid", reactor_workspace)
     vm.key("esc")
-    vm.screen("reactor-cancel", *inputs)
+    vm.screen("reactor-cancel", workspace_tab, *inputs)
     vm.key("r")
-    move(780, 185)
     vm.button(True)
     move(480, 365)
-    vm.screen("reactor-preview", (459, 365, 0xC44E3A), (500, 365, 0xC44E3A))
+    vm.screen("reactor-preview", *preview)
     vm.button(False)
     vm.screen("reactor-drop", (33, 166, 0x913F30), (110, 187, 0xB3B0AD),
               (501, 166, 0x403D3A), (558, 187, 0xCECBC6))
     vm.key("ctrl", "z", frames=2)
-    vm.screen("reactor-drop-undo", *inputs)
+    vm.screen("reactor-drop-undo", workspace_tab, *inputs)
 
-    # Clicking the header body restores the shipped pair. Save a real
-    # resize, choose Default, then recall that workbench in a single edit.
-    vm.key("r")
-    click(780, 185)
-    vm.screen("reactor-header", *workspace, normal)
+    # Save a real resize, reapply Default, then find that layout by name.
+    keys("r", "right", "down", "ret")
+    vm.screen("reactor-workspace", *workspace, normal)
     vm.key("shift", "right", frames=2)
-    for key in ("r", "down", "down", "down", "ret"):
-        vm.key(key)
-    vm.screen("reactor-recall-ready", (676, 369, 0xC44E3A))
+    keys("r", "right", "down", "down", "down", "ret")
+    vm.key("ret")  # Reject an empty name.
+    vm.screen("reactor-naming", (676, 211, 0xC44E3A), (838, 324, 0x413F3C))
+    keys(*"nova", "ret")
+    vm.screen("reactor-named", (695, 369, 0xC44E3A))
     vm.key("esc")
     vm.screen("reactor-saved", *workspace, wider)
-    for key in ("r", "down", "ret"):
-        vm.key(key)
+    keys("r", "right", "down", "ret")
     vm.screen("reactor-default", *workspace, normal)
-    for key in ("r", "down", "down", "down", "ret"):
-        vm.key(key)
+    keys("r", "right", "down", "down", "down", "down", "ret", *"bay", "spc", "2", "ret")
+    vm.screen("reactor-second-name", (695, 408, 0xC44E3A))
+    vm.key("ctrl", "ret", frames=2)
+    vm.screen("reactor-overwrite", (676, 211, 0xC44E3A), (838, 324, 0xC24D3A))
+    keys("esc", "esc")
+    keys("r", *"nova")
+    vm.screen("reactor-find-layout", reactor_result)
+    vm.key("ret")
     vm.screen("reactor-recall", *workspace, wider)
     vm.key("ctrl", "z", frames=2)
     vm.screen("reactor-recall-undo", *workspace, normal)
 
     # A focus-only placement must leave the pending redo intact. Cover
     # both a tool dropped on itself and a reapplication of the same pair.
-    for key in ("r", "s", "e", "s"):
-        vm.key(key)
+    keys("r", *"ses")
     move(780, 185)
     vm.button(True)
     move(780, 345)
@@ -912,33 +937,31 @@ def exec_anomalous_uniscreen_check_reactor(vm):
     vm.key("ctrl", "y", frames=2)
     vm.screen("reactor-same-tool-redo", *workspace, wider)
     vm.key("ctrl", "z", frames=2)
-    vm.key("right")
-    vm.key("r")
-    vm.key("ret")
+    keys("right", "r", "right", "down", "ret")
     vm.key("ctrl", "y", frames=2)
     vm.screen("reactor-same-layout-redo", *workspace, wider)
-    vm.key("ctrl", "z", frames=2)
+    keys("r", *"bay", "spc", "2", "ret")
+    vm.screen("reactor-second-recall", *workspace, normal)
     vm.key("left")
 
     # Up cancels capture without moving focus. The delayed button release
-    # must leave the expanded app and both original cards available.
+    # must leave the folded app and both original cards available.
     vm.key("r")
-    move(780, 185)
+    move(780, 211)
     vm.button(True)
     move(480, 365)
-    vm.screen("reactor-abort-preview", (459, 365, 0xC44E3A), (500, 365, 0xC44E3A))
+    vm.screen("reactor-abort-preview", *preview)
     vm.key("up")
     vm.button(False)
-    vm.screen("reactor-key-abort", (656, 185, 0xC44E3A), (691, 272, 0xE8E5E0))
+    vm.screen("reactor-key-abort", reactor_workspace)
 
     # At ten pixels the toolbox yields to the desk. Move straight down
     # onto Session, staying entirely inside the former panel footprint.
-    for key in "poi":
-        vm.key(key)
+    keys(*"poi")
     move(780, 185)
     vm.button(True)
     move(780, 194)
-    vm.screen("reactor-tool-held", (656, 185, 0xC44E3A))
+    vm.screen("reactor-tool-held", reactor_result)
     move(780, 195)
     vm.screen("reactor-tool-preview", (532, 365, 0xC44E3A))
     move(780, 345)
@@ -948,10 +971,23 @@ def exec_anomalous_uniscreen_check_reactor(vm):
     vm.key("ctrl", "z", frames=2)
     vm.screen("reactor-tool-undo", *workspace, normal)
 
-    for key in ("r", "left", "down", "right", "down", "down"):
-        vm.key(key)
+    keys("r", "down", "right", "down", "down")
     vm.key("ret", frames=card_frames)
-    vm.screen("reactor-input-split", workspace_tab, (50, 377, 0xA14434), (50, 398, 0x3A3936))
+    split = (workspace_tab, (67, 357, 0x954132), (50, 398, 0x3A3936))
+    vm.screen("reactor-input-split", *split)
+
+    # The Desks group folds independently. Its leaves switch tabs without
+    # applying an app or replacing the split on the original desk.
+    keys("r", "down", "down", "ret")
+    vm.screen("reactor-desks-folded", (656, 312, 0xC44E3A), (708, 360, 0x2A2826))
+    vm.key("ret")
+    vm.screen("reactor-desks-open", (656, 312, 0xC44E3A), (708, 360, 0xC44E3A))
+    keys("esc", "r", "down", "down", "down", "down", "ret")
+    vm.screen("reactor-input-desk", (518, 31, 0xAA4635), *inputs, normal)
+    vm.key("r")
+    vm.screen("reactor-input-focus", (656, 257, 0xC44E3A))
+    keys("down", "down", "ret")
+    vm.screen("reactor-workspace-desk", *split)
 
 
 def exec_anomalous_uniscreen_check_resize(vm):
