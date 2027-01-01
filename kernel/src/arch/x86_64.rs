@@ -656,8 +656,7 @@ mod workspace_runtime;
 #[cfg(test)]
 mod display_pci;
 
-// ADR 0390. Compiled always: the enumerator is kernel-private and has no
-// consumer yet, so its items are allowed to be dead inside the module.
+// ADR 0390. The diagnostic owns the bus-zero configuration selector.
 mod pci;
 
 // ADR 0391. Kernel-private firmware discovery.
@@ -667,14 +666,12 @@ mod acpi;
 // fixtures run under `cargo test -p kernel --lib`; the module reports and
 // computes, and enables nothing on its own.
 mod apic;
-// ADR 0392. Kernel-private TSC deadline clock. Compiled under the `timebase`
-// feature, or when tests need the calibration logic. The module reports
-// and computes, and arms nothing on its own — `interrupts` decides whether
-// to call `apply` and `acknowledge_deadline`.
-#[cfg(any(test, feature = "timebase"))]
+// ADR 0398. The diagnostic reads HPET capabilities. The timebase feature
+// also compiles the separate deadline experiment. Both keep the PIT.
+#[cfg(any(test, feature = "platform_probe"))]
 mod clock;
 
-// The boot-path consumer for both, behind its own feature.
+// Feature-only consumer of the firmware and device descriptions.
 #[cfg(all(feature = "platform_probe", not(test)))]
 pub mod platform_probe;
 

@@ -122,31 +122,17 @@ impl configuration_allocation {
     }
 }
 
-/// What the HPET table says about the high-precision event timer.
-#[derive(Clone, Copy, Debug)]
+/// Firmware describes the timer block. Only its MMIO capabilities register
+/// supplies the counter period (IA-PC HPET 1.0a §§2.3.4 and 3.2.4).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(super) struct hpet_info {
-    /// Physical base address of the HPET register file.
+    pub block_id: u32,
     pub base: u64,
-    /// HPET period in femtoseconds; the counter frequency is 1e15 / period.
-    pub period: u32,
-}
-
-/// An HPET with no register file is absent, so the probe answers none.
-impl Default for hpet_info {
-    fn default() -> Self {
-        Self { base: 0, period: 0 }
-    }
-}
-
-impl hpet_info {
-    /// The HPET counter frequency in hertz, derived from the firmware-reported
-    /// period in femtoseconds. Zero period means the firmware reported nothing.
-    pub fn frequency(&self) -> Option<u64> {
-        if self.period == 0 {
-            return None;
-        }
-        Some(u64::from(1_000_000_000_000_000u64) / u64::from(self.period))
-    }
+    pub number: u8,
+    /// Minimum periodic interval in counter ticks, independent of frequency.
+    pub minimum_tick: u16,
+    /// Low nibble only. The upper nibble is reserved for OEM attributes.
+    pub page_protection: u8,
 }
 
 /// What the MADT says about interrupt delivery.
@@ -364,7 +350,7 @@ pub(super) fn read_table(read: reader, address: u64) -> Result<acpi_table, acpi_
     let mut head = [0u8; sdt_header_length as usize];
     fetch(read, address, &mut head)?;
     let length = dword(&head, 4);
-    if length < sdt_header_length || length > max_table_length {
+    if !(sdt_header_length..=max_table_length).contains(&length) {
         return Err(acpi_error::malformed);
     }
     if !sums_to_zero(read, address, length)? {
@@ -399,7 +385,7 @@ pub(super) fn tables(
     }
     let width = anchor.entry_width();
     let body = root.length - sdt_header_length;
-    if body % width != 0 {
+    if !body.is_multiple_of(width) {
         return Err(acpi_error::malformed);
     }
     let count = body / width;
@@ -566,7 +552,7 @@ pub(super) fn configuration_space(
         return Err(acpi_error::malformed);
     }
     let body = table.length - first;
-    if body % allocation_length != 0 {
+    if !body.is_multiple_of(allocation_length) {
         return Err(acpi_error::malformed);
     }
     let mut found = configuration_space {
@@ -600,39 +586,44 @@ pub(super) fn configuration_space(
     Ok(found)
 }
 
-/// Summarize the HPET table: the register-file base and the counter period.
-///
-/// The HPET table is 56 bytes of fixed structure after the 36-byte header.
-/// Only the fields this record needs are decoded: the 8-byte base address at
-/// offset 44 and the 4-byte period at offset 48. The rest is firmware
-/// metadata — the UID, the OEM fields — that the kernel has no use for.
-///
-/// A table that is present but too short fails as malformed; an absent HPET
-/// is reported as a zero-base info, the same form the parser yields for an
-/// unreadable region. The caller checks `frequency()` to distinguish them.
+/// Decode a checksummed revision-one HPET table from the root walk.
+/// The entire table is 56 bytes, including the 36-byte SDT header. Bytes
+/// 44..52 are one GAS address. Discovery alone authorizes no access to it.
 pub(super) fn hpet(read: reader, table: &acpi_table) -> Result<hpet_info, acpi_error> {
-    if table.signature != *b"HPET" {
+    const body_length: usize = 20;
+    if table.signature != *b"HPET"
+        || table.revision != 1
+        || table.length != sdt_header_length + body_length as u32
+    {
         return Err(acpi_error::malformed);
     }
-    const hpet_fixed_offset: u32 = sdt_header_length + 4;
-    // The HPET register-file base address and the counter period live at
-    // table offsets 44 and 48. Within `body`, which starts at hpet_fixed_offset,
-    // they are at bytes 4 and 8 respectively.
-    const hpet_base_body_offset: usize = 4;
-    const hpet_period_body_offset: usize = 8;
-    if table.length < hpet_fixed_offset + hpet_period_body_offset as u32 + 4 {
+    let body_address = table
+        .address
+        .checked_add(u64::from(sdt_header_length))
+        .ok_or(acpi_error::unreadable)?;
+    let mut body = [0u8; body_length];
+    fetch(read, body_address, &mut body)?;
+    // Accept a system-memory register block with no bit offset. QEMU
+    // leaves the GAS width unspecified. HPET 1.0a reserves the fourth byte.
+    let base = quad(&body, 8);
+    let page_protection = body[19] & 0xf;
+    if body[4] != 0
+        || !matches!(body[5], 0 | 32 | 64)
+        || body[6] != 0
+        || body[7] != 0
+        || base == 0
+        || !base.is_multiple_of(1024)
+        || page_protection > 2
+    {
         return Err(acpi_error::malformed);
     }
-    let mut body = [0u8; 56];
-    fetch(
-        read,
-        table.address + u64::from(hpet_fixed_offset),
-        &mut body,
-    )?;
-    let mut info = hpet_info::default();
-    info.base = quad(&body, hpet_base_body_offset);
-    info.period = dword(&body, hpet_period_body_offset);
-    Ok(info)
+    Ok(hpet_info {
+        block_id: dword(&body, 0),
+        base,
+        number: body[16],
+        minimum_tick: word(&body, 17),
+        page_protection,
+    })
 }
 
 #[cfg(not(test))]
@@ -859,7 +850,7 @@ mod tests {
 
     #[test]
     fn an_absent_anchor_is_reported_without_reading_outside_the_window() {
-        let mut built = space::new();
+        let built = space::new();
         assert_eq!(
             find_anchor(&mut built.reader()),
             Err(acpi_error::anchor_absent)
@@ -1156,6 +1147,96 @@ mod tests {
         );
     }
 
+    fn hpet_body(base: u64) -> [u8; 20] {
+        let mut body = [0; 20];
+        body[..4].copy_from_slice(&0x8086_a201u32.to_le_bytes());
+        body[8..16].copy_from_slice(&base.to_le_bytes());
+        body
+    }
+
+    #[test]
+    fn hpet_consumes_only_the_twenty_bytes_after_the_header() {
+        let base = 0x1234_fed0_0000;
+        let mut body = hpet_body(base);
+        body[16..].copy_from_slice(&[1, 0x34, 0x12, 0xb2]);
+        let bytes = table(b"HPET", &body);
+        let address = readable_limit - 56;
+        let mut memory = space::new();
+        memory.place(address, truncate(&bytes));
+        let descriptor = read_table(&mut memory.reader(), address).unwrap();
+        let decoded = hpet(&mut memory.reader(), &descriptor).unwrap();
+        assert_eq!(
+            decoded,
+            hpet_info {
+                base,
+                block_id: 0x8086_a201,
+                number: 1,
+                minimum_tick: 0x1234,
+                page_protection: 2,
+            }
+        );
+    }
+
+    #[test]
+    fn hpet_refuses_short_extended_or_unsupported_tables_before_reading() {
+        let descriptor = acpi_table {
+            signature: *b"HPET",
+            address: u64::MAX,
+            revision: 1,
+            length: 56,
+        };
+        let mut no_read = |_: u64, _: &mut [u8]| panic!("invalid HPET read");
+        for length in 0..56 {
+            assert_eq!(
+                hpet(
+                    &mut no_read,
+                    &acpi_table {
+                        length,
+                        ..descriptor
+                    }
+                ),
+                Err(acpi_error::malformed)
+            );
+        }
+        for invalid in [
+            acpi_table {
+                signature: *b"APIC",
+                ..descriptor
+            },
+            acpi_table {
+                revision: 2,
+                ..descriptor
+            },
+            acpi_table {
+                length: 57,
+                ..descriptor
+            },
+        ] {
+            assert_eq!(hpet(&mut no_read, &invalid), Err(acpi_error::malformed));
+        }
+        assert_eq!(hpet(&mut no_read, &descriptor), Err(acpi_error::unreadable));
+    }
+
+    #[test]
+    fn hpet_accepts_q35_memory_and_declines_incompatible_address_descriptors() {
+        let decode = |body: &[u8]| {
+            let mut memory = space::new();
+            memory.place(0x1000, truncate(&table(b"HPET", body)));
+            let descriptor = read_table(&mut memory.reader(), 0x1000).unwrap();
+            hpet(&mut memory.reader(), &descriptor)
+        };
+        let valid = hpet_body(0xfed0_0000);
+        assert_eq!(decode(&valid).unwrap().base, 0xfed0_0000);
+        for (index, value) in [(4, 1), (5, 8), (6, 1), (7, 1), (19, 3)] {
+            let mut body = valid;
+            body[index] = value;
+            assert_eq!(decode(&body), Err(acpi_error::malformed));
+        }
+        for base in [0, 0xfed0_0004] {
+            assert_eq!(decode(&hpet_body(base)), Err(acpi_error::malformed));
+        }
+    }
+
     #[test]
     fn mcfg_reports_each_allocation_and_the_bytes_it_spans() {
         let mut body = [0u8; 8 + 32];
@@ -1215,7 +1296,7 @@ mod tests {
         assert!(!readable(readable_limit - 1, 2));
         assert!(!readable(readable_limit, 1));
         assert!(!readable(u64::MAX, 1), "an address that wraps was allowed");
-        let mut built = space::new();
+        let built = space::new();
         assert_eq!(
             read_table(&mut built.reader(), readable_limit - 8),
             Err(acpi_error::unreadable)

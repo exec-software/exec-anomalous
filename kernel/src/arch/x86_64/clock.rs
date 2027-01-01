@@ -1,50 +1,50 @@
-//! TSC-based platform time source, calibrated by HPET.
+//! HPET counter frequency and bounded TSC calibration (ADRs 0393 and 0398).
 //!
-//! ADR 0393 establishes this as the platform timebase: HPET calibrates the
-//! TSC frequency, and the TSC deadline timer replaces the PIT for periodic
-//! interrupts. The coarse monotonic clock in `crate::time` is unchanged —
-//! its tick still advances one per timer interrupt — but the interrupt now
-//! comes from the TSC deadline MSR instead of the PIT channel.
-//!
-//! If HPET is absent, the TSC is unavailable, or the deadline MSR cannot be
-//! written, the caller keeps the PIT. The only hard failure is an HPET that
-//! is present but stops counting during calibration; that hangs the boot
-//! by design, because a timebase that cannot be measured is worse than no
-//! timebase at all.
+//! The diagnostic image reads the capabilities register only. A measured
+//! frequency does not establish a live counter, invariant TSC or LAPIC route.
+//! The separate timebase experiment therefore keeps PIT delivery until an
+//! owner can supply that full handoff.
 
+#[cfg(feature = "timebase")]
 use core::arch::asm;
 
-use super::acpi;
-
-// ---------------------------------------------------------------------------
-// Hardware constants
-// ---------------------------------------------------------------------------
+/// IA-PC HPET 1.0a §2.3.4. Bits 63..32 of General Capabilities give the
+/// counter period in femtoseconds. A conforming counter runs at least 10 MHz.
+pub(super) fn hpet_frequency(period_fs: u32) -> Option<u64> {
+    (1..=100_000_000)
+        .contains(&period_fs)
+        .then(|| 1_000_000_000_000_000 / u64::from(period_fs))
+}
 
 /// IA32_TSC_DEADLINE MSR: writing it arms the next timer interrupt at the
 /// TSC value written. Requires a calibrated TSC and a running LAPIC.
+#[cfg(feature = "timebase")]
 const ia32_tsc_deadline: u32 = 0x6e0;
 
-/// Local APIC base and EOI register. On x86_64 the LAPIC is at IA32_LAPIC_BASE
-/// (0xfee00000); the EOI register is at byte offset 0xb0. The write is a
-/// single 32-bit store with value 0 (only the low byte is meaningful).
+/// xAPIC default MMIO location for the experimental deadline route.
+/// The route must be established and verified before use.
+#[cfg(feature = "timebase")]
 const lapic_base: u64 = 0xfee0_0000;
+#[cfg(feature = "timebase")]
 const lapic_eoi_offset: u64 = 0xb0;
+#[cfg(feature = "timebase")]
 const lapic_eoi_address: u64 = lapic_base + lapic_eoi_offset;
-
-/// HPET timer registers, relative to the HPET base.
-const hpet_counter_lsb: u64 = 0xf0;
-const hpet_counter_msb: u64 = 0xf4;
 
 /// The minimum counter advance the calibration waits for. Too small and the
 /// TSC delta is noise; too large and the boot stalls. 24 MHz * 256 us ~ 6144
 /// ticks, plenty for a stable ratio.
-const calibration_min_advance: u64 = 6144;
+#[cfg(any(feature = "timebase", test))]
+const calibration_min_advance: u32 = 6144;
+#[cfg(any(feature = "timebase", test))]
+const calibration_poll_limit: usize = 65_536;
 
 /// TSC frequency must be at least 100 MHz for the deadline timer to be useful;
 /// below that, the PIT is more reliable.
+#[cfg(any(feature = "timebase", test))]
 const tsc_minimum_frequency: u64 = 100_000_000;
 
-/// TSC frequency must not exceed 5 GHz; anything higher is firmware error.
+/// This experiment accepts samples through 5 GHz.
+#[cfg(any(feature = "timebase", test))]
 const tsc_maximum_frequency: u64 = 5_000_000_000;
 
 // ---------------------------------------------------------------------------
@@ -53,6 +53,7 @@ const tsc_maximum_frequency: u64 = 5_000_000_000;
 
 /// Read the time-stamp counter. The TSC is free-running and has no side
 /// effects, so a plain `rdtsc` is sufficient; no `rdtscp` or AUX MSR needed.
+#[cfg(feature = "timebase")]
 fn read_tsc() -> u64 {
     let low: u32;
     let high: u32;
@@ -64,6 +65,7 @@ fn read_tsc() -> u64 {
 }
 
 /// Write the TSC deadline MSR to arm the next timer interrupt.
+#[cfg(feature = "timebase")]
 unsafe fn write_tsc_deadline(value: u64) {
     unsafe {
         asm!("wrmsr", in("ecx") ia32_tsc_deadline, in("eax") value as u32,
@@ -72,44 +74,10 @@ unsafe fn write_tsc_deadline(value: u64) {
     }
 }
 
-// ---------------------------------------------------------------------------
-// HPET counter access
-// ---------------------------------------------------------------------------
-
-/// Trait abstracting the HPET counter read. Under non-test this is a volatile
-/// read of the mapped register file; tests inject a stand-in.
-pub(super) trait hpet_ports {
-    fn read_counter(&self) -> u64;
-}
-
-/// The real HPET counter: two 32-bit registers at 0xf0/0xf4, latched by
-/// reading the LSB first. The hardware returns the same value captured at
-/// the LSB read for the MSB read, so a single LSB-then-MSB pair is atomic.
-struct hardware_hpet {
-    base: u64,
-}
-
-impl hpet_ports for hardware_hpet {
-    fn read_counter(&self) -> u64 {
-        use core::ptr;
-        // SAFETY: The caller has verified the HPET base is readable and
-        // mapped. The read is volatile so it is not reordered with the
-        // calibration waits.
-        unsafe {
-            let lsb = ptr::read_volatile((self.base + hpet_counter_lsb) as *const u32) as u64;
-            let msb = ptr::read_volatile((self.base + hpet_counter_msb) as *const u32) as u64;
-            (msb << 32) | lsb
-        }
-    }
-}
-
-// ---------------------------------------------------------------------------
-// Time source
-// ---------------------------------------------------------------------------
-
 /// A calibrated TSC time source. The frequency is the TSC ticks per second,
 /// measured against the HPET counter. `tick_period` is the TSC delta between
 /// two consecutive timer interrupts.
+#[cfg(any(feature = "timebase", test))]
 #[derive(Clone, Copy, Debug)]
 pub(super) struct tsc_time_source {
     /// TSC ticks per second, measured against HPET.
@@ -119,6 +87,7 @@ pub(super) struct tsc_time_source {
     tick_period: u64,
 }
 
+#[cfg(any(feature = "timebase", test))]
 impl tsc_time_source {
     /// The frequency this source measured, for verification.
     #[allow(dead_code)]
@@ -134,6 +103,7 @@ impl tsc_time_source {
     /// Read a fine-grained TSC tick count. This is safe to call without
     /// disabling interrupts; the TSC is a free-running register with no
     /// side effects.
+    #[cfg(all(feature = "timebase", not(test)))]
     #[inline]
     pub fn read_tsc(&self) -> u64 {
         read_tsc()
@@ -146,6 +116,7 @@ impl tsc_time_source {
     ///
     /// Must be called with external interrupts disabled. The LAPIC must be
     /// enabled (see ADR 0392). The TSC must be invariant and calibrated.
+    #[cfg(all(feature = "timebase", not(test)))]
     pub unsafe fn arm_deadline(&self, tsc_value: u64) {
         unsafe { write_tsc_deadline(tsc_value) };
     }
@@ -155,142 +126,93 @@ impl tsc_time_source {
 // Calibration
 // ---------------------------------------------------------------------------
 
-/// Errors that can abort calibration.
-#[derive(Debug)]
+#[cfg(any(feature = "timebase", test))]
+#[derive(Debug, PartialEq, Eq)]
 pub(super) enum clock_error {
-    /// No HPET table, or the HPET reports no usable period.
     hpet_absent,
-    /// The TSC is not invariant or the frequency is implausible.
     tsc_unavailable,
-    /// The HPET counter did not advance during calibration.
     hpet_stopped,
 }
 
-/// Calibrate the TSC against the HPET counter.
-///
-/// The algorithm is a two-sample ratio: read TSC and HPET, wait for the HPET
-/// to advance by at least `calibration_min_advance` ticks, read both again,
-/// and form `delta_tsc / delta_hpet`. The result is checked against the
-/// firmware-reported HPET frequency and against a plausibility range.
-///
-/// # Safety
-///
-/// The caller must hold the BSP exclusively — no other CPU may execute this,
-/// and no interrupt path may call into the clock. Calibration is a one-shot
-/// at boot; the rest of the kernel reads the TSC directly.
-pub(super) fn calibrate(
-    hpet_info: &acpi::hpet_info,
-    target_rate: u32,
-    counter: &dyn hpet_ports,
-) -> Result<tsc_time_source, clock_error> {
-    let hpet_frequency = hpet_info.frequency().ok_or(clock_error::hpet_absent)?;
-
-    // First sample: capture TSC and HPET simultaneously. The HPET read is
-    // latched, and the TSC is free-running, so the small window between them
-    // is negligible for a multi-millisecond sample.
-    let tsc_start = read_tsc();
-    let hpet_start = counter.read_counter();
-
-    // Wait for the HPET to advance by the minimum threshold. This is a
-    // bounded busy-wait: if the HPET stops, the boot must hang rather than
-    // return a bogus frequency.
-    let mut hpet_now = hpet_start;
-    while hpet_now.wrapping_sub(hpet_start) < calibration_min_advance {
-        hpet_now = counter.read_counter();
-    }
-
-    let tsc_end = read_tsc();
-    let hpet_delta = hpet_now.wrapping_sub(hpet_start);
-
-    if hpet_delta == 0 {
-        return Err(clock_error::hpet_stopped);
-    }
-
-    // The TSC delta per HPET tick, scaled up to avoid losing precision.
-    let tsc_delta = tsc_end.wrapping_sub(tsc_start);
-    let frequency = tsc_delta * hpet_frequency / hpet_delta;
-
-    if frequency < tsc_minimum_frequency || frequency > tsc_maximum_frequency {
-        return Err(clock_error::tsc_unavailable);
-    }
-
-    let tick_period = frequency / u64::from(target_rate);
-    if tick_period == 0 {
-        return Err(clock_error::tsc_unavailable);
-    }
-
-    Ok(tsc_time_source {
-        frequency,
-        tick_period,
-    })
+/// The caller owns a coherent sample of the low HPET dword and the TSC.
+/// The low dword exists on both 32-bit and 64-bit counters. No split-register
+/// latching or unbounded retry is assumed.
+#[cfg(any(feature = "timebase", test))]
+struct reference_clock<'a> {
+    period_fs: u32,
+    sample: &'a mut dyn FnMut() -> (u32, u64),
 }
 
-// ---------------------------------------------------------------------------
-// Boot-path integration
-// ---------------------------------------------------------------------------
+#[cfg(any(feature = "timebase", test))]
+fn calibrate(
+    reference: reference_clock<'_>,
+    target_rate: u32,
+) -> Result<tsc_time_source, clock_error> {
+    let hpet_hz = hpet_frequency(reference.period_fs).ok_or(clock_error::hpet_absent)?;
+    if target_rate == 0 {
+        return Err(clock_error::tsc_unavailable);
+    }
+    let (start, tsc_start) = (reference.sample)();
+    let mut last = 0;
+    let mut last_tsc = tsc_start;
+    for _ in 0..calibration_poll_limit {
+        let (counter, tsc) = (reference.sample)();
+        if tsc < last_tsc {
+            return Err(clock_error::tsc_unavailable);
+        }
+        last_tsc = tsc;
+        let delta = counter.wrapping_sub(start);
+        // Allow a single low-word rollover. A backwards or ambiguous
+        // half-range jump is outside this short calibration interval.
+        if delta < last || delta > i32::MAX as u32 {
+            return Err(clock_error::hpet_stopped);
+        }
+        last = delta;
+        if delta < calibration_min_advance {
+            continue;
+        }
+        let elapsed = tsc - tsc_start;
+        let measured = u128::from(elapsed) * u128::from(hpet_hz) / u128::from(delta);
+        let frequency = u64::try_from(measured).map_err(|_| clock_error::tsc_unavailable)?;
+        if !(tsc_minimum_frequency..=tsc_maximum_frequency).contains(&frequency) {
+            return Err(clock_error::tsc_unavailable);
+        }
+        let tick_period = frequency / u64::from(target_rate);
+        if tick_period == 0 {
+            return Err(clock_error::tsc_unavailable);
+        }
+        return Ok(tsc_time_source {
+            frequency,
+            tick_period,
+        });
+    }
+    Err(clock_error::hpet_stopped)
+}
 
-/// The result of the timebase probe: either a calibrated TSC source or
-/// the fallback PIT.
+#[cfg(any(feature = "timebase", test))]
 #[derive(Debug)]
 pub(super) enum timebase {
-    /// TSC deadline timer, calibrated by HPET.
     tsc(tsc_time_source),
-    /// The PIT is the only timer available; frequency is the HPET rate
-    /// (which may be zero if HPET is absent).
     pit,
 }
 
-/// Boot-path integration: probe and apply.
-///
-/// These functions are `#[cfg(not(test))]` because they call
-/// `acpi::physical_reader()`, which exists only outside the test harness.
-/// The calibration logic they depend on is tested independently.
-
-/// Probe for a TSC+HPET timebase. Returns `Ok(timebase::tsc(...))` on
-/// success, or `Ok(timebase::pit)` if the firmware has no HPET (the caller
-/// falls back to the PIT). Returns `Err` if the HPET is present but
-/// calibration fails — a calibrated TSC is required if we trust the HPET at
-/// all.
-///
-/// This is the read-only probe (ADR 0392's pattern): it reads HPET and TSC
-/// but does not program the deadline MSR. The caller decides whether to apply.
-#[cfg(not(test))]
-pub(super) fn probe(target_rate: u32) -> Result<timebase, clock_error> {
-    // Walk the ACPI tables to find the HPET table. The BSP runs on the
-    // bootstrap page tables (identity-mapped below 4 GiB), so the physical
-    // reader works here without an explicit memory window.
-    let mut read = acpi::physical_reader();
-    let anchor = match acpi::find_anchor(&mut read) {
-        Ok(anchor) => anchor,
-        Err(_) => return Ok(timebase::pit),
-    };
-
-    let mut hpet_table = None;
-    let _ = acpi::tables(&mut read, &anchor, |table| {
-        if table.signature == *b"HPET" {
-            hpet_table = Some(*table);
-        }
-    });
-
-    let table = match hpet_table {
-        Some(t) => t,
-        None => return Ok(timebase::pit),
-    };
-
-    let hpet_info = match acpi::hpet(&mut read, &table) {
-        Ok(info) => info,
-        Err(_) => return Ok(timebase::pit),
-    };
-
-    if hpet_info.base == 0 || hpet_info.frequency().is_none() {
-        return Ok(timebase::pit);
+#[cfg(any(feature = "timebase", test))]
+fn select_timebase(
+    target_rate: u32,
+    reference: Option<reference_clock<'_>>,
+) -> Result<timebase, clock_error> {
+    match reference {
+        Some(clock) => calibrate(clock, target_rate).map(timebase::tsc),
+        None => Ok(timebase::pit),
     }
+}
 
-    let hpet_ports = hardware_hpet {
-        base: hpet_info.base,
-    };
-    let source = calibrate(&hpet_info, target_rate, &hpet_ports)?;
-    Ok(timebase::tsc(source))
+/// ACPI describes an address, never a grant to access a running counter.
+/// No such reference or deadline route is admitted yet. Preserve PIT delivery
+/// even if the diagnostic image subsequently reports a valid HPET period.
+#[cfg(any(feature = "timebase", test))]
+pub(super) fn probe(target_rate: u32) -> Result<timebase, clock_error> {
+    select_timebase(target_rate, None)
 }
 
 /// Apply the timebase: arm the TSC deadline timer for the next interrupt.
@@ -303,31 +225,26 @@ pub(super) fn probe(target_rate: u32) -> Result<timebase, clock_error> {
 ///
 /// Must be called with external interrupts disabled, after the LAPIC is
 /// enabled (ADR 0392) and before the first timer interrupt is expected.
+#[cfg(all(feature = "timebase", not(test)))]
 pub(super) unsafe fn apply(source: &tsc_time_source) -> bool {
     let current = source.read_tsc();
-    let next = current + source.tick_period();
+    let Some(next) = current.checked_add(source.tick_period()) else {
+        return false;
+    };
     unsafe { source.arm_deadline(next) };
     true
 }
 
 /// Acknowledge a TSC-deadline timer interrupt by writing EOI to the local
-/// APIC's EOI register. The LAPIC is at its standard x86_64 base; the write
-/// is bounded against the readable firmware window, exactly as `acpi` bounds
-/// its physical reads.
+/// APIC's EOI register.
 ///
 /// # Safety
 ///
-/// Must be called from the timer interrupt handler while the LAPIC may
-/// have an in-service entry for the deadline timer. Calling this from a
-/// non-interrupt context is harmless but wasted.
+/// The caller must own the in-service timer interrupt, with xAPIC enabled
+/// and the EOI register mapped at its verified default address.
+#[cfg(feature = "timebase")]
 pub(super) unsafe fn acknowledge_deadline() {
-    // The local APIC is memory-mapped at the processor's hard-wired base.
-    // On x86_64 this is IA32_LAPIC_BASE (0xfee00000); the EOI register is
-    // at byte offset 0xb0. The write is a single 32-bit store; only the
-    // low byte (0x00) has defined meaning, the rest is zero.
-    //
-    // SAFETY: caller guarantees we are in the timer interrupt handler.
-    // The address is a well-known hardware register, not firmware data.
+    // SAFETY: The caller owns the current interrupt and the xAPIC mapping.
     unsafe { core::ptr::write_volatile(lapic_eoi_address as *mut u32, 0) };
 }
 
@@ -338,120 +255,125 @@ pub(super) unsafe fn acknowledge_deadline() {
 ///
 /// Must be called from the timer interrupt handler, before returning to
 /// the interrupted context. The LAPIC must be enabled.
+#[cfg(feature = "timebase")]
 pub(super) unsafe fn rearm_deadline(period: u64) {
     if period == 0 {
         return;
     }
     let current = read_tsc();
-    unsafe { write_tsc_deadline(current + period) };
+    if let Some(next) = current.checked_add(period) {
+        unsafe { write_tsc_deadline(next) };
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    // --- Frequency computation ---
+    #[test]
+    fn capabilities_period_has_femtosecond_units_and_specification_limits() {
+        assert_eq!(hpet_frequency(0), None);
+        assert_eq!(hpet_frequency(1), Some(1_000_000_000_000_000));
+        assert_eq!(hpet_frequency(10_000_000), Some(100_000_000));
+        assert_eq!(hpet_frequency(100_000_000), Some(10_000_000));
+        assert_eq!(hpet_frequency(100_000_001), None);
+        assert_eq!(hpet_frequency(u32::MAX), None);
+    }
 
     #[test]
-    fn frequency_is_derived_from_period() {
-        let info = acpi::hpet_info {
-            base: 0x1000,
-            period: 41667,
+    fn firmware_discovery_alone_leaves_the_pit_selected() {
+        assert!(matches!(probe(100), Ok(timebase::pit)));
+    }
+
+    #[test]
+    fn the_calibration_ratio_survives_a_low_counter_rollover() {
+        let mut samples = [(u32::MAX - 511, 100), (0, 15_460), (5_632, 184_420)].into_iter();
+        let reference = reference_clock {
+            period_fs: 10_000_000,
+            sample: &mut || samples.next().unwrap(),
         };
-        // 1e15 / 41667 = 23,999,808,001 (integer division)
-        assert_eq!(info.frequency(), Some(23_999_808_001));
+        let timebase::tsc(source) = select_timebase(100, Some(reference)).unwrap() else {
+            panic!("expected calibrated sample")
+        };
+        assert_eq!(source.frequency(), 3_000_000_000);
+        assert_eq!(source.tick_period(), 30_000_000);
     }
 
     #[test]
-    fn zero_period_yields_no_frequency() {
-        let info = acpi::hpet_info { base: 0, period: 0 };
-        assert_eq!(info.frequency(), None);
+    fn a_frozen_counter_returns_after_the_exact_poll_budget() {
+        let mut calls = 0;
+        let reference = reference_clock {
+            period_fs: 10_000_000,
+            sample: &mut || {
+                calls += 1;
+                (123, 456)
+            },
+        };
+        assert_eq!(
+            calibrate(reference, 100).unwrap_err(),
+            clock_error::hpet_stopped
+        );
+        assert_eq!(calls, 1 + calibration_poll_limit);
     }
 
-    // --- Calibration ratio ---
-    // These test the arithmetic of the calibration, using the public
-    // tick_period computation path.
-
-    fn make_source(freq: u64, period: u64) -> tsc_time_source {
-        tsc_time_source {
-            frequency: freq,
-            tick_period: period,
+    #[test]
+    fn an_invalid_period_or_rate_cannot_start_sampling() {
+        for (period_fs, rate, error) in [
+            (0, 100, clock_error::hpet_absent),
+            (100_000_001, 100, clock_error::hpet_absent),
+            (10_000_000, 0, clock_error::tsc_unavailable),
+        ] {
+            let reference = reference_clock {
+                period_fs,
+                sample: &mut || panic!("unexpected read"),
+            };
+            assert_eq!(calibrate(reference, rate).unwrap_err(), error);
         }
     }
 
     #[test]
-    fn tick_period_decreases_with_target_rate() {
-        // Higher interrupt rate => smaller TSC period between interrupts.
-        let slow = make_source(1_000_000_000, 10_000_000); // 1 GHz, 100 Hz => 10 M TSC ticks
-        assert_eq!(slow.tick_period(), 10_000_000);
-        let fast = make_source(1_000_000_000, 2_000_000); // 1 GHz, 500 Hz => 2 M TSC ticks
-        assert_eq!(fast.tick_period(), 2_000_000);
-    }
-
-    #[test]
-    fn zero_tick_period_is_rejected_by_construction() {
-        // The source struct itself doesn't reject zero, but calibration does.
-        // This test documents that constraint.
-        let source = make_source(500_000_000, 5_000_000);
-        assert_ne!(source.tick_period(), 0);
-    }
-
-    #[test]
-    fn frequency_boundary_checks_are_enforced() {
-        // These are the boundaries calibration enforces.
-        assert!(tsc_minimum_frequency <= 100_000_000);
-        assert!(tsc_maximum_frequency >= 5_000_000_000);
-        // A 2.5 GHz TSC is well within range.
-        let freq = 2_500_000_000u64;
-        assert!(freq >= tsc_minimum_frequency && freq <= tsc_maximum_frequency);
-    }
-
-    // --- clock_error variants ---
-
-    #[test]
-    fn clock_error_variants_are_distinct() {
-        let e1 = clock_error::hpet_absent;
-        let e2 = clock_error::tsc_unavailable;
-        let e3 = clock_error::hpet_stopped;
-        assert!(matches!(e1, clock_error::hpet_absent));
-        assert!(matches!(e2, clock_error::tsc_unavailable));
-        assert!(matches!(e3, clock_error::hpet_stopped));
-    }
-
-    // --- timebase enum ---
-
-    #[test]
-    fn timebase_pit_is_the_fallback_state() {
-        let source = timebase::pit;
-        assert!(matches!(source, timebase::pit));
-    }
-
-    #[test]
-    fn timebase_tsc_carries_the_source() {
-        let source = make_source(3_000_000_000, 30_000_000);
-        let timebase = timebase::tsc(source);
-        match timebase {
-            timebase::tsc(ref s) => assert_eq!(s.frequency(), 3_000_000_000),
-            _ => panic!("expected tsc variant"),
+    fn failed_or_implausible_samples_never_select_a_deadline() {
+        for (end, rate, error) in [
+            ((99, 300_100), 100, clock_error::hpet_stopped),
+            ((10_100, 99), 100, clock_error::tsc_unavailable),
+            ((10_100, 10_099), 100, clock_error::tsc_unavailable),
+            ((10_100, 500_101), 100, clock_error::tsc_unavailable),
+            ((10_100, u64::MAX), 100, clock_error::tsc_unavailable),
+            ((10_100, 300_100), u32::MAX, clock_error::tsc_unavailable),
+        ] {
+            let mut samples = [(100, 100), end].into_iter();
+            let reference = reference_clock {
+                period_fs: 10_000_000,
+                sample: &mut || samples.next().unwrap(),
+            };
+            assert_eq!(select_timebase(rate, Some(reference)).unwrap_err(), error);
         }
     }
 
-    // --- Calibration arithmetic ---
-    // The calibration function divides TSC delta by HPET delta to get
-    // frequency. We test the ratio logic indirectly through the struct
-    // since the full function needs hardware access.
+    #[test]
+    fn a_backwards_intermediate_sample_aborts_before_the_threshold() {
+        for (sample, error) in [
+            ((101, 300), clock_error::hpet_stopped),
+            ((103, 199), clock_error::tsc_unavailable),
+        ] {
+            let mut samples = [(100, 100), (102, 200), sample].into_iter();
+            let reference = reference_clock {
+                period_fs: 10_000_000,
+                sample: &mut || samples.next().unwrap(),
+            };
+            assert_eq!(calibrate(reference, 100).unwrap_err(), error);
+        }
+    }
 
     #[test]
-    fn calibration_ratio_produces_correct_frequency() {
-        // The calibration computes frequency = tsc_delta * hpet_freq / hpet_delta.
-        // With TSC delta 125, HPET delta 1 at 24 MHz, the result is 3 GHz —
-        // a typical TSC frequency within the plausibility range.
-        let tsc_delta: u64 = 125;
-        let hpet_delta: u64 = 1;
-        let hpet_freq: u64 = 24_000_000;
-        let computed = tsc_delta * hpet_freq / hpet_delta;
-        assert_eq!(computed, 3_000_000_000);
-        assert!(computed >= tsc_minimum_frequency);
-        assert!(computed <= tsc_maximum_frequency);
+    fn both_supported_tsc_frequency_limits_are_inclusive() {
+        for frequency in [100_000_000, 5_000_000_000] {
+            let mut samples = [(0, 0), (100_000_000, frequency)].into_iter();
+            let reference = reference_clock {
+                period_fs: 10_000_000,
+                sample: &mut || samples.next().unwrap(),
+            };
+            assert_eq!(calibrate(reference, 100).unwrap().frequency(), frequency);
+        }
     }
 }

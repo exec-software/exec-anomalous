@@ -45,7 +45,8 @@ tests, images and static analysis. It does not boot the Ny guest.
 - **Boot.** Threshold, the project's own x86-64 boot loader, brings a BIOS disk
   image up into the kernel. No GRUB.
 - **Device discovery.** On QEMU q35, `make platform-probe-smoke` checks
-  ACPI and PCI discovery, Virtio device types and AHCI port links. Its
+  ACPI and PCI discovery, [HPET capabilities](docs/adr/0398-read-hpet-capabilities-before-calibration.md),
+  Virtio device types and AHCI port links. Its
   [read-only controller probe](docs/adr/0397-probe-storage-and-virtio-without-activation.md)
   leaves disk commands and DMA queues inactive.
 - **Memory and execution.** Physical-memory ownership, page-table

@@ -6969,7 +6969,12 @@ fn inspect_normal_feature_exclusion(
     verify_input_wait_bytes_absent(&bytes)?;
     verify_memory_bytes_absent(&bytes)?;
     verify_interrupt_bytes_absent(&bytes)?;
-    for marker in ["platform.ahci.", "platform.virtio.", "platform.probe."] {
+    for marker in [
+        "platform.ahci.",
+        "platform.hpet.",
+        "platform.virtio.",
+        "platform.probe.",
+    ] {
         if bytes
             .windows(marker.len())
             .any(|part| part == marker.as_bytes())
@@ -7922,6 +7927,20 @@ fn verify_probe_devices(transcript: &str, extra_disk: bool, modern: bool) -> Res
     if ports.next() != Some(expected.as_str()) || ports.next().is_some() {
         return Err(format!(
             "expected exactly one AHCI report matching {expected}"
+        ));
+    }
+    let mut timers = transcript
+        .lines()
+        .filter(|line| line.contains("platform.hpet."));
+    let timer = timers.next().unwrap_or_default();
+    let expected_timer = if modern {
+        r#"{"schema":1,"event":"platform.hpet.absent","level":"info"}"#
+    } else {
+        r#"{"schema":1,"event":"platform.hpet.capabilities","level":"info","base":4275044352,"block_id":2156306945,"period_fs":10000000,"frequency_hz":100000000,"unmapped":true}"#
+    };
+    if timer != expected_timer || timers.next().is_some() {
+        return Err(format!(
+            "expected a single HPET report {expected_timer}, got {timer}"
         ));
     }
     let mut devices = 0;

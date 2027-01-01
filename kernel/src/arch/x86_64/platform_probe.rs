@@ -43,17 +43,21 @@ fn report_acpi(serial: &mut impl Write) {
         anchor.revision, anchor.root, anchor.extended
     );
 
-    // One pass to count and name the tables, then targeted passes for the two
-    // this record interprets. Re-reading is cheaper than retaining a list.
+    // Keep only the headers needed for the report. The single-block q35
+    // profile declines ambiguous timer descriptions before touching MMIO.
     let mut count = 0u16;
     let mut madt = None;
     let mut mcfg = None;
+    let mut hpet = None;
+    let mut duplicate_hpet = false;
     let rejected = acpi::tables(&mut read, &anchor, |table| {
         count = count.saturating_add(1);
         if table.signature == *b"APIC" {
             madt = Some(*table);
         } else if table.signature == *b"MCFG" {
             mcfg = Some(*table);
+        } else if table.signature == *b"HPET" {
+            duplicate_hpet |= hpet.replace(*table).is_some();
         }
     });
     match rejected {
@@ -135,6 +139,53 @@ fn report_acpi(serial: &mut impl Write) {
             }
         }
     }
+    if duplicate_hpet {
+        report_hpet_refusal(serial, "ambiguous_table");
+    } else if let Some(table) = hpet {
+        match acpi::hpet(&mut read, &table) {
+            Ok(info) => report_hpet(serial, info),
+            Err(error) => report_hpet_refusal(serial, reason(error)),
+        }
+    } else {
+        let _ = writeln!(
+            serial,
+            r#"{{"schema":1,"event":"platform.hpet.absent","level":"info"}}"#
+        );
+    }
+}
+
+fn report_hpet_refusal(serial: &mut impl Write, reason: &str) {
+    let _ = writeln!(
+        serial,
+        r#"{{"schema":1,"event":"platform.hpet.refused","level":"warn","reason":"{reason}"}}"#
+    );
+}
+
+fn report_hpet(serial: &mut impl Write, info: acpi::hpet_info) {
+    use super::device_mapping::{probe_error, probe_page};
+
+    // A checksummed table is still input. Admit only the q35 timer block.
+    if info.base != 0xfed0_0000 || info.number != 0 {
+        return report_hpet_refusal(serial, "timer_profile");
+    }
+    // SAFETY: This probe runs once under the bootstrap interrupt guard.
+    // Both dwords of the q35 General Capabilities and ID register are
+    // read-only and constant. Neither the counter nor configuration is used.
+    let observed = unsafe { probe_page(info.base, |read| (read(0), read(4))) };
+    let period_fs = match observed {
+        Ok((Some(id), Some(period))) if id == info.block_id && id & 0xff != 0 => period,
+        Ok(_) => return report_hpet_refusal(serial, "identity"),
+        Err(probe_error::mapping_failed) => return report_hpet_refusal(serial, "mapping_failed"),
+        Err(probe_error::unmap_failed) => return report_hpet_refusal(serial, "unmap_failed"),
+    };
+    let Some(frequency_hz) = super::clock::hpet_frequency(period_fs) else {
+        return report_hpet_refusal(serial, "period");
+    };
+    let _ = writeln!(
+        serial,
+        r#"{{"schema":1,"event":"platform.hpet.capabilities","level":"info","base":{},"block_id":{},"period_fs":{period_fs},"frequency_hz":{frequency_hz},"unmapped":true}}"#,
+        info.base, info.block_id
+    );
 }
 
 fn reason(error: acpi::acpi_error) -> &'static str {
