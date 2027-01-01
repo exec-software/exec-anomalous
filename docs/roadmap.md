@@ -956,9 +956,10 @@ important state depends only on color, depth, animation, or pixels.
   [Stream mode](adr/0383-stream-windows-console-input.md) accepts live
   input until EOF without a delivery count at launch. A
   [fresh program](adr/0403-relaunch-after-windows-stream-eof.md)
-  can now start in the same boot after the stream retires. Next, let
-  the second application consume a stream of its own. Verify independent
-  delivery counts, read limits and EOF handling for both programs.
+  can start in the same boot after the stream retires. The
+  [second stream](adr/0404-run-two-independent-windows-streams.md) has independent
+  delivery counts, read limits and EOF handling. Next, exercise recovery
+  from an interrupted stream after multiple committed writes.
 - Terminate IA-32 execution plus 32-bit Win32 ABI pointer widths, handles,
   and calling conventions in a user-space compatibility veil that translates
   into x86-64 native rites.

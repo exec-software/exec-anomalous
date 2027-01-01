@@ -396,6 +396,7 @@ Anomalous. [ADR 0000](0000-adr-process.md) defines the process and statuses.
 - [0401 — Browse applications on Uniscreen](0401-browse-applications-on-uniscreen.md) — Browse shipped layouts, session choices and tools by application in Reactor.
 - [0402 — Separate Reactor navigation from placement](0402-separate-reactor-navigation-from-placement.md) — Browse applications and live desks, recall named session views and use each widget's outline for drawing and input.
 - [0403 — Relaunch after Windows stream EOF](0403-relaunch-after-windows-stream-eof.md) — Retire the stream and accept one fresh selection after a checked release.
+- [0404 — Run two independent Windows streams](0404-run-two-independent-windows-streams.md) — Start a new ROT13 stream only after the first has closed and released its resources.
 
 ### Decision numbers in earlier branches
 

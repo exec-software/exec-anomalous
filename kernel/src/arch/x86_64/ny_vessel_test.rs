@@ -1067,7 +1067,7 @@ impl profile {
 fn select_profile(serial: &mut serial_port, phase: selection) -> Result<request, &'static str> {
     match phase {
         selection::first => writeln!(serial, r#"{{"schema":1,"event":"kernel.ny_vessel.select","level":"info","protocol":"NYS1","profiles":2}}"#),
-        selection::next | selection::retry => {
+        selection::next | selection::after_stream | selection::retry => {
             if !serial.receive_idle() {
                 return Err("ny_plan_selection_early");
             }
@@ -1267,12 +1267,10 @@ fn run_with_allocator(
     let mut screen = screen;
     let mut counts = run_counts::default();
     let mut header = announce_launch(&mut serial, profile)?;
-    // A pair adds exactly one speaking run. Nothing from its request
-    // determines which carrier, file or input the next peer will use.
+    // A pair adds one speaking run. Only the next selection can choose
+    // the next peer's carrier and input policy after the handoff checks.
     #[cfg(feature = "ny_selectable_peer_test")]
-    let (first_launch, final_launch) = opening.mode.launches();
-    #[cfg(feature = "ny_selectable_peer_test")]
-    if let Some(first_launch) = first_launch {
+    let final_launch = if let Some((first_launch, phase)) = opening.mode.first_of_pair() {
         let (next_screen, run) = run_once(
             allocator,
             kernel_cr3,
@@ -1291,9 +1289,12 @@ fn run_with_allocator(
         if allocator.accounting() != initial || !ready_for_launch(kernel_cr3) {
             return Err("ny_vessel_handoff_state_invalid");
         }
-        let next = select_profile(&mut serial, selection::next)?;
+        let next = select_profile(&mut serial, phase)?;
         header = announce_launch(&mut serial, next.profile)?;
-    }
+        next.mode
+    } else {
+        opening.mode
+    };
 
     // Fresh state, mappings and channel on every launch, including the
     // three runs that execute exactly the same Ny linking branch.

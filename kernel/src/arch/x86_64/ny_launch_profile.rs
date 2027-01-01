@@ -40,6 +40,7 @@ impl profile {
 pub(super) enum selection {
     first,
     next,
+    after_stream,
     retry,
 }
 
@@ -56,13 +57,13 @@ pub(super) enum session {
 
 #[cfg(any(test, feature = "ny_selectable_peer_test"))]
 impl session {
-    /// Only the opening selection can add a speaking run. The next
-    /// selection always starts a fresh, ordinary final launch.
-    pub(super) const fn launches(self) -> (Option<Self>, Self) {
+    /// A paired opening determines the first run and which choices may
+    /// follow its release. The second frame always specifies a final run.
+    pub(super) const fn first_of_pair(self) -> Option<(Self, selection)> {
         match self {
-            Self::pair | Self::failover => (Some(self), Self::single),
-            Self::stream_relaunch => (Some(Self::stream), Self::single),
-            Self::single | Self::recover | Self::stream => (None, self),
+            Self::pair | Self::failover => Some((self, selection::next)),
+            Self::stream_relaunch => Some((Self::stream, selection::after_stream)),
+            Self::single | Self::recover | Self::stream => None,
         }
     }
 }
@@ -85,7 +86,10 @@ impl selection {
         let mut frame = [0; 5];
         read(&mut frame)?;
         let mode = match (self, &frame[..4]) {
-            (Self::first, b"NYS1") | (Self::next | Self::retry, b"NYN1") => session::single,
+            (Self::first, b"NYS1") | (Self::next | Self::after_stream | Self::retry, b"NYN1") => {
+                session::single
+            }
+            (Self::after_stream, b"NYU1") if frame[4] == 2 => session::stream,
             (Self::first, b"NYP1") => session::pair,
             (Self::first, b"NYR1") => session::recover,
             (Self::first, b"NYF1") if frame[4] == 2 => session::failover,
@@ -115,6 +119,8 @@ mod tests {
             (selection::first, b"NYS1", session::single),
             (selection::first, b"NYP1", session::pair),
             (selection::next, b"NYN1", session::single),
+            (selection::after_stream, b"NYN1", session::single),
+            (selection::after_stream, b"NYU1", session::stream),
             (selection::first, b"NYR1", session::recover),
             (selection::first, b"NYF1", session::failover),
             (selection::first, b"NYL1", session::stream),
@@ -162,23 +168,28 @@ mod tests {
     }
 
     #[test]
-    fn only_the_first_launch_can_inherit_stream_or_failure_policy() {
+    fn only_stream_relaunch_permits_a_second_independent_stream() {
         use session::*;
         for mode in [single, recover, stream] {
-            assert_eq!(mode.launches(), (None, mode));
+            assert_eq!(mode.first_of_pair(), None);
         }
-        for (mode, first) in [
-            (pair, pair),
-            (failover, failover),
-            (stream_relaunch, stream),
-        ] {
-            assert_eq!(mode.launches(), (Some(first), single));
+        for mode in [pair, failover] {
+            assert_eq!(mode.first_of_pair(), Some((mode, selection::next)));
         }
+        assert_eq!(
+            stream_relaunch.first_of_pair(),
+            Some((stream, selection::after_stream))
+        );
     }
 
     #[test]
     fn selection_has_no_default_on_partial_or_out_of_order_frames() {
-        for phase in [selection::first, selection::next, selection::retry] {
+        for phase in [
+            selection::first,
+            selection::next,
+            selection::after_stream,
+            selection::retry,
+        ] {
             let rejected = |bytes: &[u8; 5]| {
                 assert_eq!(
                     phase.receive(|frame| {
@@ -199,22 +210,30 @@ mod tests {
                 b"NYF2\x02",
                 b"NYL2\x02",
                 b"NYT2\x02",
+                b"NYU2\x02",
             ] {
                 rejected(invalid);
+            }
+            if phase != selection::after_stream {
+                rejected(b"NYU1\x02");
             }
             let valid = match phase {
                 selection::first => {
                     rejected(b"NYN1\x01");
                     b"NYP1\x01"
                 }
-                selection::next | selection::retry => {
+                selection::next | selection::after_stream | selection::retry => {
                     rejected(b"NYR1\x01");
                     rejected(b"NYF1\x02");
                     rejected(b"NYL1\x02");
                     rejected(b"NYT1\x02");
                     rejected(b"NYP1\x01");
                     rejected(b"NYS1\x02");
-                    b"NYN1\x02"
+                    if phase == selection::after_stream {
+                        b"NYU1\x02"
+                    } else {
+                        b"NYN1\x02"
+                    }
                 }
             };
             for end in 0..5 {

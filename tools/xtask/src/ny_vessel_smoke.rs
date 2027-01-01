@@ -404,6 +404,23 @@ pub(super) fn verify_stream_relaunch_transcript(
     )
 }
 
+pub(super) fn verify_stream_pair_transcript(
+    transcript: &str,
+    first: &str,
+    second: &str,
+) -> Result<(), String> {
+    // EOF belongs to one process. Even when the next file is identical,
+    // its first read has full capacity and its first delivery is number one.
+    let first = stream_peer(first).map_err(|error| format!("first stream: {error}"))?;
+    let second = stream_peer(second).map_err(|error| format!("second stream: {error}"))?;
+    verify_session(
+        transcript,
+        second,
+        second.image_records(),
+        session_start::paired(first, speaking_run::ordinary),
+    )
+}
+
 fn filter_hex(text: &str) -> String {
     text.bytes().map(|byte| format!("{byte:02x}")).collect()
 }
@@ -2710,15 +2727,22 @@ mod tests {
         }
     }
 
+    fn stream_opening(stream: &str) -> Vec<&str> {
+        let mut rows: Vec<_> = stream.lines().collect();
+        // Keep the first speaking run through its release. The five
+        // native runs and the terminal record follow the second peer.
+        rows.truncate(rows.len() - expected_events[18..].len());
+        rows.insert(5, network_device_smoke::absent_device);
+        rows
+    }
+
     #[test]
     fn stream_relaunch_checks_both_retirements_and_resets_the_read_capacity() {
         // The first process ended with a one-byte read limit after its
         // 257th write. The next process can read a full chunk immediately.
         let (stream, inputs) = stream_fixture(257);
-        let mut opening: Vec<_> = stream.lines().collect();
-        opening.truncate(opening.len() - 30);
-        let ready = opening[9];
-        opening.insert(5, network_device_smoke::absent_device);
+        let opening = stream_opening(&stream);
+        let ready = opening[10];
         let mut key = serial_fixture();
         key.splice(
             8..8,
@@ -2796,6 +2820,103 @@ mod tests {
             if args[0] == "live" {
                 let inherited = tail.replace(r#""capacity":16"#, r#""capacity":1"#);
                 assert!(verify(&format!("{opening}\n{inherited}")).is_err());
+            }
+        }
+    }
+
+    fn stream_pair_fixture(first_writes: usize, second_writes: usize) -> (String, String, String) {
+        let (first, first_inputs) = stream_fixture(first_writes);
+        let (second, second_inputs) = stream_fixture(second_writes);
+        let mut rows = stream_opening(&first);
+        rows.push(next_prompt);
+        // Replace the second boot and initial prompt, keeping the complete
+        // second selection, image transfer, writes, close and retirement.
+        rows.extend(second.lines().skip(8));
+        let writes = first_writes + second_writes;
+        let terminal = format!(
+            r#"{{"schema":1,"event":"kernel.ny_vessel.passed","level":"info","runs":7,"peer_tasks":2,"calls":{},"commits":{},"console_writes":{},"deliveries":{},"yields":2,"ny_failures":1,"patches":1,"issued_by":"ny","terminal":true,"denials":6,"revocations":1,"link_deliveries":1}}"#,
+            32 + 2 * writes,
+            26 + 2 * writes,
+            7 + writes,
+            2 + writes,
+        );
+        *rows.last_mut().unwrap() = &terminal;
+        (rows.join("\r\n") + "\r\n", first_inputs, second_inputs)
+    }
+
+    #[test]
+    fn stream_pair_checks_each_history_from_a_fresh_first_read() {
+        for (a, b) in [(1, 1), (1, 4), (3, 1), (257, 258)] {
+            let (log, first, second) = stream_pair_fixture(a, b);
+            let verify = |left: &str, right: &str| verify_stream_pair_transcript(&log, left, right);
+            verify(&first, &second).unwrap();
+            if a != b {
+                assert!(verify(&second, &first).is_err());
+            }
+            for invalid in ["", "A", "A\n\n", "A\nAB\n", "A\r\n"] {
+                assert!(
+                    verify(invalid, &second)
+                        .unwrap_err()
+                        .starts_with("first stream")
+                );
+                assert!(
+                    verify(&first, invalid)
+                        .unwrap_err()
+                        .starts_with("second stream")
+                );
+            }
+            assert!(verify(&first.replace('A', "Z"), &second).is_err());
+            assert!(verify(&first, &second.replace('B', "Z")).is_err());
+            assert!(
+                verify_stream_relaunch_transcript(&log, &first, ["live", "ABCDEFGHIJKLMNOP", ""])
+                    .is_err()
+            );
+        }
+    }
+
+    #[test]
+    fn stream_pair_requires_separate_closes_and_one_combined_terminal_record() {
+        let (log, first, second) = stream_pair_fixture(3, 4);
+        let verify = |text: &str| verify_stream_pair_transcript(text, &first, &second);
+        verify(&log).unwrap();
+        verify(&log.replace("\r\n", "\n")).unwrap();
+        assert!(verify(log.trim_end()).is_err());
+        let probe = format!("{}\r\n", network_device_smoke::absent_device);
+        assert!(verify(&log.replace(&probe, "")).is_err());
+        assert!(verify(&log.replacen("\r\n", "\n", 1)).is_err());
+        let (opening, tail) = log.split_once(next_prompt).unwrap();
+        for (from, to) in [
+            (accepted_filter, accepted_stream),
+            ("8168", "6726"),
+            (r#""delivery_sequence":1"#, r#""delivery_sequence":4"#),
+            (r#""capacity":16"#, r#""capacity":1"#),
+            (
+                r#""bytes":21,"deliveries":4"#,
+                r#""bytes":41,"deliveries":7"#,
+            ),
+            (r#""channel_retired":true"#, r#""channel_retired":false"#),
+            (r#""calls":46"#, r#""calls":40"#),
+            (r#""commits":40"#, r#""commits":34"#),
+            (r#""console_writes":14"#, r#""console_writes":11"#),
+            (r#""deliveries":9"#, r#""deliveries":6"#),
+        ] {
+            let changed = tail.replacen(from, to, 1);
+            assert_ne!(changed, tail);
+            assert!(
+                verify(&format!("{opening}{next_prompt}{changed}")).is_err(),
+                "accepted {to}"
+            );
+        }
+        let rows: Vec<_> = log.lines().collect();
+        for (index, row) in rows.iter().enumerate() {
+            if row.contains("peer.stream_closed") || *row == next_prompt || *row == prepared_filter
+            {
+                let mut changed = rows.clone();
+                changed.remove(index);
+                assert!(verify(&(changed.join("\n") + "\n")).is_err());
+                let mut changed = rows.clone();
+                changed.insert(index, row);
+                assert!(verify(&(changed.join("\n") + "\n")).is_err());
             }
         }
     }

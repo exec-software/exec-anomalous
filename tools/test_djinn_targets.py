@@ -641,6 +641,8 @@ class target_tests(unittest.TestCase):
             good,
             (*paths, " ", "rot13", "A" * 32),
             (*paths, "x" * 16, "live", "--select"),
+            (*paths, "A", "stream", "B" * 16),
+            (*paths, "x" * 16, "stream", " "),
         ):
             self.process.reset_mock()
             self.assertEqual(self.invoke(name, *args), 0)
@@ -656,13 +658,26 @@ class target_tests(unittest.TestCase):
             ("rot13", "x" * 33),
             ("getkey", "\r"),
             ("live", "ø"),
-            ("stream", "A"),
+            ("stream", "x" * 17),
+            ("stream", "A\n"),
+            ("stream", "ø"),
+            ("stream", ""),
         ):
             invalid.append((*paths, "A", mode, text))
         for args in invalid:
             self.process.reset_mock()
             self.assertEqual(self.invoke(name, *args), 2)
             self.process.assert_not_called()
+
+    def test_windows_stream_as_second_program_requires_stream_relaunch(self):
+        paths = ("one disk", "getkey.exe", "rot13.exe")
+        for mode, first in (("recover", "rot13"), ("failover", "AB"), ("pair", "rot13")):
+            with self.subTest(mode=mode):
+                opening = (first, "AB") if mode == "pair" else (first,)
+                self.assertEqual(
+                    self.invoke(f"windows-x64-{mode}", *paths, *opening, "stream", "CD"), 2
+                )
+                self.process.assert_not_called()
 
     def test_windows_short_continue_bounds_the_next_input_by_the_commit(self):
         name = "windows-x64-short-continue"

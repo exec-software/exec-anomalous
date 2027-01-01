@@ -680,6 +680,9 @@ not a fallback.
   allows one fresh selection after a successful stream and verified
   release. A late refusal prevents relaunch. Start the replacement
   with its own channel, input sequence, buffer and read capacity.
+  [ADR 0404](../../docs/adr/0404-run-two-independent-windows-streams.md) allows a
+  second stream only at that handoff. Check its own accepted inputs,
+  writes, EOF and release before combining the two runs' totals.
   General image admission and dynamic library loading remain open.
 
 Credit Apple and the Darwin contributors, the Android Open Source Project, and

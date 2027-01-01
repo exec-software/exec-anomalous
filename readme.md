@@ -270,7 +270,7 @@ it. Searches and changes to the view preserve the file's identity and history.
   An [argument and environment example](docs/optional-runtime.md#arguments-and-environment-for-darwin-c)
   runs one binary with two launch files and checks the strings in C.
   General macOS applications remain unsupported.
-- The [Windows x64 test](https://github.com/exec-software/exec-anomalous-tools-windows-x64/blob/c92b9e15a2b59ee23e2dfab588596e525bb00547/README.md#choose-a-program-after-boot)
+- The [Windows x64 test](https://github.com/exec-software/exec-anomalous-tools-windows-x64/blob/c75e0d6f3402d9a81bcfb79f66c1cfda550f2475/README.md#choose-a-program-after-boot)
   boots [one disk](docs/djinn.md#choose-either-windows-program-on-one-disk)
   for two LTR Data utilities. Choose a program after boot and supply
   the original executable. A Ny task [checks the file and resolves five imports](docs/adr/0303-share-windows-image-placement.md).
@@ -292,7 +292,9 @@ it. Searches and changes to the view preserve the file's identity and history.
   [stream mode](docs/djinn.md#stream-rot13-until-eof), one ROT13 process
   handles successive lines until the sender closes input. The guest can
   [start another program](docs/djinn.md#launch-another-program-after-stream-eof)
-  after the stream ends, with fresh input and console state.
+  after the stream ends, with fresh input and console state. A second
+  ROT13 process can [read its own stream](docs/djinn.md#run-two-rot13-streams-in-one-boot)
+  until EOF.
   [Separate compiled clients](docs/adr/0302-close-windows-console-handles-independently.md)
   test closing stdout and stderr independently and reporting invalid
   handles. General Windows application loading remains open.

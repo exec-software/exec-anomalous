@@ -2470,6 +2470,22 @@ fn run() -> Result<(), String> {
                 None => ny_vessel_smoke::verify_stream_transcript(&transcript, &inputs),
             };
         }
+        Some("verify-ny-stream-pair-transcript") => {
+            let files = env::args_os().skip(2).collect::<Vec<_>>();
+            let [serial, first, second] = files.as_slice() else {
+                return Err(
+                    "verify-ny-stream-pair-transcript requires SERIAL FIRST_HISTORY SECOND_HISTORY"
+                        .into(),
+                );
+            };
+            let read =
+                |file: &OsString| proof_input::transcript(file).map_err(|error| error.to_string());
+            return ny_vessel_smoke::verify_stream_pair_transcript(
+                &read(serial)?,
+                &read(first)?,
+                &read(second)?,
+            );
+        }
         Some("verify-ny-failover-transcript") => {
             let mut arguments = env::args_os().skip(2);
             let usage = "verify-ny-failover-transcript requires PATH FIRST_TEXT MODE TEXT EXTRA";

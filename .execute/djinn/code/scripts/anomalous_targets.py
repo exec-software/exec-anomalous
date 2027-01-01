@@ -254,7 +254,7 @@ def targets() -> dict[str, str]:
         "windows-x64-short-write-smoke": "Check successful partial Windows writes, EOF and relaunch",
         "windows-x64-stream": "Run ROT13 on the selectable disk and read more lines until EOF",
         "windows-x64-stream-smoke": "Check continuous ROT13 input, EOF and rejected lines",
-        "windows-x64-stream-relaunch": "Launch GetKey or a fresh ROT13 after stream EOF in one boot",
+        "windows-x64-stream-relaunch": "Launch GetKey or a fresh buffered, live or streaming ROT13 after EOF",
         "windows-x64-stream-relaunch-smoke": "Check stream retirement and fresh Windows input in one boot",
         "windows-x64-short-continue": "Read another chunk after a partial ROT13 write and relaunch",
         "windows-x64-short-continue-smoke": "Check live input within a reduced Windows read capacity",
@@ -1081,7 +1081,10 @@ def run(root: Path, name: str, args: list[str]) -> int:
             ):
                 mode = name.removeprefix("windows-x64-")
                 first = "getkey|rot13" if mode == "recover" else "FIRST_TEXT"
-                usage = f"IMAGE_DIR GETKEY_EXE ROT13_EXE {first} getkey|rot13|live TEXT"
+                if mode == "stream-relaunch":
+                    limits["stream"] = limits["live"]
+                choices = "|".join(limits)
+                usage = f"IMAGE_DIR GETKEY_EXE ROT13_EXE {first} {choices} TEXT"
                 valid = (
                     len(args) == 6
                     and all(args[:3])
