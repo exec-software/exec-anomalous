@@ -24,7 +24,7 @@ accepted two 16-byte inputs and wrote `0123456789NOPQrsMLKJIHGFEDCBAZYX`.
 The second input was delivered only after the new process's own write.
 
 The disk SHA-256 was
-`825e2f618801d3596595671af465689d4a54d34c199178d358390ad8b76bd435`.
+`fb33e98dc07dad135fc6173054116211f570353287f390e0603f9192a2a56624`.
 The first two columns count only the stream. The exit code belongs to
 the replacement. The last four columns cover all seven runs.
 
