@@ -477,9 +477,10 @@ loading, APKs and framework services remain open.
 [ADR 0279](../../docs/adr/0279-name-the-android-linker-bss.md) ·
 [ADR 0366](../../docs/adr/0366-protect-bionic-libc-globals.md) ·
 [ADR 0367](../../docs/adr/0367-recheck-bionic-thread-identity.md) ·
-[ADR 0403](../../docs/adr/0403-map-bionics-first-allocator-page.md) ·
-[Reproduction](https://github.com/exec-software/exec-anomalous-tools-android-ndk/blob/57d75c0ed5ec0960343b2e6348f2020aa83cc489/README.md) ·
-[Measurements](../../notebook/Development/2026-12-31%20Android%20Linker%20Allocator%20Page.md)
+[ADR 0411](../../docs/adr/0411-map-bionics-first-allocator-page.md) ·
+[ADR 0409](../../docs/adr/0409-name-bionics-first-allocator-page.md) ·
+[Reproduction](https://github.com/exec-software/exec-anomalous-tools-android-ndk/blob/f7265c40ccaa48bd3a78aec7cb1586e76c68e266/README.md) ·
+[Measurements](../../notebook/Development/2027-01-01%20Android%20Linker%20Allocator%20Name.md)
 
 ## Pinned Linux cat input and output (2026-12-25)
 

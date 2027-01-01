@@ -874,6 +874,8 @@ struct task_space {
     layout: vessel_layout,
     #[cfg(feature = "ny_console_loader_test")]
     input_length: Option<usize>,
+    #[cfg(feature = "ny_console_loader_test")]
+    output: Option<loader::output_binding>,
     root: address_space,
     code_page: u64,
     writable_base: u64,
@@ -1609,6 +1611,12 @@ fn run_prepared(
         return Err("ny_vessel_private_storage_clear_failed");
     }
 
+    // Capture only after verifying the terminal gate and taking the channel.
+    // Defer even a malformed descriptor error until the whole task is retired.
+    #[cfg(feature = "ny_console_loader_test")]
+    // SAFETY: The guest has exited, the kernel root is restored, and the
+    // exclusive writable extent remains live until release_task_space below.
+    let output = unsafe { loader::finish_output(&space, context.exit_code, serial) };
     release_task_space(allocator, &mut context.circles, circle, &mut space)?;
     context
         .tasks
@@ -1643,6 +1651,8 @@ fn run_prepared(
         context.tasks.active_count(),
         circle_accounting.mappings
     );
+    #[cfg(feature = "ny_console_loader_test")]
+    output?;
     // The first write committed before the live question. A late refusal
     // closes input and lets the peer exit through the ordinary cleanup path.
     #[cfg(feature = "ny_filter_peer_test")]
@@ -2356,6 +2366,8 @@ fn prepare_task_space(
         layout,
         #[cfg(feature = "ny_console_loader_test")]
         input_length: input.map(<[u8]>::len),
+        #[cfg(feature = "ny_console_loader_test")]
+        output: None,
         root,
         code_page: code_range.base,
         writable_base: writable_range.base,

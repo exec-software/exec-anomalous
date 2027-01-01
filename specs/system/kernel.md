@@ -132,6 +132,50 @@ digest and source release. Do not log input content. The program can
 choose to include it in console output. Retire and clear the complete
 private extent before receiving another program.
 
+### Per-launch result
+
+[ADR 0408](../../docs/adr/0408-return-a-bounded-console-result.md)
+adds `ELF3` for one expanded launch. Use the same approved ELF and
+`INP1` framing as `ELF2`. Check the selected catalog entry's layout
+before requesting input. Only this request adds `max_output_bytes`
+equal to 65536 to `kernel.console_loader.input_requested`. Verify
+this field along with the index, maximum input length and recipient.
+Require at least twelve input bytes. Reject an input beginning with
+`OUT1` before creating the task. Keep the `ELF1` and `ELF2` receipts,
+the input tag, the console grant and the call ledger unchanged.
+
+On a successful return, the first twelve bytes of the task's private
+snapshot at `0x600000102000` must contain the following descriptor.
+
+| Offset | Bytes | Value |
+| ---: | ---: | --- |
+| 0 | 4 | ASCII `OUT1` |
+| 4 | 4 | Little-endian unsigned offset from state base `0x600000021000`, strictly less than 655360 |
+| 8 | 4 | Little-endian unsigned length from 0 through 65536, at most 655360 minus the offset |
+
+Read the descriptor and payload only after terminal gate verification
+and channel closure, through the supervisor alias of this launch's
+writable lease. Do not follow a guest address. A nonzero signed task
+status suppresses all result reads and records.
+
+For a valid result, emit zero or more `kernel.console_loader.output`
+records after any application writes and before `kernel.console_vessel.exited`.
+Each carries the one-based launch `index`, the byte `offset` in the
+result starting at zero, and lowercase `hex` for the next 512 bytes.
+Only the last chunk may be shorter. An empty payload has no chunks.
+Finish with exactly one `kernel.console_loader.output_ready` containing
+`index`, `recipient` (approved ELF SHA-256), `bytes` (total result
+length) and `sha256` (digest of the raw result). Encode both digests
+as 64 lowercase hexadecimal digits. These records use schema 1 and
+level `info`. They do not advance the application write count, byte
+total or rite sequence.
+
+Wipe and release the task and verify restored accounting even if the
+descriptor is missing or invalid. A result error fails the boot. A
+host must check the complete ordered response, all task statuses,
+retirement receipts and terminal boot result before publishing a file.
+A result receipt alone cannot authorize publication.
+
 ## Retained workspace admission
 
 Proposed [ADR 0067](../../docs/adr/0067-qualify-retained-native-workspace-admission.md)

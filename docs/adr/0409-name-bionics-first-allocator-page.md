@@ -2,7 +2,7 @@
 
 - Status — Accepted for the Android 16 x86-64 fixture
 - Date — 2027-01-01
-- Related — [Allocator page](0403-map-bionics-first-allocator-page.md) and [random state](0261-name-the-android-linker-random-state.md)
+- Related — [Allocator page](0411-map-bionics-first-allocator-page.md) and [random state](0261-name-the-android-linker-random-state.md)
 
 ## Context
 
