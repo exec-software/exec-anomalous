@@ -116,7 +116,7 @@ UNITS = {
     "tools/windows-x64": unit("0fd9593327e2de4690392a9296e5e77105c33065", "v1-rc.14", True),
     "tools/lambda-gestures": unit("d317ab4ac425f46c51895a621ac4b0097bbf21a7", "v1-rc.2", True),
     "assets/frames": unit("c82f5c85d08633f5013644f3d11c851b36763cfe", "v1-rc.1", True),
-    "grimoire/darwin": unit("3e47ff532c6ad67051f893396bb52493d9c2045f", "v1-rc.8", True),
+    "grimoire/darwin": unit("ef40efe1918e655e4007f740f535c9cb950e63b2", "v10", True),
     # Guest projects that predate the gigarepo naming scheme. Both are pinned
     # from the repositories their consumers already reference, so `repo` names
     # each one rather than deriving it from the mount path. See ADR 0284.

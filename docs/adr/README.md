@@ -391,6 +391,7 @@ Anomalous. [ADR 0000](0000-adr-process.md) defines the process and statuses.
 - [0387 — The number a candidate becomes](0387-the-number-a-candidate-becomes.md) — A candidate label rolls to the first version plus the revisions counted since it, so `v1-rc.13` becomes `v14`; derived in the inventory for Djinn to report against rather than written out as a table that would drift.
 - [0388 — Remember the applied Uniscreen Canvas](0388-remember-the-applied-uniscreen-canvas.md) — Retain one verified desktop choice across service relaunches and optionally across QEMU boots.
 - [0389 — Check live desktop boot records before replay](0389-check-live-desktop-boot-records-before-replay.md) — Check live network reports and preserve the separate Ny archive replay path.
+- [0399 — Pass explicit inputs to Darwin main](0399-pass-explicit-inputs-to-darwin-main.md) — Construct argument and environment vectors for a returning C client and verify its launch file on replay.
 
 ### Decision numbers in earlier branches
 
@@ -451,3 +452,7 @@ same order. No accepted decision ever carried them under the old numbers.
 
 The next four Windows records on the review branch used 0275 through 0278.
 They are 0380 through 0383 here, in the same order.
+
+The Darwin C process input record used 0389 on its review branch. It is
+0399 here to keep the desktop replay record and the intervening platform
+records distinct.

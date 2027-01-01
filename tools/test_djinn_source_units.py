@@ -129,6 +129,7 @@ class SourceUnitTests(unittest.TestCase):
         # What makes this safe to ask of every unit rather than a subset, and
         # what stops a second pass renumbering a unit that already moved.
         for name in (
+            "grimoire/darwin",
             "grimoire/hag",
             "vessels/beholdd",
             "oculus",

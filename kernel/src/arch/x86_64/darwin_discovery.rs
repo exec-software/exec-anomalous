@@ -22,6 +22,8 @@ use anomalous_macho_adapter::{
 use core::ptr;
 use sha2::{Digest, Sha256};
 
+pub(super) mod process;
+
 const capacity: usize = 3 * page_size as usize;
 static mut source: [u8; capacity] = [0; capacity];
 

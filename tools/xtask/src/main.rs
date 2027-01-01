@@ -2397,6 +2397,19 @@ fn run() -> Result<(), String> {
             reject_extra_arguments(args)?;
             return darwin_application_smoke::replay(kind, Path::new(&path));
         }
+        Some("verify-darwin-process-log") => {
+            let mut arguments = env::args_os().skip(2);
+            let usage = "verify-darwin-process-log requires PROGRAM INPUT LOG";
+            let program = arguments.next().ok_or(usage)?;
+            let input = arguments.next().ok_or(usage)?;
+            let log = arguments.next().ok_or(usage)?;
+            reject_extra_arguments(arguments)?;
+            return darwin_application_smoke::discovery::replay_process(
+                Path::new(&program),
+                Path::new(&input),
+                Path::new(&log),
+            );
+        }
         Some("verify-darwin-discovery-log") => {
             let mut arguments = env::args_os().skip(2);
             let usage = "verify-darwin-discovery-log requires PROGRAM LOG";
@@ -3505,6 +3518,13 @@ fn run() -> Result<(), String> {
         Some("darwin-discovery-smoke") => {
             reject_extra_arguments(arguments)?;
             darwin_application_smoke::discovery::smoke()
+        }
+        Some("darwin-process-run") => {
+            let usage = "darwin-process-run requires PROGRAM INPUT";
+            let program = arguments.next().ok_or(usage)?;
+            let input = arguments.next().ok_or(usage)?;
+            reject_extra_arguments(arguments)?;
+            darwin_application_smoke::discovery::run_process(Path::new(&program), Path::new(&input))
         }
         Some("darwin-discovery-run") => {
             let program = arguments
@@ -17895,6 +17915,8 @@ Usage:\n\
   cargo xtask darwin-discovery-smoke verify dependency discovery and sliding at 96M and 320M\n\
   cargo xtask darwin-discovery-run PROGRAM boot a separate Darwin PIE with the library catalog\n\
   cargo xtask verify-darwin-discovery-log PROGRAM LOG verify the guest transcript against the PIE\n\
+  cargo xtask darwin-process-run PROGRAM INPUT boot a Darwin C main with explicit arguments and environment\n\
+  cargo xtask verify-darwin-process-log PROGRAM INPUT LOG check the Darwin process transcript and inputs\n\
   cargo xtask darwin-image-inspect PROGRAM inspect one thin x86-64 Mach-O image\n\
   cargo xtask android-process-inspect PROGRAM LINKER64 LIBC LIBDL RANDOM_16_BYTES NEW_OUTPUT_DIRECTORY plan Bionic startup without execution\n\
   cargo xtask linux-image-inspect PATH BIAS executable|shared-object inspect an unchanged Linux ELF\n\
