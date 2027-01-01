@@ -553,9 +553,18 @@ pub(super) fn command_with_disks(
     disk: &Path,
     memory: &str,
 ) -> Result<Command, String> {
+    command_with_disks_and_cpu(image, disk, memory, "Nehalem")
+}
+
+pub(super) fn command_with_disks_and_cpu(
+    image: &Path,
+    disk: &Path,
+    memory: &str,
+    cpu: &str,
+) -> Result<Command, String> {
     let mut command = Command::new("qemu-system-x86_64");
     command.current_dir(repository_root()?)
-        .args(["-machine", "q35", "-cpu", "Nehalem", "-m", memory])
+        .args(["-machine", "q35", "-cpu", cpu, "-m", memory])
         .arg("-drive").arg(format!("format=raw,file={}", qemu_path(image)?))
         .args(["-device", "isa-ide,id=proof_ide,iobase=0x170,iobase2=0x376,irq=15"])
         .arg("-drive").arg(format!("if=none,id=proof_data,file={},format=raw,cache=writeback,cache.no-flush=off,werror=report,rerror=report", qemu_path(disk)?))

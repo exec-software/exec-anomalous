@@ -628,16 +628,13 @@ impl<P: port_io> transport<P> {
         loop {
             let status = self.sample(budget)?;
             if status & status_busy != 0 && status != 0xff {
-                // The preview's encrypted backing store can still be syncing
-                // while a software-emulated CPU burns through its whole poll
-                // budget. Space out sustained BUSY samples without issuing a
-                // second command or replenishing any part of that budget.
-                #[cfg(feature = "native_renderer_baseline_test")]
-                if *budget < poll_budget - 4096 {
-                    for _ in 0..8 {
-                        core::hint::spin_loop();
-                    }
-                }
+                // Give a busy backing store time to complete without
+                // issuing another command or replenishing the poll budget.
+                #[cfg(any(
+                    feature = "native_renderer_baseline_test",
+                    feature = "native_enigma_store_test"
+                ))]
+                self.space_sustained_busy_polls(*budget);
                 core::hint::spin_loop();
                 continue;
             }
@@ -652,6 +649,23 @@ impl<P: port_io> transport<P> {
             if !data {
                 return Err(storage_error::unexpected_transfer);
             }
+            core::hint::spin_loop();
+        }
+    }
+
+    #[cfg(any(
+        feature = "native_renderer_baseline_test",
+        feature = "native_enigma_store_test"
+    ))]
+    fn space_sustained_busy_polls(&self, budget: u32) {
+        if budget >= poll_budget - 4096 {
+            return;
+        }
+        #[cfg(not(feature = "native_renderer_baseline_test"))]
+        if self.extent_start != enigma_extent_start {
+            return;
+        }
+        for _ in 0..8 {
             core::hint::spin_loop();
         }
     }

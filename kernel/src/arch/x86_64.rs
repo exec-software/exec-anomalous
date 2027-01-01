@@ -29,6 +29,8 @@ mod native_enigma_store_proof;
     )
 ))]
 mod native_interactive_fixture;
+#[cfg(feature = "native_provider_activation_test")]
+mod native_provider_entropy;
 #[cfg(any(
     test,
     feature = "native_editor_workspace_test",
@@ -95,6 +97,11 @@ mod application_fault;
 ))]
 #[cfg_attr(feature = "fault_test", allow(dead_code))]
 mod arena_profile;
+#[cfg(any(
+    feature = "android_linker_test",
+    feature = "native_provider_activation_test"
+))]
+mod bounded_rdrand;
 #[cfg(all(
     feature = "circle_test",
     not(feature = "input_wait_test"),

@@ -2739,6 +2739,10 @@ fn run() -> Result<(), String> {
             reject_extra_arguments(arguments)?;
             native_durable_failure_smoke::smoke()
         }
+        Some("native-provider-activation-smoke") => {
+            reject_extra_arguments(arguments)?;
+            native_enigma_store_smoke::activation_smoke()
+        }
         Some("native-enigma-store-smoke") => {
             reject_extra_arguments(arguments)?;
             native_enigma_store_smoke::smoke()
@@ -4995,6 +4999,8 @@ fn build_image_for_service(
         "linux-application-test.img"
     } else if elf_relaunch_smoke::selected(kernel_features) {
         "elf-relaunch-test.img"
+    } else if kernel_features == [native_enigma_store_smoke::activation_feature] {
+        "native-provider-activation-test.img"
     } else if kernel_features == [native_enigma_store_smoke::feature] {
         "native-enigma-store-test.img"
     } else if native_durable_failure_smoke::selected(kernel_features) {
@@ -17762,6 +17768,7 @@ Usage:\n\
   cargo xtask native-durable-failure-build build the scoped durable failure proof\n\
   cargo xtask native-durable-failure-smoke prove service cuts and uncertain save recovery\n\
   cargo xtask native-enigma-store-smoke verify bounded native storage and cold recovery\n\
+  cargo xtask native-provider-activation-smoke verify provider activation after durable incarnation publication\n\
   cargo xtask native-interactive-build build the physical native editor/service pair\n\
   cargo xtask native-interactive-smoke prove physical editing, save outcomes and cold recovery\n\
   cargo xtask native-repeated-build build the repeated native editor proof\n\
