@@ -40,7 +40,7 @@ UNITS = {
     "grimoire/effigy": unit("e0ed5963ffa77cb14ae43688b2ebc9ab6562ff43", None, False),
     "grimoire/matrix": unit("6fccf42111aaf8a383719dbd8067e9e752416311", None, False),
     "eidolon": unit("7d87b41978b850c72488db1fdcb424e3762e4f7b", "v1-rc.1", True),
-    "oculus": unit("18dd0481d4f39c63fc7d0861e2755d899fead448", "v8", True),
+    "oculus": unit("5ea3c7210af00eb7ee2ed35ae000ee436cce3ceb", "v8", True),
     "vessels/cleanup": unit("aca96c4455038b35df35363b25922cae7e92fce1", "v1-rc.1", False),
     "vesper/radeon": unit("0ca971498a5f90dce6145a783515fd2a8046e54f", "v16", False),
     "vesper/edid": unit("0b0fcbd1b4465c3fd26ae667af8aa30c1f9d7d1e", "v1-rc.1", False),

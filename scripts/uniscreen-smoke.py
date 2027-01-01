@@ -900,6 +900,26 @@ def exec_anomalous_uniscreen_check_reactor(vm):
     vm.key("ctrl", "z", frames=2)
     vm.screen("reactor-recall-undo", *workspace, normal)
 
+    # A focus-only placement must leave the pending redo intact. Cover
+    # both a tool dropped on itself and a reapplication of the same pair.
+    for key in ("r", "s", "e", "s"):
+        vm.key(key)
+    move(780, 185)
+    vm.button(True)
+    move(780, 345)
+    vm.button(False)
+    vm.screen("reactor-same-tool", (535, 195, 0xB84B38))
+    vm.key("ctrl", "y", frames=2)
+    vm.screen("reactor-same-tool-redo", *workspace, wider)
+    vm.key("ctrl", "z", frames=2)
+    vm.key("right")
+    vm.key("r")
+    vm.key("ret")
+    vm.key("ctrl", "y", frames=2)
+    vm.screen("reactor-same-layout-redo", *workspace, wider)
+    vm.key("ctrl", "z", frames=2)
+    vm.key("left")
+
     # Up cancels capture without moving focus. The delayed button release
     # must leave the expanded app and both original cards available.
     vm.key("r")
