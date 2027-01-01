@@ -65,6 +65,7 @@ pub(super) fn selected(features: &[&str]) -> bool {
                     | "native_manifest_test"
                     | native_execution_smoke::feature
                     | native_setup_smoke::feature
+                    | native_mixed_smoke::feature
                     | native_setup_state_smoke::feature
                     | native_setup_completion_smoke::feature
                     | native_setup_bridge_smoke::feature
@@ -503,7 +504,12 @@ impl workspace_profile {
         fallback: Option<&str>,
     ) -> Result<(), String> {
         match self {
-            Self::legacy => verify_transcript(transcript, pages, frames, fallback),
+            Self::legacy => {
+                // Validate the live no-NIC reports before checking the exact
+                // workspace lifecycle. Keep the raw transcript for capture.
+                let body = no_device_boot::verify(transcript, true)?;
+                verify_transcript(&body, pages, frames, fallback)
+            }
             Self::owned => owned_workspace::verify_transcript(transcript, pages, frames, fallback),
             Self::owned_cpu => {
                 owned_workspace_cpu::verify_transcript(transcript, pages, frames, fallback)
@@ -1032,6 +1038,29 @@ mod tests {
         }
         lines.join("\r\n") + "\r\n"
     }
+    #[test]
+    fn live_workspace_checks_network_reports_before_its_own_frames() {
+        let profile = workspace_profile::legacy;
+        for reason in [
+            None,
+            Some("controlled_fault"),
+            Some("watchdog"),
+            Some("task_exit"),
+        ] {
+            let fixture = transcript(2, reason);
+            let live = no_device_boot::with_absent_device_records(&fixture).replace('\n', "\r\n");
+            profile.verify(&live, 12, 2, reason).unwrap();
+            assert!(profile.verify(&fixture, 12, 2, reason).is_err());
+            for event in [
+                "kernel.network_device.clock",
+                "workspace_service.frame_presented",
+            ] {
+                let changed = live.replacen(event, "unexpected", 1);
+                assert!(profile.verify(&changed, 12, 2, reason).is_err());
+            }
+        }
+    }
+
     #[test]
     fn transcript_requires_exact_frames_and_completed_withdrawal() {
         for reason in [

@@ -238,6 +238,13 @@ fn verify_live_transcript(transcript: &str) -> Result<(), String> {
 }
 
 pub(super) fn verify_transcript(transcript: &str) -> Result<(), String> {
+    // Complete archives use the same replay contract as the other Ny
+    // peers. Only verify_live_transcript admits a running guest.
+    if transcript.ends_with('\n') {
+        return verify_records(transcript, expected_peer::native, &[], false);
+    }
+    // Older extracted records without a final line ending must carry
+    // the explicit adapter observation. Never infer it from truncation.
     let mut lines = transcript.lines().collect::<Vec<_>>();
     let absent = lines
         .get(5)
