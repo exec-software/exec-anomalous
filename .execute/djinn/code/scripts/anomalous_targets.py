@@ -246,6 +246,14 @@ def targets() -> dict[str, str]:
         "windows-x64-getkey-wine": "Compare GetKey on the host with Wine",
         "windows-x64-failover": "Fail a live ROT13 read after one write, retire the program and launch a fresh selection",
         "windows-x64-failover-smoke": "Check Windows application exit and relaunch after a failed read",
+        "windows-x64-write-failure": "Interrupt a second ROT13 write, retire the program and launch a fresh selection",
+        "windows-x64-write-failure-smoke": "Check failed Windows writes, committed byte counts and relaunch",
+        "windows-x64-short-write": "Accept a prefix of the second ROT13 write and launch another program",
+        "windows-x64-short-write-smoke": "Check successful partial Windows writes, EOF and relaunch",
+        "windows-x64-stream": "Run ROT13 on the selectable disk and read more lines until EOF",
+        "windows-x64-stream-smoke": "Check continuous ROT13 input, EOF and rejected lines",
+        "windows-x64-short-continue": "Read another chunk after a partial ROT13 write and relaunch",
+        "windows-x64-short-continue-smoke": "Check live input within a reduced Windows read capacity",
         "windows-x64-recover": "Reject a mismatched Windows image and run a fresh selection in the same boot",
         "windows-x64-recover-smoke": "Check Windows image rollback, successful replacement and terminal refusals",
         "windows-x64-pair": "Run two Windows applications in sequence on a single boot of the selectable disk",
@@ -1040,9 +1048,13 @@ def run(root: Path, name: str, args: list[str]) -> int:
             )
         elif name in (
             "windows-x64-selectable-launch",
+            "windows-x64-stream",
             "windows-x64-pair",
             "windows-x64-recover",
             "windows-x64-failover",
+            "windows-x64-write-failure",
+            "windows-x64-short-write",
+            "windows-x64-short-continue",
         ):
             limits = {"getkey": 1, "rot13": 32, "live": 16}
 
@@ -1067,6 +1079,34 @@ def run(root: Path, name: str, args: list[str]) -> int:
                     )
                     and valid_input(args[4], args[5])
                 )
+            elif name in (
+                "windows-x64-write-failure",
+                "windows-x64-short-write",
+                "windows-x64-short-continue",
+            ):
+                mode = name.removeprefix("windows-x64-")
+                short = mode != "write-failure"
+                more = mode == "short-continue"
+                count = "COUNT NEXT " if more else "COUNT " if short else ""
+                usage = (
+                    f"IMAGE_DIR GETKEY_EXE ROT13_EXE FIRST_TEXT REPLY {count}getkey|rot13|live TEXT"
+                )
+                valid = (
+                    len(args) == 7 + int(short) + int(more)
+                    and all(args[:3])
+                    and valid_input("live", args[3])
+                    and valid_input("live", args[4])
+                    and len(args[4]) <= len(args[3])
+                    and (not short or args[5] in map(str, range(1, len(args[4]))))
+                    and (
+                        not more or (valid_input("live", args[6]) and len(args[6]) <= int(args[5]))
+                    )
+                    and valid_input(args[-2], args[-1])
+                )
+            elif name == "windows-x64-stream":
+                mode = "stream"
+                usage = "IMAGE_DIR ROT13_EXE FIRST"
+                valid = len(args) == 3 and all(args[:2]) and valid_input("live", args[2])
             elif name == "windows-x64-pair":
                 mode = "pair"
                 usage = "IMAGE_DIR GETKEY_EXE ROT13_EXE MODE1 TEXT1 MODE2 TEXT2 (modes: getkey, rot13, live)"
@@ -1175,6 +1215,10 @@ def run(root: Path, name: str, args: list[str]) -> int:
             "windows-x64-pair-smoke",
             "windows-x64-recover-smoke",
             "windows-x64-failover-smoke",
+            "windows-x64-write-failure-smoke",
+            "windows-x64-short-write-smoke",
+            "windows-x64-short-continue-smoke",
+            "windows-x64-stream-smoke",
         ):
             work.command("tools/windows-x64/selectable.sh", name.removeprefix("windows-x64-"))
         elif name.startswith(
