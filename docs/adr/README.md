@@ -379,13 +379,25 @@ Anomalous. [ADR 0000](0000-adr-process.md) defines the process and statuses.
 - [0375 — Resume a Darwin caller after each write](0375-resume-a-darwin-caller-after-each-write.md) — Check each call, the combined output and the final return across up to eight writes.
 - [0376 — Preview Ember tide within the workspace budget](0376-preview-ember-tide-within-the-workspace-budget.md) — Preview three palettes, scrub the active phase and keep the static guest within 256 KiB.
 - [0377 — Own floating-point state for reviewed console programs](0377-own-console-floating-point-state.md) — Select a dedicated eager x87/SSE2 loader from the reviewed ELF binding.
+- [0378 — Absent, unreadable, and empty](0378-absent-unreadable-and-empty.md) — Accepted a framed settings record whose read answers three ways, because collapsing unreadable into absent is how a machine comes up with the wrong rules and nothing says so; reaches no device and freezes no disk format.
+- [0379 — Two copies, and an order to write them in](0379-two-copies-and-an-order.md) — Accepted a pair of records and the rule that a write goes to the copy not in use, because overwriting the copy you just read is the obvious implementation and the one that loses settings; surviving on one copy is reported rather than silent.
 - [0380 — Interrupt a Windows write before commit](0380-interrupt-a-windows-write-before-commit.md) — Keep attempted output separate from committed bytes and verify a fresh launch.
 - [0381 — Return a short Windows write](0381-return-a-short-windows-write.md) — Commit only the accepted prefix and check the next read capacity.
 - [0382 — Read after a short Windows write](0382-read-after-a-short-windows-write.md) — Deliver fresh input within the committed count and check the final read before EOF.
 - [0383 — Stream Windows console input](0383-stream-windows-console-input.md) — Check each committed write before accepting another input until EOF.
-- [0384 — Relaunch after Windows stream EOF](0384-relaunch-after-windows-stream-eof.md) — Retire the stream and accept one fresh selection after a checked release.
+- [0384 — The slot is not a decision](0384-the-slot-is-not-a-decision.md) — Adopted `native_conversation_store`'s parity-derived slot and its consecutive-generation rule, and recorded that a control falsified the claim the derivation was what made the alternation safe: the read-side check is.
+- [0385 — A medium the guest never formats](0385-a-medium-the-guest-never-formats.md) — Adopted the host-provisioned marker convention so an unprepared medium is refused rather than initialised, because a kernel that formats an unrecognised disk can destroy data that is not its; measured that the shipping kernel has no sector write path at all.
+- [0386 — A version is only a number](0386-a-version-is-only-a-number.md) — Dropped the `vN-rc.M` candidate form: Anomalous's rolling number is made of its unit pins, so updating a unit is increment the unit and increment Anomalous, and a scheme whose value is having one kind of state should not have two.
+- [0387 — The number a candidate becomes](0387-the-number-a-candidate-becomes.md) — A candidate label rolls to the first version plus the revisions counted since it, so `v1-rc.13` becomes `v14`; derived in the inventory for Djinn to report against rather than written out as a table that would drift.
+- [0388 — Remember the applied Uniscreen Canvas](0388-remember-the-applied-uniscreen-canvas.md) — Retain one verified desktop choice across service relaunches and optionally across QEMU boots.
+- [0389 — Check live desktop boot records before replay](0389-check-live-desktop-boot-records-before-replay.md) — Check live network reports and preserve the separate Ny archive replay path.
+- [0399 — Pass explicit inputs to Darwin main](0399-pass-explicit-inputs-to-darwin-main.md) — Construct argument and environment vectors for a returning C client and verify its launch file on replay.
+- [0400 — Relaunch after Windows stream EOF](0400-relaunch-after-windows-stream-eof.md) — Retire the stream and accept one fresh selection after a checked release.
 
 ### Decision numbers in earlier branches
+
+The settings slot and medium records moved from 0380 and 0381 to 0384 and 0385,
+leaving the Windows console write records their block on an older branch.
 
 The console floating-point record moved from 0376 to 0377 when the Ember tide
 preview landed on main as 0376.
@@ -441,3 +453,10 @@ same order. No accepted decision ever carried them under the old numbers.
 
 The next four Windows records on the review branch used 0275 through 0278.
 They are 0380 through 0383 here, in the same order.
+
+The Darwin C process input record used 0389 on its review branch. It is
+0399 here to keep the desktop replay record and the intervening platform
+records distinct.
+
+The Windows stream relaunch record moved from 0384 on its review branch
+to 0400 here to keep the settings slot decision at 0384.

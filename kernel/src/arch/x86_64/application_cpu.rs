@@ -202,17 +202,15 @@ impl<const task_count: usize> cpu_session_group<task_count> {
     }
 
     const fn capacity_allowed() -> bool {
-        match task_count {
-            1 => cfg!(any(
-                feature = "owned_workspace_cpu_test",
-                feature = "ny_console_fp_loader_test",
-                feature = "native_program_test",
-                feature = "native_manifest_test"
-            )),
-            2 | 3 => true,
-            5 => cfg!(feature = "shared_veil_test"),
-            _ => false,
-        }
+        let single_owner = cfg!(any(
+            feature = "owned_workspace_cpu_test",
+            feature = "ny_console_fp_loader_test",
+            feature = "native_program_test",
+            feature = "native_manifest_test"
+        ));
+        matches!(task_count, 2 | 3)
+            || (task_count == 1 && single_owner)
+            || (task_count == 5 && cfg!(feature = "shared_veil_test"))
     }
 
     /// # Safety
@@ -721,20 +719,24 @@ mod tests {
     }
 
     #[test]
-    fn single_task_capacity_requires_a_dedicated_owner() {
-        // Test the policy directly. Host tests must never try to enable
-        // privileged CPU controls when a one-task profile is selected.
-        #[cfg(not(any(
-            feature = "owned_workspace_cpu_test",
-            feature = "native_program_test",
-            feature = "native_manifest_test"
-        )))]
+    fn session_capacity_matches_the_enabled_cpu_owners() {
+        // Test admission without running privileged setup on the host.
+        assert!(!cpu_session_group::<0>::capacity_allowed());
         assert_eq!(
             cpu_session_group::<1>::capacity_allowed(),
-            cfg!(feature = "ny_console_fp_loader_test")
+            cfg!(feature = "owned_workspace_cpu_test")
+                || cfg!(feature = "ny_console_fp_loader_test")
+                || cfg!(feature = "native_program_test")
+                || cfg!(feature = "native_manifest_test")
         );
-        assert!(!cpu_session_group::<0>::capacity_allowed());
+        assert!(cpu_session_group::<2>::capacity_allowed());
+        assert!(cpu_session_group::<3>::capacity_allowed());
         assert!(!cpu_session_group::<4>::capacity_allowed());
+        assert_eq!(
+            cpu_session_group::<5>::capacity_allowed(),
+            cfg!(feature = "shared_veil_test")
+        );
+        assert!(!cpu_session_group::<6>::capacity_allowed());
     }
 
     #[cfg(feature = "shared_veil_test")]

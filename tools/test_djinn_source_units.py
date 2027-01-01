@@ -75,7 +75,7 @@ class SourceUnitTests(unittest.TestCase):
                 units.git(tree, "config", f"submodule.{name}.url", str(root / name))
 
             units.prepare(tree, ["oculus"], True)
-            version = tree / "oculus/version"
+            version = tree / "oculus/VERSION"
             saved = version.read_bytes()
             version.write_text("local edit")
             with self.assertRaisesRegex(ValueError, "save changes"):
@@ -112,6 +112,52 @@ class SourceUnitTests(unittest.TestCase):
         for name, release in units.VERSIONS.items():
             with self.subTest(unit=name):
                 self.assertRegex(release, r"^v[1-9][0-9]*(?:-rc\.[1-9][0-9]*)?$")
+
+    def test_a_candidate_label_rolls_to_the_first_version_plus_its_revisions(self):
+        # ADR 0387 examples must remain true as real pins continue to roll.
+        for label, expected in (
+            ("v1-rc.13", "v14"),
+            ("v1-rc.14", "v15"),
+            ("v1-rc.2", "v3"),
+            ("v1-rc.1", "v2"),
+            ("v3-rc.4", "v7"),
+        ):
+            with self.subTest(label=label), patch.object(units, "unit_version", return_value=label):
+                self.assertEqual(units.rolls_to("fixture"), expected)
+
+    def test_a_whole_number_rolls_to_itself(self):
+        # What makes this safe to ask of every unit rather than a subset, and
+        # what stops a second pass renumbering a unit that already moved.
+        for name in (
+            "grimoire/darwin",
+            "grimoire/hag",
+            "vessels/beholdd",
+            "oculus",
+            "vessels/workspace-service",
+            "vesper/radeon",
+        ):
+            with self.subTest(unit=name):
+                self.assertEqual(units.rolls_to(name), units.unit_version(name))
+
+    def test_every_mountable_unit_is_tracked_as_becoming_something(self):
+        # Djinn reports against this, so a unit missing from it is a unit the
+        # dashboard cannot account for.
+        self.assertEqual(set(units.RENUMBERING), {n for n in units.UNITS if units.mountable(n)})
+        for name, becomes in units.RENUMBERING.items():
+            with self.subTest(unit=name):
+                self.assertRegex(becomes, r"^v[1-9][0-9]*$")
+
+    def test_rolling_never_lowers_a_unit_and_never_leaves_it_where_it_was(self):
+        # The two ways a mapping of this shape goes wrong: counting the
+        # revisions instead of adding them, or forgetting the first version.
+        for name, becomes in units.RENUMBERING.items():
+            release = units.unit_version(name)
+            if "-rc." not in release:
+                continue
+            first, _, revisions = release.partition("-rc.")
+            with self.subTest(unit=name):
+                self.assertGreater(int(becomes[1:]), int(first[1:]))
+                self.assertGreater(int(becomes[1:]), int(revisions))
 
     def test_a_tip_difference_is_reported_without_assuming_ancestry(self):
         # A pending child review can put the parent pin ahead of main.

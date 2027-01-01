@@ -16,6 +16,43 @@ accepts archived logs with exactly the earlier eight-record boot
 sequence. A partial network sequence is invalid. Returning C programs
 always require all 14 boot records.
 
+## Darwin C process inputs (2026-12-31)
+
+[ADR 0399](../../docs/adr/0399-pass-explicit-inputs-to-darwin-main.md)
+extends only the returning C entry convention. When present, the
+single `opt/anomalous-darwin-process` firmware file is 552 bytes.
+The first eight bytes give the input length in little-endian order.
+The next 32 bytes hold the raw SHA-256 of exactly that many input
+bytes. Require 1 to 512 input bytes and zero padding to the end.
+Reject a malformed descriptor, including on a no-input launch.
+
+Each record ends with one LF, including the last. All other bytes
+must be printable ASCII (0x20 through 0x7e). Require one to eight
+`arg=VALUE` records followed by zero to eight `env=NAME=VALUE`
+records. Argument zero must be nonempty. Preserve every other value
+literally, including empty strings, spaces and equals signs. Names
+must match `[A-Za-z_][A-Za-z_0-9]*` and be unique by byte equality.
+Do not inherit host values or derive a name from the program path.
+
+Let B be the mapped stack base, 8,192 bytes below the initial RSP.
+Reserve [B, B + 656) for launch data. Store eight-byte little-endian
+guest pointers to each argument at B, followed by a null pointer.
+Store the environment vector immediately after that terminator, with
+its own null pointer even when empty. Pack NUL-terminated arguments
+and then complete `NAME=VALUE` strings starting at B + 144. Zero all
+unused bytes. Verify the copy before task commitment. At entry set
+EDI to argc, RSI to B and RDX to B + 8 × (argc + 1). Require RSP at
+or above B + 656 on every observed caller frame. Preserve all other
+stack checks and the original mapping and lease counts.
+
+With explicit input require one `process` event immediately after
+`initialized`, with numeric `argc`, `envc`, `bytes` and lowercase hex
+`sha256` for the launch file. Check all four against the specified
+input independently of the executable digest. Require 23 + 2N
+records for N writes. Without input keep the original register state,
+stack and 22 + 2N record rule for returning clients. Reject a process
+event in any earlier launch.
+
 ## Returning Darwin C main (2026-12-30)
 
 [ADR 0368](../../docs/adr/0368-run-a-returning-darwin-c-main.md) adds
@@ -2411,7 +2448,7 @@ establishes foreign or Electron compatibility.
 | Bounded Ny object | Proposed ADR 0049 compiles one scalar source with the pinned SDK and preserves its emitted object, linking an inspected startup shim for initialized data, generated integer/f64 work, timer returns and failure/peer contrast. All 30 targets passed on 272 unchanged frozen files, including two-size TCG/AMD-host KVM proofs. | One fixed object and four narrow runtime hooks; no hosted runtime, general Ny target, arbitrary executable admission, stable application ABI or Antimatter execution. |
 | Bounded native application | Proposed ADR 0050 qualifies independent Rust editor/service tasks, canonical copied surface/input packets, seven real Antimatter reference states, terminal revocation and one deferred final presentation. All 33 matrix jobs passed on 291 unchanged frozen files, including two-size TCG/KVM and capture proofs. | Printable ASCII through 31 bytes, one undo entry, scripted commands and a 128×8 software surface. No full Electron editor, Ny frontend, physical input or stable application ABI; that checkpoint used host-extracted payloads. |
 | Windows x64 console | [ADR 0258](../../docs/adr/0258-exercise-windows-x64-console-imports.md) checks a PE32+ section in a user-mode Ny vessel. [ADR 0302](../../docs/adr/0302-close-windows-console-handles-independently.md) verifies independent stdout and stderr closure and invalid-handle errors. Wine and the guest agree on the surviving stream's 23-byte write. | Four pinned, statically bound clients. One thread and one native console. No handle allocation, general PE loading, NT syscalls, DLL runtime, GUI or IA-32. |
-| Windows x64 shared disk | [ADR 0304](../../docs/adr/0304-select-a-windows-program-after-boot.md) selects GetKey or ROT13 after boot. The driver supplies each release separately. [ADR 0305](../../docs/adr/0305-relaunch-windows-programs-in-one-boot.md) permits one more selection after retirement. [ADR 0306](../../docs/adr/0306-replace-a-refused-windows-image.md) allows one replacement after a clean image refusal. [ADR 0307](../../docs/adr/0307-relaunch-after-a-windows-read-failure.md) permits a second launch after ROT13 exits 1 on a simulated read failure. [ADR 0380](../../docs/adr/0380-interrupt-a-windows-write-before-commit.md) checks the same handoff after a second write commits zero bytes and returns false. [ADR 0381](../../docs/adr/0381-return-a-short-windows-write.md) verifies a positive partial write, the subsequent read capacity and the exit on EOF. [ADR 0382](../../docs/adr/0382-read-after-a-short-windows-write.md) delivers one more chunk within that capacity and checks the fourth read against the final write. [ADR 0383](../../docs/adr/0383-stream-windows-console-input.md) checks successive reads and writes in one ROT13 task through EOF, with a complete host transcript and fixed guest storage. [ADR 0384](../../docs/adr/0384-relaunch-after-windows-stream-eof.md) checks a fresh GetKey or ROT13 launch after a stream ends. | Either two sequential launches or up to two offers for one launch. Two pinned profiles. No arbitrary executable selection or DLL loading. |
+| Windows x64 shared disk | [ADR 0304](../../docs/adr/0304-select-a-windows-program-after-boot.md) selects GetKey or ROT13 after boot. The driver supplies each release separately. [ADR 0305](../../docs/adr/0305-relaunch-windows-programs-in-one-boot.md) permits one more selection after retirement. [ADR 0306](../../docs/adr/0306-replace-a-refused-windows-image.md) allows one replacement after a clean image refusal. [ADR 0307](../../docs/adr/0307-relaunch-after-a-windows-read-failure.md) permits a second launch after ROT13 exits 1 on a simulated read failure. [ADR 0380](../../docs/adr/0380-interrupt-a-windows-write-before-commit.md) checks the same handoff after a second write commits zero bytes and returns false. [ADR 0381](../../docs/adr/0381-return-a-short-windows-write.md) verifies a positive partial write, the subsequent read capacity and the exit on EOF. [ADR 0382](../../docs/adr/0382-read-after-a-short-windows-write.md) delivers one more chunk within that capacity and checks the fourth read against the final write. [ADR 0383](../../docs/adr/0383-stream-windows-console-input.md) checks successive reads and writes in one ROT13 task through EOF, with a complete host transcript and fixed guest storage. [ADR 0400](../../docs/adr/0400-relaunch-after-windows-stream-eof.md) checks a fresh GetKey or ROT13 launch after a stream ends. | Either two sequential launches or up to two offers for one launch. Two pinned profiles. No arbitrary executable selection or DLL loading. |
 | Windows x64 filter | [ADR 0299](../../docs/adr/0299-run-a-windows-text-filter.md) runs LTR Data ROT13 with separate code and import permissions, writable zero-fill and [one or two writes before EOF](../../docs/adr/0300-repeat-windows-console-input.md). | Buffered input takes 1–32 printable ASCII bytes. [Live input](../../docs/adr/0301-accept-windows-input-after-a-write.md) takes 1–16 bytes and one response up to the first count. Only zero-duration Sleep. |
 | Windows x64 GetKey | [ADR 0257](../../docs/adr/0257-deliver-a-windows-image-after-boot.md) receives LTR Data GetKey over COM1 after boot. A separate Ny task resolves five imports. All 95 printable keys match Wine for echo and exit. GetKey and ROT13 [share placement checks](../../docs/adr/0303-share-windows-image-placement.md). | One pinned GetKey release, fixed placement policy, one input and one output byte. No general PE launcher. |
 | Userspace ELF loading | Proposed ADR 0051 implements a ring-3 parser of one canonical two-segment ELF64 profile, copied 96-byte inert plans, exact trusted-manifest admission, loader reclamation, and native/ELF route comparison. All 35 matrix jobs passed on 302 unchanged frozen files, including two-size TCG/KVM proofs and captures. | Inspected fixture with native `int 0xf4` startup/services. No arbitrary ELF, Linux personality, dynamic linker, TLS, foreign authority or stable loader API. |

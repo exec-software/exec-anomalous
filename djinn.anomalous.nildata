@@ -2,7 +2,7 @@ nildata 1
 object
   schema is "djinn.project.v1"
   name is "anomalous"
-  version is "v1"
+  version is "v4"
   tags is an array
     item is "rust"
     item is "freestanding"

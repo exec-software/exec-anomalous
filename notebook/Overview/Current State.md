@@ -42,7 +42,7 @@ LTR Data's [ROT13 utility](../Development/2026-12-28%20Windows%20x64%20text%20fi
 runs in a second opt-in image. It can now [display the first result](../../docs/adr/0301-accept-windows-input-after-a-write.md)
 before the user enters a second line. The first input takes 1–16 printable
 ASCII bytes and sets the next read's capacity. The [buffered command](../../docs/adr/0300-repeat-windows-console-input.md)
-still takes 1–32 bytes. The host checks each write, EOF and exit. [Run the filter](https://github.com/exec-software/exec-anomalous-tools-windows-x64/blob/e172997efb690b29bed67e327a7a466a1326f0d3/README.md#run-rot13).
+still takes 1–32 bytes. The host checks each write, EOF and exit. [Run the filter](https://github.com/exec-software/exec-anomalous-tools-windows-x64/blob/c92b9e15a2b59ee23e2dfab588596e525bb00547/README.md#run-rot13).
 
 The publisher's x64 `getkey.exe` now runs as a separate user task.
 All 95 printable inputs matched Wine for echo and exit status. The
@@ -139,7 +139,14 @@ wrote 15 bytes and returned zero at both memory sizes. The
 produced the same output in three calls. A fourth program wrote the
 same message twice, checking errno after each of four writes. Current
 limits are eight calls and 256 total bytes from one constant array.
-Process arguments, the environment and unrelated buffers remain open.
+
+`./djinn run -- darwin-process-run PROGRAM INPUT` adds explicit
+arguments and environment entries to a returning C launch. One
+[program](../../docs/optional-runtime.md#arguments-and-environment-for-darwin-c)
+checked the vectors, made three writes with the full input and one
+with the short input, and returned zero in all four boots. Swapping
+inputs during replay failed. General libc, other output buffers and
+unrestricted process startup remain open.
 [Build and run](../../docs/optional-runtime.md#darwin-image-discovery) ·
 [ADR 0314](../../docs/adr/0314-discover-darwin-images-at-boot.md)
 

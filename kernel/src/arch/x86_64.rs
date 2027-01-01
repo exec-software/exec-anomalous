@@ -337,7 +337,7 @@ mod display_vessel_test;
 mod exceptions;
 #[cfg(any(
     test,
-    feature = "workspace_gpu_queue",
+    feature = "workspace_display_probe",
     feature = "darwin_discovery_test",
     feature = "native_program_test",
     feature = "native_manifest_test",
@@ -792,7 +792,7 @@ mod virtqueue_rings;
 mod virtqueue_notify;
 // The sum every internet header carries.
 #[cfg_attr(not(test), allow(dead_code))]
-mod internet_checksum;
+pub(crate) mod internet_checksum;
 // Asking the segment for an address instead of assuming one.
 #[cfg_attr(not(test), allow(dead_code))]
 mod dynamic_address;
@@ -3810,6 +3810,9 @@ pub fn recall_network_neighbour(protocol: [u8; 4]) -> network_recall_report {
         },
     }
 }
+
+#[cfg(test)]
+mod workspace_canvas;
 
 #[cfg(test)]
 mod workspace_mailbox;

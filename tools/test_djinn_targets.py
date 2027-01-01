@@ -172,13 +172,16 @@ class target_tests(unittest.TestCase):
             self.assertEqual(self.invoke(name, argument), 0)
             self.assertEqual(self.commands(), [(*xtask, verb, argument)])
 
-    def test_darwin_discovery_forwards_the_program_and_log_as_separate_paths(self):
+    def test_darwin_discovery_forwards_program_input_and_log_as_separate_paths(self):
         program, log = "my program/$HOME *.macho", "guest logs/test;96M.log"
+        launch = "my inputs/a;b $USER"
         for name, args in (
             ("darwin-discovery-image", ()),
             ("darwin-discovery-smoke", ()),
             ("darwin-discovery-run", (program,)),
             ("verify-darwin-discovery-log", (program, log)),
+            ("darwin-process-run", (program, launch)),
+            ("verify-darwin-process-log", (program, launch, log)),
         ):
             with self.subTest(name=name):
                 self.process.reset_mock()

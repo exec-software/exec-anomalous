@@ -955,7 +955,7 @@ important state depends only on color, depth, animation, or pixels.
   reaches the same program within that capacity.
   [Stream mode](adr/0383-stream-windows-console-input.md) accepts live
   input until EOF without a delivery count at launch. A
-  [fresh program](adr/0384-relaunch-after-windows-stream-eof.md)
+  [fresh program](adr/0400-relaunch-after-windows-stream-eof.md)
   can now start in the same boot after the stream retires. Next, let
   the second application consume a stream of its own. Verify independent
   delivery counts, read limits and EOF handling for both programs.

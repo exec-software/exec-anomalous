@@ -1,4 +1,4 @@
-# ADR 0384 — Relaunch after Windows stream EOF
+# ADR 0400 — Relaunch after Windows stream EOF
 
 - Status — Accepted for the optional x86-64 Ny vessel test
 - Date — 2026-12-31
@@ -50,10 +50,10 @@ The existing Bash driver compares the retirement records and splits the
 TCG trace at the first task pair's last exit. Extend the Rust xtask
 verifier in place to share the existing stream parser, ordered lifecycle
 checks and terminal accounting with both single and paired launches.
-The native replay command also uses the shared boot parser once. It
-accepts archived logs from before device reporting, while live boots
-require exactly one absent-device record at the expected position.
-Stream relaunch was introduced after that record, so even an offline
+Native replay keeps the rules in
+[ADR 0389](0389-check-live-desktop-boot-records-before-replay.md).
+Live boots require exactly one absent-device record at the expected
+position. Stream relaunch was introduced after that record, so even an offline
 relaunch replay must contain it.
 The change adds no service, public rite, Win64 import or NIL SDK API.
 
