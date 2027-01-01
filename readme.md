@@ -204,6 +204,11 @@ and verify which command page the renderer submitted.
 Without a GPU, run `./djinn run -- vesper-sdma-memory-smoke` to check the
 adapter and `./djinn run -- uniscreen-sdma-guest-smoke` to test guest recovery.
 
+To check Resizable BAR without a GPU, use the
+[Radeon aperture checks](docs/djinn.md#check-the-radeon-aperture).
+They test BAR0 visibility and size selection, then exercise reassignment
+and rollback with a simulated PCI owner. Physical resizing remains disabled.
+
 For a [standalone host preview](docs/optional-runtime.md#hosted-radeon-renderer),
 use `./djinn run -- uniscreen-radeon-run`. Linux owns the physical GPU
 and monitor in both modes.

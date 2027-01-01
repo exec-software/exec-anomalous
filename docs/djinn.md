@@ -67,6 +67,28 @@ distribution may need paths to retained copies. For `ci`, also install
 the scanner, formatter, QEMU and Python Markdown (`python3-markdown` on
 Ubuntu) for the documentation tests. Run a guest check to verify a boot.
 
+## Check the Radeon aperture
+
+These two tests need only the pinned Radeon component and an x86-64 Linux
+development SDK. Set `NIL_SDK` to the absolute directory containing
+`nilcompiler`, `nilassembler`, `nilinterpreter` and the matching freestanding
+runtime under `nillib/native`. Install a C compiler and GNU binutils.
+Assemblers without `--general-regs-only` need LLVM IR output and Clang 18.
+
+```sh
+python3 -I -B tools/source_units.py init vesper/radeon
+./djinn run -- vesper-rebar-policy-smoke
+./djinn run -- vesper-resize-policy-smoke
+```
+
+The first test checks what portion of VRAM is visible through BAR0 and
+when a size proposal is valid. The second uses a simulated owner to test
+readback, rollback and loss of the final result. An uncertain outcome
+keeps both address ranges reserved. Neither command opens a GPU, accepts
+a device argument or writes PCI configuration. A failed check returns
+nonzero and stops there. See [ADR 0416](adr/0416-qualify-the-radeon-aperture-policies.md)
+for the limits of this evidence.
+
 ## Check Storage Cleanup
 
 For the hosted desktop, set `NIL_SDK` to the directory containing the host compiler,

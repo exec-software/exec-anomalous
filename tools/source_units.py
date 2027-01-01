@@ -42,7 +42,7 @@ UNITS = {
     "eidolon": unit("7d87b41978b850c72488db1fdcb424e3762e4f7b", "v1-rc.1", True),
     "oculus": unit("03b653ce8bbd35642a8827a34fb5af2760a5352e", "v10", True),
     "vessels/cleanup": unit("aca96c4455038b35df35363b25922cae7e92fce1", "v1-rc.1", False),
-    "vesper/radeon": unit("a564ddf019bf03d21f79b7c4703467c865d6500d", "v18", False),
+    "vesper/radeon": unit("d10af34d8865a5e30ea8314f0bae1ccc73a51c29", "v19", False),
     "vesper/edid": unit("0b0fcbd1b4465c3fd26ae667af8aa30c1f9d7d1e", "v1-rc.1", False),
     "vessels/atoma": unit("a4855a3a341368fe4b8c667eeb46d1573841e2d4", "v1-rc.1", False),
     "rite/covenant-plan": unit("5564a8fc3f5db22d84c20db6a4c220ff3efa2808", "v1-rc.1", False),

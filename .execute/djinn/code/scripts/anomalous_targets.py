@@ -198,8 +198,26 @@ _vesper = {
     "vesper": "vesper/radeon/scripts/amd-display.sh",
     "vesper-edid": "vesper/edid/scripts/edid.sh",
     "vesper-sdma": "vesper/radeon/scripts/sdma-probe.sh",
-    "vesper-sdma-policy": "vesper/radeon/scripts/sdma-policy.sh",
-    "vesper-sdma-memory": "vesper/radeon/scripts/sdma-test.sh",
+}
+# These accept only "smoke". Keep discovery, pin verification and dispatch on
+# the same list so adding a fixture never creates a hardware probe.
+_radeon_fixtures = {
+    "vesper-sdma-policy-smoke": (
+        "sdma-policy.sh",
+        "Test Radeon SDMA packets and address layout without a GPU",
+    ),
+    "vesper-sdma-memory-smoke": (
+        "sdma-test.sh",
+        "Check Radeon mapping, rollback and revocation with simulated DRM",
+    ),
+    "vesper-rebar-policy-smoke": (
+        "rebar-policy.sh",
+        "Check Radeon BAR0 visibility and proposed sizes without a GPU",
+    ),
+    "vesper-resize-policy-smoke": (
+        "resize-policy.sh",
+        "Check BAR0 reassignment and recovery with a simulated PCI owner",
+    ),
 }
 _virtualbox = {
     "virtualbox": "image",
@@ -307,6 +325,8 @@ def targets() -> dict[str, str]:
         "demo": "Launch the {} demo",
         "proof": "Run the {} proof",
     }
+    for name, (_, description) in _radeon_fixtures.items():
+        descriptions[name] = description
     for name, script in _vesper.items():
         if name == "vesper-sdma":
             descriptions["vesper-sdma-smoke"] = (
@@ -314,13 +334,6 @@ def targets() -> dict[str, str]:
             )
             descriptions["vesper-sdma-probe"] = (
                 "Check the active Radeon SDMA profile without submitting copies"
-            )
-            continue
-        if name in ("vesper-sdma-policy", "vesper-sdma-memory"):
-            descriptions[f"{name}-smoke"] = (
-                "Test Radeon SDMA packets and address layout without a GPU"
-                if name == "vesper-sdma-policy"
-                else "Check Radeon mapping, rollback and revocation with simulated DRM"
             )
             continue
         driver = Path(script).parts[1]
@@ -1211,8 +1224,12 @@ def run(root: Path, name: str, args: list[str]) -> int:
         elif name in _uniscreen_proofs:
             _uniscreen_proof(work, _uniscreen_proofs[name])
         elif name.startswith("vesper-"):
-            driver, _, action = name.rpartition("-")
-            script = _vesper[driver]
+            if name in _radeon_fixtures:
+                script = f"vesper/radeon/scripts/{_radeon_fixtures[name][0]}"
+                action = "smoke"
+            else:
+                driver, _, action = name.rpartition("-")
+                script = _vesper[driver]
             if not os.access(work.root / script, os.X_OK):
                 print(f"Run git submodule update --init {Path(script).parents[1]}", file=sys.stderr)
                 return 1
