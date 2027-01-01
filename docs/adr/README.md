@@ -395,8 +395,12 @@ Anomalous. [ADR 0000](0000-adr-process.md) defines the process and statuses.
 - [0400 — Restore both Uniscreen desks after presentation](0400-restore-two-uniscreen-desks.md) — Restore committed card, instrument and split choices as one validated pair.
 - [0401 — Browse applications on Uniscreen](0401-browse-applications-on-uniscreen.md) — Browse shipped layouts, session choices and tools by application in Reactor.
 - [0402 — Separate Reactor navigation from placement](0402-separate-reactor-navigation-from-placement.md) — Browse applications and live desks, recall named session views and use each widget's outline for drawing and input.
-- [0403 — Map Bionic's first allocator page](0403-map-bionics-first-allocator-page.md) — Keep the guarded stack and earlier allocations live through a fourth mapping.
-- [0404 — Inherit setup priority before feature expansion](0404-inherit-setup-priority-before-feature-expansion.md) — Match raw mixed requests to setup through native and ELF profile selection.
+- [0403 — Remember Reactor views](0403-remember-reactor-views.md) — Keep project roots and named child views separate from live desks and restore them after verified presentation.
+- [0404 — Navigate workbenches below the UNIBAR](0404-workbench-strip.md) — Switch between a project and its child views and keep the guest within its existing image limits.
+- [0405 — Let cards own controls and keep decisions in Permissions](0405-atom-controls-permissions-and-tutor.md) — Present shape-specific controls, meter completed scenes and anchor Tutor to user actions.
+- [0408 — Return a bounded result from a reviewed console task](0408-return-a-bounded-console-result.md) — Collect up to 64 KiB from a stopped expanded task before clearing its private state.
+- [0411 — Map Bionic's first allocator page](0411-map-bionics-first-allocator-page.md) — Keep the guarded stack and earlier allocations live through a fourth mapping.
+- [0412 — Inherit setup priority before feature expansion](0412-inherit-setup-priority-before-feature-expansion.md) — Match raw mixed requests to setup through native and ELF profile selection.
 
 ### Decision numbers in earlier branches
 
@@ -462,6 +466,6 @@ The Darwin C process input record used 0389 on its review branch. It is
 0399 here to keep the desktop replay record and the intervening platform
 records distinct.
 
-The Android allocator page and mixed setup records used 0400 and 0401
-on the review branch. They are 0403 and 0404 here so the Uniscreen
-records retain their mainline numbers.
+The Android allocator page and mixed setup records first used 0400 and
+0401, then 0403 and 0404 during review. They are 0411 and 0412 here to
+keep both Uniscreen releases and the allocator label follow-up distinct.

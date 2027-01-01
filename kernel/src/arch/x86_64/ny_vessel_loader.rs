@@ -1,7 +1,8 @@
 //! Receive one bounded sequence of reviewed console applications. Only the
 //! catalog is linked into the kernel. Each task gets a separate user root.
 use super::super::ny_console_load::{
-    catalog_limits, max_input_bytes, receive, receive_count, receive_input, validate_catalog,
+    catalog_limits, max_input_bytes, output_header_bytes, output_range, receive, receive_count,
+    receive_input, report_output, request_input, transfer, validate_catalog, validate_output_input,
 };
 use super::*;
 
@@ -179,10 +180,8 @@ fn prepare(
     index: usize,
     max_file_bytes: usize,
 ) -> Result<(vessel_header, task_space), &'static str> {
-    let (header, space, input_bytes, digest, snapshot) = with_source(
-        allocator,
-        max_file_bytes,
-        |allocator, buffer| {
+    let (header, space, input_bytes, digest, snapshot) =
+        with_source(allocator, max_file_bytes, |allocator, buffer| {
             let file = receive(catalog, buffer, |part| serial.receive_raw(part))?;
             let header = checked_header(file.words, file.rx.len(), profile::standard)?;
             if header.console_return == header.exit_return {
@@ -196,26 +195,32 @@ fn prepare(
                     Some(task_delivery { rx: file.rx, input }),
                 )
             };
-            let (space, snapshot) = if file.requests_input {
+            let (space, snapshot) = if file.transfer != transfer::program {
                 // Ask for data only once the complete ELF has matched a trusted
                 // catalog record. The sender checks both the index and digest.
-                write!(serial,
-                    r#"{{"schema":1,"event":"kernel.console_loader.input_requested","level":"info","index":{index},"max_bytes":{max_input_bytes},"recipient":""#
-                ).map_err(|_| "console_loader_report")?;
-                finish_digest(serial, &file.digest)?;
+                request_input(serial, index, &file).map_err(|_| "console_loader_report")?;
                 with_source(allocator, max_input_bytes, |allocator, buffer| {
                     let input = receive_input(index, &file.digest, buffer, |part| {
                         serial.receive_raw(part)
                     })?;
-                    let space = make_space(allocator, Some(input.bytes))?;
+                    let output = if file.transfer == transfer::input_output {
+                        validate_output_input(input.bytes)?;
+                        Some(output_binding {
+                            index,
+                            recipient: file.digest,
+                        })
+                    } else {
+                        None
+                    };
+                    let mut space = make_space(allocator, Some(input.bytes))?;
+                    space.output = output;
                     Ok((space, Some((input.bytes.len(), input.digest))))
                 })?
             } else {
                 (make_space(allocator, None)?, None)
             };
             Ok((header, space, file.file_bytes, file.digest, snapshot))
-        },
-    )?;
+        })?;
     write!(serial,
         r#"{{"schema":1,"event":"kernel.console_loader.accepted","level":"info","index":{index},"source_released":true,"input_bytes":{input_bytes},"sha256":""#
     ).map_err(|_| "console_loader_report")?;
@@ -227,4 +232,44 @@ fn prepare(
         finish_digest(serial, &hash)?;
     }
     Ok((header, space))
+}
+
+/// Retained by the supervisor and bound to this occurrence of the approved ELF.
+pub(super) struct output_binding {
+    index: usize,
+    recipient: [u8; 32],
+}
+
+/// # Safety
+///
+/// The caller holds the completed task's exclusive, still mapped writable
+/// lease after returning to the kernel root. User execution cannot resume.
+pub(super) unsafe fn finish_output(
+    space: &task_space,
+    code: Option<i32>,
+    serial: &mut serial_port,
+) -> Result<(), &'static str> {
+    let Some(binding) = &space.output else {
+        return Ok(());
+    };
+    if code != Some(0) {
+        return Ok(());
+    }
+    if space.layout != vessel_layout::expanded
+        || space.input_length.is_none_or(|n| n < output_header_bytes)
+    {
+        return Err("console_output_layout");
+    }
+    compiler_fence(Ordering::SeqCst);
+    let snapshot = space.mailbox_alias() + page_size;
+    // SAFETY: This occurrence's checked input mapping starts directly after
+    // the mailbox and contains at least the fixed descriptor. Alignment is one.
+    let descriptor = unsafe { &*(snapshot as *const [u8; output_header_bytes]) };
+    let range = output_range(descriptor)?;
+    // SAFETY: The validated range lies entirely in the first 160 state pages
+    // of this same lease. Neither alias can escape past the return to retirement.
+    let state = space.writable_base as *const u8;
+    let bytes = unsafe { core::slice::from_raw_parts(state.add(range.start), range.len()) };
+    report_output(serial, binding.index, &binding.recipient, bytes)
+        .map_err(|_| "console_loader_report")
 }

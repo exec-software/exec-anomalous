@@ -231,14 +231,29 @@ The same tab can have distinct entries under **Custom views** and
 disclosure state, verifies the current target and authorizes each action.
 
 The [booted Reactor](../../docs/adr/0402-separate-reactor-navigation-from-placement.md)
-uses the built-in Workspace and Input groups. Each has a free default,
-one split and two tools. A custom view captures the current composition,
-including tools from either group. Each group can hold two named views
-until service exit. Saving, browsing or cancelling a view leaves the
-desk history intact. Applying a changed view is one edit. Keep session
-names out of the [two-desk record](../../docs/adr/0400-restore-two-uniscreen-desks.md).
-The Reactor tree is a navigation aid. Native files retain their
-[single root and tags](filesystem.md) regardless of where a view appears.
+uses the built-in Workspace and Input groups. Each ships a free default,
+one split and two tools. The **workbench strip** sits below the UNIBAR.
+Selecting a desk tab changes which live composition is active. Selecting
+a saved name on the strip applies a composition to that desk and keeps
+the tab in place. Each desk remembers its workbench selection while the
+service is running. Indicate a saved view only while the current layout
+matches it. Keep a changed live layout independent until explicitly saved.
+
+A project view is the workbench's starting arrangement. Each child view
+captures another complete arrangement, including tools from either app.
+The guest supports one optional project and two children per application.
+Children can exist without a project. Keep child names distinct within
+the app. Removing the project preserves its children. Removing a child
+closes the gap in that app's strip. Neither operation alters the live desk.
+
+Browsing, saving and cancelling leave desk history intact. Applying a
+changed layout is one reversible desk edit. Restoring the
+[Views library](../../docs/adr/0403-remember-reactor-views.md) makes
+the names searchable without applying a layout. The separate
+[Desks record](../../docs/adr/0400-restore-two-uniscreen-desks.md)
+restores both live arrangements. The guest records composition and
+geometry only. Native files retain their [single root and tags](filesystem.md)
+regardless of where a view appears in Reactor.
 
 The following workflow describes the full package model.
 
@@ -345,6 +360,21 @@ layer selection and system actions. The guest Wiring view identifies the
 source feeding each card. Editing connections, guest storage, media and
 GPU shader providers, full semantic inspection, the server-backed HTML
 control and authenticated agent dispatch remain open.
+
+[Atom controls, Permissions and Tutor](../../docs/adr/0405-atom-controls-permissions-and-tutor.md)
+share a visible action target. Pointer's cut corners and Session's
+circular edge pass input through to lower cards. A control can own the
+header, replace the face, overlay the card or occupy the Uniscreen. The
+guest uses Keyboard search, inline replacement and desktop settings as
+its initial examples. Reopen system applications in place unless a
+supported Alt launch explicitly requests a temporary alternate.
+
+The Permissions shield reviews agent state, workflow actions, data and
+related settings. Scope a decision to the current subject, resource,
+operation and lifetime. A stored layout, guide step, active search or
+agent-selected link supplies no authority to approve a request. The
+guest currently enforces local limits on scene readings and named view
+edits. The hosted Monitor has its own explicit session consent.
 
 Each desk retains one reversible change to placement, geometry or stage.
 Commit a drag only on release. Snap affects a move, never a stationary

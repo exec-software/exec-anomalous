@@ -134,18 +134,31 @@ To [preview a colour and frame](docs/adr/0376-preview-ember-tide-within-the-work
 search for `tune` in the palette. **Up** and **Down** cycle through
 Copper, Lagoon and Iris. Press **Space** to play or pause, or drag the
 timeline to stop on a frame. **Enter** applies the preview. **Escape**
-keeps your existing backdrop. Type `desktop` at the shell to relaunch
-with the applied Canvas and both desk arrangements. To keep them across
-QEMU boots, use [Canvas](docs/optional-runtime.md#remember-canvas-settings)
-and [Desks](docs/optional-runtime.md#remember-desk-layouts) profiles.
-Each profile can be used independently.
+keeps your existing backdrop.
 
 Press **R** for the [Reactor toolbox](docs/optional-runtime.md#reactor-toolbox).
 Click **Input** under **Applications** to explore its views and tools.
-Choose **Default view** to put Pointer and Keyboard on the current desk,
+Drag the app onto a free desk to place Pointer and Keyboard together,
 or type `pointer` and press **Enter** to place just Pointer. **Ctrl+Z**
 undoes the placement. Choose **Input** under **Desks** to switch tabs.
-Each app can keep two named custom views until the desktop service exits.
+
+Use the **shield** to review [Permissions](docs/optional-runtime.md#permissions-and-live-instruments).
+Open **Session** settings with the gear to choose a live dial. The **book**
+or **F1** opens [Tutor](docs/optional-runtime.md#tutor). Try searching for
+`configure a card` and follow the highlighted control.
+
+Use the [workbench strip](docs/optional-runtime.md#workbench-strip) below
+the UNIBAR to save and recall layouts on the current desk. Click
+**New workbench** and save a project as `Atlas`. Rearrange the cards,
+then click **+** and name the child view `Inspect`. Click either name
+to recall it. Each built-in app can keep one project and two children.
+
+Type `desktop` at the shell to relaunch with your Canvas, both live
+desks and saved views. To keep them across QEMU boots, choose separate
+[Canvas](docs/optional-runtime.md#remember-canvas-settings),
+[Desks](docs/optional-runtime.md#remember-desk-layouts) and
+[Views](docs/optional-runtime.md#remember-reactor-views) profiles.
+Each works independently.
 
 [Oculus](https://github.com/exec-software/exec-anomalous-grimoire-oculus/blob/main/readme.md#boot-the-uniscreen-in-anomalous) composites
 the desktop on the CPU by default. **Settings → Display** shows the
@@ -238,7 +251,7 @@ it. Searches and changes to the view preserve the file's identity and history.
   writes a line, and [`cat`](docs/adr/0211-copy-linux-standard-input-through-cat.md)
   copies binary and text input. General Linux applications remain unsupported.
 - The [Android NDK test](https://github.com/exec-software/exec-anomalous-tools-android-ndk/blob/57d75c0ed5ec0960343b2e6348f2020aa83cc489/README.md) runs x86-64 startup code
-  and a syscall in the guest. The [Android 16 linker test](docs/adr/0403-map-bionics-first-allocator-page.md)
+  and a syscall in the guest. The [Android 16 linker test](docs/adr/0411-map-bionics-first-allocator-page.md)
   sets up the initial thread, supplies 40 bytes from guest RDRAND and
   names the page used for Bionic's random state. The linker receives
   48 KiB for additional stacks. The guest protects the first 16 KiB
@@ -349,6 +362,14 @@ Put `--input FILE` immediately before an ELF in Dimension to supply that
 launch with a [private snapshot](docs/adr/0296-bind-a-snapshot-to-one-console-launch.md)
 of up to 64 KiB. Other launches receive no copy. An application can read
 the snapshot through `fopen("input", "rb")` with the Dimension library.
+
+An expanded program can also return a [binary result](docs/adr/0408-return-a-bounded-console-result.md)
+of up to 64 KiB, leaving all fifteen console writes for diagnostics.
+With a matching Dimension kit, link with `--expanded --startup --writable-64k`
+and `--main NAME` or `--main-void`. Give `vessel-launch` either
+`--output NAME HOST_PATH` for a named result or `--stdout-file HOST_PATH`
+for binary standard output. Only the host selects the destination.
+The serial transcript includes the complete result.
 
 The [source units](docs/source-units.md) include independently versioned
 vessels, Rust libraries, frame references, tooling, Oculus and Eidolon.
