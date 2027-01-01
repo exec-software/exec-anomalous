@@ -21,6 +21,21 @@ absent. It never programs vectors. Resizable BAR decoding and malformed
 capabilities have host tests. None of these boots exposed a Resizable BAR
 or exercised a resize.
 
+### Boot framebuffer and display memory
+
+`make threshold-aperture-smoke` builds a normal image and compares
+[Threshold's framebuffer](../../docs/adr/0410-verify-the-inherited-display-aperture.md)
+with the display memory independently assigned by QEMU. The 2,359,296-byte
+span, including row padding, fit the 16 MiB BAR0 at the same base. A second
+display with separate assignments made the association ambiguous.
+A matching allocation alone cannot identify which engine drives scanout.
+
+The 8060S host reported a 64 GiB BAR0 with all 64 GiB visible. A positive,
+naturally aligned base for that assignment is above Threshold's current
+4 GiB identity map. A physical handoff needs a verified firmware alias or
+a wider mapping and independent output association. Resizing BAR0 cannot
+establish that relationship. Do not size or relocate the inherited display.
+
 ### Radeon BAR0
 
 The [kernel owner proof](../../docs/adr/0406-hold-radeon-apertures-through-recovery.md)
@@ -35,7 +50,7 @@ extents unavailable until a matching receipt and fresh readback. Physical resizi
 the hardware owner, device isolation and an independent recovery display.
 The ordinary desktop uses the boot framebuffer.
 
-The [Dimension hardware API](https://github.com/exec-software/exec-anomalous-dimension/blob/e8d6b01e32d8860e30c2d3ed4418a544481e23c6/code/anomalous.hardware/readme.md)
+The [Dimension hardware API](https://github.com/exec-software/exec-anomalous-dimension/blob/4e4f1f56881f8abff12e62c84708e8bc10c51041/code/anomalous.hardware/readme.md)
 uses six independently approved readings. A host can supply a frozen
 display identity, BAR0 aperture, PCIe summary, TSC frequency, AHCI port
 summary or DMA diagnostic outcome. The application receives a checked

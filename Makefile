@@ -245,6 +245,11 @@ memory-smoke:
 interrupt-smoke:
 	cargo xtask interrupt-smoke
 
+.PHONY: threshold-aperture-smoke
+threshold-aperture-smoke: image
+	python3 -IB scripts/test-threshold-aperture.py
+	python3 -IB scripts/threshold-aperture.py
+
 .PHONY: radeon-owner-smoke
 radeon-owner-smoke:
 	cargo xtask radeon-owner-smoke
