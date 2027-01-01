@@ -84,6 +84,8 @@ struct runtime {
     observations: [Option<observation>; trap_capacity],
     #[cfg(feature = "darwin_discovery_test")]
     discovered: discovery::selection,
+    #[cfg(feature = "darwin_discovery_test")]
+    process: Option<discovery::process::receipt>,
     circles: circle_table,
     tasks: task_table,
     scheduler: scheduler_table,
@@ -239,6 +241,13 @@ impl runtime {
         };
         // SAFETY: frame_owned proved the exact aligned tail of this task's stack.
         let value = unsafe { ptr::read(frame) };
+        #[cfg(feature = "darwin_discovery_test")]
+        if index == caller
+            && self.process.is_some()
+            && !discovery::process::accepts_stack(value.stack_pointer)
+        {
+            return false;
+        }
         task.state() == task_state::running
             && task.context_attached()
             && user_return_fields_are_valid_within_stack(value, task.bounds())
@@ -811,6 +820,11 @@ fn initialize() -> (*mut runtime, crate::memory::physical::frame_accounting) {
             )
         });
         #[cfg(feature = "darwin_discovery_test")]
+        let process = checked(discovery::process::read(
+            &mut super::fw_cfg::hardware_ports,
+            link.selected.main_return.is_some(),
+        ));
+        #[cfg(feature = "darwin_discovery_test")]
         let (image, entry) = (
             &image[..paging::page_size as usize],
             link.selected.plan.entry,
@@ -874,6 +888,21 @@ fn initialize() -> (*mut runtime, crate::memory::physical::frame_accounting) {
             {
                 fail("initial_storage");
             }
+            #[cfg(feature = "darwin_discovery_test")]
+            {
+                if let Some(input) = &process {
+                    for (offset, word) in input.words() {
+                        checked(execution.write_stack(caller, offset, word));
+                    }
+                    if input
+                        .words()
+                        .any(|(offset, word)| execution.read_stack(caller, offset) != Some(word))
+                    {
+                        fail("darwin_process_copy");
+                    }
+                }
+                ptr::addr_of_mut!((*pointer).process).write(process.map(|input| input.receipt));
+            }
             let identities = core::array::from_fn(|index| {
                 checked(execution.commit(index, tasks, circles, 601 + index as u64))
             });
@@ -902,6 +931,16 @@ fn initialize() -> (*mut runtime, crate::memory::physical::frame_accounting) {
                     // Give the unpublished client its two checked user PCs.
                     // Only its CPL3 entry shim calls these functions.
                     [(*frame).register_12, (*frame).register_13] = state.startup.initializers;
+                    // The pinned initializers and shim preserve these three
+                    // registers until the call to main. Never seed the veil.
+                    #[cfg(feature = "darwin_discovery_test")]
+                    if let Some(input) = state.process {
+                        [
+                            (*frame).destination_index,
+                            (*frame).source_index,
+                            (*frame).data,
+                        ] = input.registers();
+                    }
                 }
                 (*frame).flags |= 0x200;
             }
@@ -1127,6 +1166,18 @@ fn report(state: &runtime) {
             rebase_slot,
             state.startup.rebase_target
         );
+    }
+    #[cfg(feature = "darwin_discovery_test")]
+    if let Some(input) = state.process {
+        let _ = write!(
+            port,
+            r#"{{"schema":1,"event":"kernel.darwin_application_test.process","level":"info","argc":{},"envc":{},"bytes":{},"sha256":""#,
+            input.argc, input.envc, input.bytes
+        );
+        for byte in input.digest {
+            let _ = write!(port, "{byte:02x}");
+        }
+        let _ = writeln!(port, "\"}}");
     }
     if first_write == 1 {
         let first = state.traps[0];

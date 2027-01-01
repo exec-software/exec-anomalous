@@ -13,6 +13,7 @@ pub(super) struct program {
     bytes: Vec<u8>,
     digest: String,
     catalog: [Vec<u8>; 2],
+    process: Option<process::input>,
 }
 pub(super) struct observations {
     pub buffer: u64,
@@ -27,13 +28,14 @@ fn directory() -> Result<PathBuf, String> {
 }
 
 impl program {
-    fn new(bytes: Vec<u8>) -> Result<Self, String> {
+    fn new(bytes: Vec<u8>, process: Option<process::input>) -> Result<Self, String> {
         let catalog = darwin_runtime_artifact::catalog(&directory()?)?;
         let digest = darwin_process::sha256(&bytes)?;
         Ok(Self {
             bytes,
             digest,
             catalog,
+            process,
         })
     }
 
@@ -69,6 +71,8 @@ impl program {
             .ok_or("expected Darwin output followed by NUL")?;
         let bounds = if plan.main_return(&self.bytes).is_some() {
             1..=max_output
+        } else if self.process.is_some() {
+            return Err("Darwin process input requires a returning main".into());
         } else {
             10..=10
         };
@@ -78,40 +82,34 @@ impl program {
         Ok((span.start, message.to_vec()))
     }
 
-    fn descriptor(&self) -> Result<Vec<u8>, String> {
-        let mut info = (self.bytes.len() as u64).to_le_bytes().to_vec();
-        if self.digest.len() != 64 || !self.digest.is_ascii() {
-            return Err("invalid Darwin SHA-256".into());
-        }
-        for i in (0..64).step_by(2) {
-            info.push(
-                u8::from_str_radix(&self.digest[i..i + 2], 16)
-                    .map_err(|_| "invalid Darwin SHA-256")?,
-            );
-        }
-        Ok(info)
+    pub(super) fn process_records(&self) -> usize {
+        usize::from(self.process.is_some())
     }
 
-    pub(super) fn attach(&self, command: &mut Command) -> Result<(), String> {
-        // Use the bounded snapshot, even if the caller's file changes during
-        // the build. QEMU reads only these two files, never a caller's path.
+    pub(super) fn attach(
+        &self,
+        command: &mut Command,
+    ) -> Result<Option<process::snapshot>, String> {
+        // Snapshot the bounded inputs before QEMU starts. Never pass a
+        // caller's path, which may have changed during the build.
         command.arg("-snapshot");
-        let info = self.descriptor()?;
+        let info = descriptor(self.bytes.len(), &self.digest)?;
         for (name, data) in [("info", &info), ("client", &self.bytes)] {
             let path = directory()?.join(format!("{}.{name}", self.digest));
             remove_optional_file(&path)?;
             fs::File::create_new(&path)
                 .and_then(|mut f| f.write_all(data))
                 .map_err(|e| format!("snapshot Darwin {name}: {e}"))?;
-            let file = path
-                .to_str()
-                .ok_or("non-UTF8 Darwin snapshot path")?
-                .replace(',', ",,");
-            command
-                .arg("-fw_cfg")
-                .arg(format!("name=opt/anomalous-darwin-{name},file={file}"));
+            attach_file(command, name, &path)?;
         }
-        Ok(())
+        self.process
+            .as_ref()
+            .map(|input| {
+                let snapshot = input.snapshot(&directory()?)?;
+                attach_file(command, "process", &snapshot.0)?;
+                Ok(snapshot)
+            })
+            .transpose()
     }
 
     pub(super) fn check(&self, records: &[structured_record]) -> Result<observations, String> {
@@ -219,6 +217,7 @@ impl program {
             address(initialized, event, key, value)?;
         }
         let (buffer, message) = self.message(&plan)?;
+        process::check(self.process.as_ref(), &records[12])?;
         Ok(observations {
             buffer,
             write: format!("{:#x}", calls.base + 0x38d),
@@ -229,8 +228,38 @@ impl program {
     }
 }
 
+pub(super) fn descriptor(len: usize, digest: &str) -> Result<Vec<u8>, String> {
+    let mut info = (len as u64).to_le_bytes().to_vec();
+    if digest.len() != 64 || !digest.is_ascii() {
+        return Err("invalid Darwin SHA-256".into());
+    }
+    for i in (0..64).step_by(2) {
+        info.push(u8::from_str_radix(&digest[i..i + 2], 16).map_err(|_| "invalid Darwin SHA-256")?);
+    }
+    Ok(info)
+}
+
+fn attach_file(command: &mut Command, name: &str, path: &Path) -> Result<(), String> {
+    let file = path
+        .to_str()
+        .ok_or("non-UTF8 Darwin snapshot path")?
+        .replace(',', ",,");
+    command
+        .arg("-fw_cfg")
+        .arg(format!("name=opt/anomalous-darwin-{name},file={file}"));
+    Ok(())
+}
+
 pub(crate) fn replay(path: &Path, log: &Path) -> Result<(), String> {
-    let program = program::new(linux_process::read_bounded(path, limit)?)?;
+    replay_with(path, None, log)
+}
+
+pub(crate) fn replay_process(path: &Path, input: &Path, log: &Path) -> Result<(), String> {
+    replay_with(path, Some(process::input::read(input)?), log)
+}
+
+fn replay_with(path: &Path, process: Option<process::input>, log: &Path) -> Result<(), String> {
+    let program = program::new(linux_process::read_bounded(path, limit)?, process)?;
     let bytes = linux_process::read_bounded(log, transcript_limit as u64)?;
     let transcript = std::str::from_utf8(&bytes).map_err(|_| "invalid UTF-8 in Darwin log")?;
     verify_evidence(
@@ -251,8 +280,13 @@ fn logs(label: &str) -> Result<[PathBuf; 2], String> {
     Ok(paths)
 }
 
-fn execute(boot: &built_image, paths: &[PathBuf; 2], bytes: Vec<u8>) -> Result<(), String> {
-    let client = program::new(bytes)?;
+fn execute(
+    boot: &built_image,
+    paths: &[PathBuf; 2],
+    bytes: Vec<u8>,
+    process: Option<process::input>,
+) -> Result<(), String> {
+    let client = program::new(bytes, process)?;
     let disk = fs::read(&boot.path).map_err(|e| format!("read Darwin discovery image: {e}"))?;
     client.message(&client.resolve(96)?)?;
     if count_subslice(&disk, &client.bytes) != 0
@@ -276,8 +310,8 @@ pub(crate) fn smoke() -> Result<(), String> {
     let root = repository_root()?;
     let original = darwin_runtime_artifact::linked(&root, &root.join("build"), profile::startup)?;
     let second = linux_process::read_bounded(&directory()?.join("consumer.macho"), limit)?;
-    execute(&boot, &direct, original.client)?;
-    execute(&boot, &transitive, second)?;
+    execute(&boot, &direct, original.client, None)?;
+    execute(&boot, &transitive, second, None)?;
     let first_path = root.join("build/darwin-startup/consumer.macho");
     let second_path = directory()?.join("consumer.macho");
     for (other, logs) in [(&first_path, &transitive), (&second_path, &direct)] {
@@ -296,10 +330,19 @@ pub(crate) fn smoke() -> Result<(), String> {
 }
 
 pub(crate) fn run(path: &Path) -> Result<(), String> {
+    run_with(path, None)
+}
+
+pub(crate) fn run_process(path: &Path, input: &Path) -> Result<(), String> {
+    run_with(path, Some(input))
+}
+
+fn run_with(path: &Path, input: Option<&Path>) -> Result<(), String> {
     let client = linux_process::read_bounded(path, limit)?;
     let paths = logs("external")?;
+    let process = input.map(process::input::read).transpose()?;
     let boot = build(profile::discovery)?;
-    execute(&boot, &paths, client)
+    execute(&boot, &paths, client, process)
 }
 
 #[cfg(test)]
@@ -307,18 +350,12 @@ mod tests {
     use super::*;
     #[test]
     fn darwin_discovery_descriptor_holds_only_length_and_raw_digest() {
-        let mut client = program {
-            bytes: vec![0; 8520],
-            digest: "00f5".repeat(16),
-            catalog: [vec![], vec![]],
-        };
-        let info = client.descriptor().unwrap();
+        let info = descriptor(8520, &"00f5".repeat(16)).unwrap();
         assert_eq!(info.len(), 40);
         assert_eq!(info[..8], 8520_u64.to_le_bytes());
         assert_eq!(info[8..], [0, 0xf5].repeat(16));
         for bad in ["aa".repeat(31), "az".repeat(32), "å".repeat(32)] {
-            client.digest = bad;
-            assert!(client.descriptor().is_err());
+            assert!(descriptor(8520, &bad).is_err());
         }
     }
 }

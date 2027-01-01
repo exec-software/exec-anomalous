@@ -16,6 +16,43 @@ accepts archived logs with exactly the earlier eight-record boot
 sequence. A partial network sequence is invalid. Returning C programs
 always require all 14 boot records.
 
+## Darwin C process inputs (2026-12-31)
+
+[ADR 0389](../../docs/adr/0389-pass-explicit-inputs-to-darwin-main.md)
+extends only the returning C entry convention. When present, the
+single `opt/anomalous-darwin-process` firmware file is 552 bytes.
+The first eight bytes give the input length in little-endian order.
+The next 32 bytes hold the raw SHA-256 of exactly that many input
+bytes. Require 1 to 512 input bytes and zero padding to the end.
+Reject a malformed descriptor, including on a no-input launch.
+
+Each record ends with one LF, including the last. All other bytes
+must be printable ASCII (0x20 through 0x7e). Require one to eight
+`arg=VALUE` records followed by zero to eight `env=NAME=VALUE`
+records. Argument zero must be nonempty. Preserve every other value
+literally, including empty strings, spaces and equals signs. Names
+must match `[A-Za-z_][A-Za-z_0-9]*` and be unique by byte equality.
+Do not inherit host values or derive a name from the program path.
+
+Let B be the mapped stack base, 8,192 bytes below the initial RSP.
+Reserve [B, B + 656) for launch data. Store eight-byte little-endian
+guest pointers to each argument at B, followed by a null pointer.
+Store the environment vector immediately after that terminator, with
+its own null pointer even when empty. Pack NUL-terminated arguments
+and then complete `NAME=VALUE` strings starting at B + 144. Zero all
+unused bytes. Verify the copy before task commitment. At entry set
+EDI to argc, RSI to B and RDX to B + 8 × (argc + 1). Require RSP at
+or above B + 656 on every observed caller frame. Preserve all other
+stack checks and the original mapping and lease counts.
+
+With explicit input require one `process` event immediately after
+`initialized`, with numeric `argc`, `envc`, `bytes` and lowercase hex
+`sha256` for the launch file. Check all four against the specified
+input independently of the executable digest. Require 23 + 2N
+records for N writes. Without input keep the original register state,
+stack and 22 + 2N record rule for returning clients. Reject a process
+event in any earlier launch.
+
 ## Returning Darwin C main (2026-12-30)
 
 [ADR 0368](../../docs/adr/0368-run-a-returning-darwin-c-main.md) adds
