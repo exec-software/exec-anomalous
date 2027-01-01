@@ -392,6 +392,7 @@ Anomalous. [ADR 0000](0000-adr-process.md) defines the process and statuses.
 - [0388 — Remember the applied Uniscreen Canvas](0388-remember-the-applied-uniscreen-canvas.md) — Retain one verified desktop choice across service relaunches and optionally across QEMU boots.
 - [0389 — Check live desktop boot records before replay](0389-check-live-desktop-boot-records-before-replay.md) — Check live network reports and preserve the separate Ny archive replay path.
 - [0399 — Pass explicit inputs to Darwin main](0399-pass-explicit-inputs-to-darwin-main.md) — Construct argument and environment vectors for a returning C client and verify its launch file on replay.
+- [0405 — Return a bounded result from a reviewed console task](0405-return-a-bounded-console-result.md) — Collect up to 64 KiB from a stopped expanded task before clearing its private state.
 
 ### Decision numbers in earlier branches
 

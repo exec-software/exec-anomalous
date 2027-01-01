@@ -3,21 +3,32 @@
 #![forbid(unsafe_code)]
 
 use super::ny_vessel_layout::{page_size, vessel_layout};
+use core::fmt::{self, Write};
 use sha2::{Digest, Sha256};
 
 pub(super) const max_input_bytes: usize = 65_536;
+pub(super) const output_header_bytes: usize = 12;
+const max_output_bytes: usize = 65_536;
+const output_chunk_bytes: usize = 512;
 const legacy_file_bytes: usize = 65_536;
 const expanded_file_bytes: usize = 262_144;
 const max_entries: usize = 8;
 const rx_offset: usize = 4096;
 const record_bytes: usize = 32 + 8 + 14 * 8;
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum transfer {
+    program,
+    input,
+    input_output,
+}
+
 pub(super) struct approved<'a> {
     pub(super) words: [u64; 14],
     pub(super) digest: [u8; 32],
     pub(super) file_bytes: usize,
     pub(super) rx: &'a [u8],
-    pub(super) requests_input: bool,
+    pub(super) transfer: transfer,
 }
 
 fn metadata(record: &[u8; record_bytes]) -> (u64, [u64; 14]) {
@@ -94,9 +105,10 @@ pub(super) fn receive<'a>(
 ) -> Result<approved<'a>, &'static str> {
     let limits = validate_catalog(catalog)?;
     let (magic, file_bytes) = prefix(&mut read)?;
-    let requests_input = match &magic {
-        b"ELF1" => false,
-        b"ELF2" => true,
+    let transfer = match &magic {
+        b"ELF1" => transfer::program,
+        b"ELF2" => transfer::input,
+        b"ELF3" => transfer::input_output,
         _ => return Err("console_loader_frame"),
     };
     if !(rx_offset + 1..=limits.max_file_bytes).contains(&file_bytes) || file_bytes > buffer.len() {
@@ -122,13 +134,18 @@ pub(super) fn receive<'a>(
     if length != file_bytes as u64 {
         return Err("console_loader_unapproved");
     }
+    if transfer == transfer::input_output
+        && vessel_layout::from_magic(words[0])? != vessel_layout::expanded
+    {
+        return Err("console_output_layout");
+    }
     // validate_catalog checked this range against the matching file length.
     Ok(approved {
         words,
         digest,
         file_bytes,
         rx: &file[rx_offset..rx_offset + words[1] as usize],
-        requests_input,
+        transfer,
     })
 }
 
@@ -174,8 +191,84 @@ pub(super) fn receive_input<'a>(
     Ok(snapshot { bytes, digest })
 }
 
+fn write_hex(out: &mut impl Write, bytes: &[u8]) -> fmt::Result {
+    for byte in bytes {
+        write!(out, "{byte:02x}")?;
+    }
+    Ok(())
+}
+
+pub(super) fn request_input(
+    out: &mut impl Write,
+    index: usize,
+    file: &approved<'_>,
+) -> fmt::Result {
+    write!(
+        out,
+        r#"{{"schema":1,"event":"kernel.console_loader.input_requested","level":"info","index":{index},"max_bytes":{max_input_bytes}"#
+    )?;
+    if file.transfer == transfer::input_output {
+        write!(out, r#","max_output_bytes":{max_output_bytes}"#)?;
+    }
+    out.write_str(r#","recipient":""#)?;
+    write_hex(out, &file.digest)?;
+    writeln!(out, r#""}}"#)
+}
+
+// Never interpret the original snapshot as a result from a silent application.
+pub(super) fn validate_output_input(bytes: &[u8]) -> Result<(), &'static str> {
+    if bytes.len() < output_header_bytes || bytes.starts_with(b"OUT1") {
+        return Err("console_output_input");
+    }
+    Ok(())
+}
+
+/// The descriptor selects only bytes in the expanded state. Never follow an
+/// application address, or include any of the adjacent arena or mailbox.
+pub(super) fn output_range(
+    descriptor: &[u8; output_header_bytes],
+) -> Result<core::ops::Range<usize>, &'static str> {
+    let (fields, _) = descriptor.as_chunks::<4>();
+    if &fields[0] != b"OUT1" {
+        return Err("console_output_descriptor");
+    }
+    let offset = u32::from_le_bytes(fields[1]) as usize;
+    let length = u32::from_le_bytes(fields[2]) as usize;
+    let state_bytes = (vessel_layout::expanded.state_pages * page_size) as usize;
+    if length > max_output_bytes || offset >= state_bytes || length > state_bytes - offset {
+        return Err("console_output_extent");
+    }
+    Ok(offset..offset + length)
+}
+
+pub(super) fn report_output(
+    out: &mut impl Write,
+    index: usize,
+    recipient: &[u8; 32],
+    bytes: &[u8],
+) -> fmt::Result {
+    for (number, chunk) in bytes.chunks(output_chunk_bytes).enumerate() {
+        let offset = number * output_chunk_bytes;
+        write!(
+            out,
+            r#"{{"schema":1,"event":"kernel.console_loader.output","level":"info","index":{index},"offset":{offset},"hex":""#
+        )?;
+        write_hex(out, chunk)?;
+        writeln!(out, r#""}}"#)?;
+    }
+    write!(
+        out,
+        r#"{{"schema":1,"event":"kernel.console_loader.output_ready","level":"info","index":{index},"recipient":""#
+    )?;
+    write_hex(out, recipient)?;
+    write!(out, r#"","bytes":{},"sha256":""#, bytes.len())?;
+    write_hex(out, &Sha256::digest(bytes))?;
+    writeln!(out, r#""}}"#)
+}
+
 #[cfg(test)]
 mod tests {
+    extern crate std;
     use super::*;
 
     const file_size: usize = rx_offset + 12;
@@ -228,7 +321,7 @@ mod tests {
                 read(&mut input, dest)
             })
             .unwrap();
-            assert!(!image.requests_input);
+            assert_eq!(image.transfer, transfer::program);
             assert_eq!(image.file_bytes, file_size);
             assert_eq!(image.digest, entry[..32]);
             assert_eq!(image.words[13], u64::from(fill));
@@ -307,7 +400,7 @@ mod tests {
         let mut buffer = [0; expanded_file_bytes];
         let mut src = bytes.as_slice();
         let file = receive(catalog, &mut buffer, |part| read(&mut src, part)).unwrap();
-        assert!(src.is_empty() && file.requests_input);
+        assert!(src.is_empty() && file.transfer == transfer::input);
         assert_eq!(file.rx.len(), 131_072);
         assert_eq!(file.file_bytes, expanded_file_bytes);
         assert_eq!(file.digest, expanded[..32]);
@@ -471,20 +564,158 @@ mod tests {
     }
 
     #[test]
-    fn requests_input_only_for_a_complete_approved_second_format() {
+    fn requests_input_for_a_complete_approved_second_format() {
         let mut frame = frame(17);
         let catalog = record(&frame);
         frame[..4].copy_from_slice(b"ELF2");
         let mut buffer = [0; file_size];
         let mut src = frame.as_slice();
         let file = receive(&catalog, &mut buffer, |part| read(&mut src, part)).unwrap();
-        assert!(file.requests_input && src.is_empty());
+        assert!(file.transfer == transfer::input && src.is_empty());
         frame[8] ^= 1;
         let mut src = frame.as_slice();
         assert_eq!(
             receive(&catalog, &mut buffer, |part| read(&mut src, part)).err(),
             Some("console_loader_unapproved")
         );
+    }
+
+    #[test]
+    fn output_requests_bind_to_an_approved_expanded_file_only() {
+        let mut file = frame(51);
+        file[..4].copy_from_slice(b"ELF3");
+        let compact = record(&file);
+        let mut large = record(&frame(52));
+        let mut expanded = record(&frame(53));
+        large[40..48].copy_from_slice(&0x4e59_5f56_4553_5332u64.to_le_bytes());
+        expanded[40..48].copy_from_slice(&0x4e59_5f56_4553_5333u64.to_le_bytes());
+        let mut buffer = [0; file_size];
+        let catalog = [compact, large, expanded];
+        for (fill, reason) in [
+            (51, "console_output_layout"),
+            (52, "console_output_layout"),
+            (54, "console_loader_unapproved"),
+        ] {
+            let mut file = frame(fill);
+            file[..4].copy_from_slice(b"ELF3");
+            let mut src = file.as_slice();
+            assert_eq!(
+                receive(catalog.as_flattened(), &mut buffer, |part| read(
+                    &mut src, part
+                ))
+                .err(),
+                Some(reason)
+            );
+        }
+
+        let mut file = frame(53);
+        for (prefix, kind, field) in [
+            (b"ELF2", transfer::input, ""),
+            (
+                b"ELF3",
+                transfer::input_output,
+                r#","max_output_bytes":65536"#,
+            ),
+        ] {
+            file[..4].copy_from_slice(prefix);
+            let mut src = file.as_slice();
+            let image = receive(catalog.as_flattened(), &mut buffer, |part| {
+                read(&mut src, part)
+            })
+            .unwrap();
+            assert!(src.is_empty());
+            assert_eq!(image.transfer, kind);
+            let mut out = std::string::String::new();
+            request_input(&mut out, 8, &image).unwrap();
+            let digest = Sha256::digest(&file[8..8 + file_size]);
+            assert_eq!(
+                out,
+                std::format!(
+                    "{{\"schema\":1,\"event\":\"kernel.console_loader.input_requested\",\"level\":\"info\",\"index\":8,\"max_bytes\":65536{field},\"recipient\":\"{digest:x}\"}}\n"
+                )
+            );
+        }
+    }
+
+    #[test]
+    fn output_cannot_replay_the_initial_snapshot_as_a_result() {
+        for length in 0..output_header_bytes {
+            assert_eq!(
+                validate_output_input(&[0; 12][..length]),
+                Err("console_output_input")
+            );
+        }
+        assert_eq!(validate_output_input(&[0; 12]), Ok(()));
+        let mut bytes = [0; max_input_bytes];
+        bytes[..4].copy_from_slice(b"OUT1");
+        assert_eq!(validate_output_input(&bytes), Err("console_output_input"));
+        bytes[0] = 0xff;
+        assert_eq!(validate_output_input(&bytes), Ok(()));
+    }
+
+    #[test]
+    fn output_descriptor_bounds_every_byte_by_state_and_transfer_size() {
+        fn descriptor(start: u32, length: u32) -> [u8; 12] {
+            let mut bytes = [0; 12];
+            bytes[..4].copy_from_slice(b"OUT1");
+            bytes[4..8].copy_from_slice(&start.to_le_bytes());
+            bytes[8..].copy_from_slice(&length.to_le_bytes());
+            bytes
+        }
+        let end = 640 * 1024;
+        for (start, length) in [(0, 0), (17, 513), (end - 1, 1), (end - 65536, 65536)] {
+            assert_eq!(
+                output_range(&descriptor(start, length)),
+                Ok(start as usize..(start + length) as usize)
+            );
+        }
+        assert_eq!(output_range(&[0; 12]), Err("console_output_descriptor"));
+        for (start, length) in [
+            (end - 65535, 65536),
+            (0, 65537),
+            (end, 0),
+            (end, 1),
+            (end - 1, 2),
+            (u32::MAX, 2),
+            (1, u32::MAX),
+        ] {
+            assert_eq!(
+                output_range(&descriptor(start, length)),
+                Err("console_output_extent")
+            );
+        }
+    }
+
+    #[test]
+    fn output_records_preserve_binary_boundaries_and_commit_the_exact_result() {
+        let bytes = core::array::from_fn::<_, max_output_bytes, _>(|i| i as u8);
+        let recipient = [0xab; 32];
+        for size in [0, 1, 511, 512, 513, 65536] {
+            let mut out = std::string::String::new();
+            report_output(&mut out, 5, &recipient, &bytes[..size]).unwrap();
+            let mut rows = out.split_inclusive('\n');
+            for offset in (0..size).step_by(512) {
+                let mut hex = std::string::String::new();
+                for byte in &bytes[offset..size.min(offset + 512)] {
+                    write!(hex, "{byte:02x}").unwrap();
+                }
+                assert_eq!(
+                    rows.next().unwrap(),
+                    std::format!(
+                        "{{\"schema\":1,\"event\":\"kernel.console_loader.output\",\"level\":\"info\",\"index\":5,\"offset\":{offset},\"hex\":\"{hex}\"}}\n"
+                    )
+                );
+            }
+            let digest = Sha256::digest(&bytes[..size]);
+            let recipient_hex = "ab".repeat(32);
+            assert_eq!(
+                rows.next().unwrap(),
+                std::format!(
+                    "{{\"schema\":1,\"event\":\"kernel.console_loader.output_ready\",\"level\":\"info\",\"index\":5,\"recipient\":\"{recipient_hex}\",\"bytes\":{size},\"sha256\":\"{digest:x}\"}}\n"
+                )
+            );
+            assert_eq!(rows.next(), None);
+        }
     }
 
     #[test]

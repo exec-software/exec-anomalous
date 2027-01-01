@@ -340,6 +340,14 @@ launch with a [private snapshot](docs/adr/0296-bind-a-snapshot-to-one-console-la
 of up to 64 KiB. Other launches receive no copy. An application can read
 the snapshot through `fopen("input", "rb")` with the Dimension library.
 
+An expanded program can also return a [binary result](docs/adr/0405-return-a-bounded-console-result.md)
+of up to 64 KiB, leaving all fifteen console writes for diagnostics.
+With a matching Dimension kit, link with `--expanded --startup --writable-64k`
+and `--main NAME` or `--main-void`. Give `vessel-launch` either
+`--output NAME HOST_PATH` for a named result or `--stdout-file HOST_PATH`
+for binary standard output. Only the host selects the destination.
+The serial transcript includes the complete result.
+
 The [source units](docs/source-units.md) include independently versioned
 vessels, Rust libraries, frame references, tooling, Oculus and Eidolon.
 From the Anomalous root, fetch all public units and test
