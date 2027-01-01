@@ -27,7 +27,11 @@ contract. Neither the Ny entry nor Dimension receives a raw write interface.
    both reservations until the receipt and final sample agree.
 2. Drain earlier effects. Compare two bounded configuration samples and
    recheck the independent resource owner. Match the 8060S binding and
-   its 64-bit prefetchable BAR0. Apply the [discovery rules](0402-read-pcie-resources-without-resizing.md)
+   its 64-bit prefetchable BAR0. This transaction profile requires an
+   Express capability version 2 endpoint of type 0 on the first sample
+   and binds the whole Express header on every subsequent sample.
+   Reject stable but unsupported versions and bridge types before any
+   effect. Apply the [discovery rules](0402-read-pcie-resources-without-resizing.md)
    for aligned links, nearest following header and version-one size
    encodings. The narrower transaction profile admits BAR0 and an
    optional BAR2 in either order. Pin the links, other BARs, support
@@ -70,7 +74,11 @@ Run `cargo test -p kernel --lib --features radeon_owner_test pci::aperture::conf
 The [register tests](../../kernel/src/arch/x86_64/pci/aperture/configuration/tests.rs)
 cover status preservation, both entry orders, two-half relocation, growth
 in place, malformed links and controls, stale grants, faults between
-writes, lost results during rollback and contradictory readback.
+writes, lost results during rollback and contradictory readback. Even
+after apparent restoration, a missing or contradictory receipt, seal,
+generation or final resource sample keeps both reservations charged.
+For growth in place only the extension becomes available after a verified
+rollback. A repeated receipt cannot clear quarantine.
 
 Run `NIL_SDK=/absolute/sdk make radeon-owner-smoke` with the prerequisites
 in ADR 0406. Require the seven existing policy scenarios plus three

@@ -104,7 +104,7 @@ pub(super) fn inspect(bus: &mut impl endpoint, lease: authorization) -> Option<s
     {
         return None;
     }
-    // Recheck the express chain from the previously qualified function.
+    // Check the conventional capability chain on every observation.
     let mut pointer = read(0x34)? as u8;
     let mut seen = 0u64;
     let mut conventional = [0u32; 48];
@@ -123,9 +123,13 @@ pub(super) fn inspect(bus: &mut impl endpoint, lease: authorization) -> Option<s
         {
             return None;
         }
-        // The Express header also binds its version and device type.
+        // Require Express capability version 2 and endpoint type 0. Pin the
+        // whole Express header, including the interrupt message number.
         // Other capabilities can have volatile control/status above bit 15.
         conventional[usize::from((pointer - 0x40) >> 2)] = if id == 0x10 {
+            if (header >> 16) & 0xff != 0x02 {
+                return None;
+            }
             header
         } else {
             0x10000 | (header & 0xffff)

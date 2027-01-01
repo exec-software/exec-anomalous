@@ -244,6 +244,74 @@ mod checks {
     }
 
     #[test]
+    fn restored_geometry_needs_both_the_matching_receipt_and_a_live_seal() {
+        for fault_case in 0..7 {
+            let mut s = session::new(grant);
+            s.device = simulated::new(grant, fault::lost_size);
+            assert!(s.begin());
+            s.steps(&[0, 1, 0]);
+            assert!(!s.step(2));
+            s.steps(&[0, 5, 0, 6, 0, 8]);
+            let sealed = s.device.bus.live;
+            assert_eq!(sealed.sealed, Some(original));
+            assert_eq!(sealed.assigned, original);
+            assert!(!s.ledger.available(target));
+
+            let mut receipt = restored;
+            match fault_case {
+                0 => receipt = committed,
+                1 => receipt = 0,
+                2 => s.device.bus.live.sealed = None,
+                3 => s.device.bus.live.sealed = Some(target),
+                4 => s.device.bus.live.lease.request.function.generation += 1,
+                5 => s.device.bus.live.assigned = target,
+                _ => s.device.bus.live.guards ^= 1,
+            }
+            assert_eq!(s.finish(receipt), outcome::quarantined);
+            // Neither a subsequent good sample nor a replay can reconcile
+            // the lost result. A new approval must remain unconsumed.
+            s.device.bus.live = sealed;
+            assert_eq!(s.finish(restored), outcome::quarantined);
+            assert!(!s.ledger.available(original));
+            assert!(!s.ledger.available(target));
+            assert!(s.device.blocks_fresh(&mut s.ledger));
+            assert_eq!(s.device.effects(), 7);
+        }
+    }
+
+    #[test]
+    fn in_place_rollback_releases_only_the_extension_after_verified_restoration() {
+        let mut lease = grant;
+        lease.request.target.base = original.base;
+        let extension = span {
+            base: original.base + original.bytes,
+            bytes: lease.request.target.bytes - original.bytes,
+        };
+        for receipt in [restored, committed] {
+            let mut s = session::new(lease);
+            let before = s.device.bus.words;
+            s.device.bus.lose = 2; // No address change precedes the size write.
+            assert!(s.ledger.available(extension));
+            assert!(s.begin());
+            assert!(!s.ledger.available(extension));
+            s.steps(&[0, 1, 0]);
+            assert!(!s.step(2));
+            s.steps(&[0, 5, 0, 6, 0, 8]);
+            assert_eq!(s.device.bus.words, before);
+            assert!(!s.ledger.available(extension));
+            if receipt == restored {
+                assert_eq!(s.finish(receipt), outcome::restored);
+                assert!(s.ledger.available(extension));
+            } else {
+                assert_eq!(s.finish(receipt), outcome::quarantined);
+                assert!(!s.ledger.available(extension));
+                assert!(s.device.blocks_fresh(&mut s.ledger));
+            }
+            assert!(!s.ledger.available(original));
+        }
+    }
+
+    #[test]
     fn known_unchanged_register_stops_progress_even_on_an_acknowledgement() {
         let mut s = session::new(grant);
         s.device.bus.ignore = 2;
@@ -380,8 +448,11 @@ mod checks {
             (5, 0x10_0000),
             (11, 0),
             (13, 0x41),
-            (16, 0x4010),
+            (16, 0x0002_4010), // Self-referential link on a v2 endpoint.
             (16, 0x11),
+            (16, 0x0000_0010), // Unspecified PCIe version.
+            (16, 0x0001_0010), // Unsupported v1 endpoint.
+            (16, 0x0042_0010), // v2 root port.
             (64, 0x1001_0001),
             (64, 0x1401_0015),
             (64, 0xffc1_0001),
@@ -408,7 +479,7 @@ mod checks {
 
     #[test]
     fn a_new_guard_assignment_or_layout_retires_the_lease_before_the_first_write() {
-        for drift in 0..7 {
+        for drift in 0..8 {
             let mut s = session::new(grant);
             assert!(s.begin());
             s.steps(&[0]);
@@ -420,6 +491,7 @@ mod checks {
                 3 => image.words[8] ^= 4,
                 4 => image.words[ctrl + 1] ^= 0x10,
                 5 => image.words[64] ^= 2,
+                6 => image.words[16] ^= 1 << 25, // Same version and type, changed header.
                 _ => image.unstable = true,
             }
             assert!(!s.step(1));
