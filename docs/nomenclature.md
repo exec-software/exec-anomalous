@@ -70,14 +70,20 @@ Settings inlay on the Uniscreen.” It leaves the current desk in place.
 | **Drawer** | A configurable slide-out collection. A placement in the upper half folds it into the UNIBAR menu. |
 | **Inlay** | A system application presented within the Uniscreen. Activity, Settings and Terminal open this way. |
 | **Desk** | A live workspace selected by a tab. The tab is its selector. |
-| **Reactor** | The menu for finding applications, their shipped views, personal profiles and individual pieces. |
+| **Reactor** | The UNIBAR tree for browsing applications, placing views and tools, and switching desks. Opening an application branch reveals its contents. |
+| **Desks** | The Reactor branch for switching between live tabs. The guest also uses this name for the record that restores the two desk arrangements. |
+| **Surfaces** | The top-level Reactor links to Wiring, Activity and Canvas. They stay visible when Desks folds and hide while an application expands. |
 | **Application** | A collection of functionality and context. One or more component packages can supply it. |
 | **Module** | A capability from a package that can be used in a composition. |
 | **Atom** | An individually placeable unit of functionality. |
 | **Molecule** | A group of atoms that can be placed together. |
 | **Lattice** | The arrangement of cells that host content on a desk. |
 | **Stage** | A temporary presentation of selected content that preserves the underlying lattice. |
-| **View** | A particular presentation of content. A developer can ship a preset view. |
+| **View** | A particular presentation of content. A developer can ship a default view and alternate views. |
+| **Custom view** | A named arrangement listed under an application. The [development guest](adr/0402-separate-reactor-navigation-from-placement.md) keeps two per app for the current desktop session. |
+| **Card** | A place on a desk with its own position and size. |
+| **Instrument** | A widget hosted by a card, such as Pointer or Geometry. |
+| **Instrument frame** | The visible outline of an instrument within its card. Drawing, picking and drop previews respect any clipped corners. |
 | **Workbench** | A working arrangement of modules, controls and connections for a task. |
 | **Profile** | A named, reusable personal workbench definition listed under an application in the Reactor. |
 | **Shape** | An item of functionality or data with shared identity and semantics for people and agents. Its canon describes its form. |

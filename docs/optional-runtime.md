@@ -458,6 +458,45 @@ have it, install it in `runtime/` and run the verifier above. After
 `./setup.sh`, you can boot the [Rust workspace demo](../readme.md#boot-in-qemu)
 without this SDK.
 
+### Reactor toolbox
+
+Open [Reactor](adr/0402-separate-reactor-navigation-from-placement.md)
+with **R** or its UNIBAR icon. Both apps start folded, with focus on
+the app matching your current tab. **Desks** starts open. Click a
+heading or press **Enter** to toggle it. **Right** expands a branch
+and **Left** folds it. Use **Up**, **Down** or **Tab** to move between
+rows. Type to search across branches. **Esc** clears a search before
+closing the panel.
+
+On the Workspace tab, open **Applications → Input** and choose
+**Default view**. Pointer and Keyboard now occupy Workspace. Choose
+**Desks → Input** to visit the separate Input tab. Switch back to
+Workspace to continue with the pair you placed there.
+
+| To try | Gesture |
+| --- | --- |
+| Place an app | Drag the app name or **Default view** ten pixels to reveal the free desk, including the area behind Reactor. Release to place the previewed pair. **Esc** cancels the drag. |
+| Reset the layout | Choose **Default view** to restore the app's original free cards on the active tab. |
+| Try a split | Choose **Split across** in Workspace or **Split down** in Input. |
+| Combine tools | Drag a tool onto a free card. Click a tool to use the target at the foot of Reactor. Click the target to change it. |
+| Name a layout | Expand either app and choose **Save current view**. Type a name and press **Enter**. The new row stays selected. |
+| Recall or replace a view | Choose its name under **Custom views** or search for it. **Enter** applies it. **Ctrl+Enter** or the pencil opens **Replace view**. **Esc** cancels the edit. |
+| Open a surface | Choose Wiring, Activity or Canvas under **Surfaces**. These top-level links stay visible when **Desks** folds. Expanding an app temporarily hides them to make room for its views and tools. |
+
+**Ctrl+Z** and **Ctrl+Y** undo and redo one desk edit. Browsing, saving
+a name and reapplying an identical free layout preserve a pending redo.
+Pointer has two clipped corners. Drag through the exposed upper-right
+or lower-left triangle to reach the surface behind it. Its lower-right
+grip still resizes the card.
+
+The guest keeps **two named views per app** until you return to the
+shell. Use up to 20 letters A–Z, digits and spaces. Names within an
+app must be distinct regardless of case. To try it, save a wider card
+as `nova`, restore **Default view**, then search for `nova` and press
+**Enter**. [Desks](#remember-desk-layouts) can restore the resulting
+arrangement on relaunch. The names and unused views expire with the
+session. Existing two-desk records still work.
+
 ### Built-in canvas shader
 
 The booted desktop renders [Ember tide](adr/0374-render-ember-tide-on-uniscreen.md)

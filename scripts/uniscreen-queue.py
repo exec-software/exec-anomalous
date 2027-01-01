@@ -394,6 +394,7 @@ def exec_anomalous_uniscreen_queue_desktop(vm, source, cpu, queue):
 
     vm.frame()
     capture("desktop", uniscreen.first_card, uniscreen.workspace_tab)
+    uniscreen.exec_anomalous_uniscreen_reactor_search(vm, capture)
     vm.key("ret", frames=uniscreen.card_frames)
     capture("stage", (50, 94, 0x8A3D2F), (977, 694, 0x863C2E))
     vm.key("h", frames=uniscreen.card_frames)
