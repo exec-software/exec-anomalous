@@ -387,6 +387,8 @@ Anomalous. [ADR 0000](0000-adr-process.md) defines the process and statuses.
 - [0383 — Stream Windows console input](0383-stream-windows-console-input.md) — Check each committed write before accepting another input until EOF.
 - [0384 — The slot is not a decision](0384-the-slot-is-not-a-decision.md) — Adopted `native_conversation_store`'s parity-derived slot and its consecutive-generation rule, and recorded that a control falsified the claim the derivation was what made the alternation safe: the read-side check is.
 - [0385 — A medium the guest never formats](0385-a-medium-the-guest-never-formats.md) — Adopted the host-provisioned marker convention so an unprepared medium is refused rather than initialised, because a kernel that formats an unrecognised disk can destroy data that is not its; measured that the shipping kernel has no sector write path at all.
+- [0386 — A version is only a number](0386-a-version-is-only-a-number.md) — Dropped the `vN-rc.M` candidate form: Anomalous's rolling number is made of its unit pins, so updating a unit is increment the unit and increment Anomalous, and a scheme whose value is having one kind of state should not have two.
+- [0387 — The number a candidate becomes](0387-the-number-a-candidate-becomes.md) — A candidate label rolls to the first version plus the revisions counted since it, so `v1-rc.13` becomes `v14`; derived in the inventory for Djinn to report against rather than written out as a table that would drift.
 
 ### Decision numbers in earlier branches
 
