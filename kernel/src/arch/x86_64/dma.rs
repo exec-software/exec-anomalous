@@ -1,437 +1,484 @@
-// ADR 0394. Kernel-private DMA allocation. Compiled under the `platform_probe`
-// feature (when tests need the allocator logic), or when tests need it directly.
-// The module allocates, maps and tracks bounded physical extents a device may
-// reach. It enables nothing on its own — a driver supplies the device quiescence.
+//! Kernel-private frame ownership for the coherent x86-64 bootstrap path.
+//!
+//! A window limits allocation. It provides no IOMMU isolation. A device owner
+//! must bind the grant before publishing its address and keep it bound until
+//! the hardware can no longer fetch from or write to that extent. Losing a
+//! handle never returns its frames to the free pool.
 #![allow(dead_code)]
 
-//! Bounded DMA allocation for devices that lack an IOMMU or that an IOMMU now
-//! confines to a window the kernel already owns.
-//!
-//! A `dma_allocator` wraps the live `frame_allocator` and only returns frames
-//! from a single `dma_window` — the physical extent a device is permitted to
-//! address. Each allocation yields a `dma_grant` that pairs the kernel virtual
-//! mapping (through which the driver writes virtqueue contents) with the guest-
-//! physical address (which goes into the descriptor the device reads).
-//!
-//! ## Architecture invariant (x86_64)
-//!
-//! On x86_64, the cache hierarchy is hardware-coherent for device access by
-//! default: writes from the kernel to a DMA grant's extent are globally visible
-//! before the device is notified, and writes from the device are visible to the
-//! kernel after the device's completion is observed. This module relies on
-//! that invariant and does not implement software flushes. A non-coherent port
-//! must add `sync_before_read` and `sync_after_write` hooks here, backed by
-//! `clflush` or equivalent, before any DMA allocation succeeds.
+#[cfg(test)]
+extern crate std;
 
+use crate::memory::address_limit;
 use crate::memory::physical::{
-    frame_allocator, frame_error, frame_lease, frame_purpose, physical_range,
+    frame_accounting, frame_allocator, frame_error, frame_lease, frame_purpose, frame_size,
+    physical_range,
 };
-/// The physical extent a device is permitted to address.
-///
-/// On x86_64 with no IOMMU, this is a subset of the low 4 GiB — the window the
-/// bootstrap page tables identity-map. With an IOMMU, it is the range the IOMMU
-/// page tables authorize, chosen by the platform probe rather than requested by
-/// a device.
+use core::sync::atomic::{Ordering, compiler_fence, fence};
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) struct dma_window {
+pub(super) struct dma_window {
     base: u64,
     length: u64,
 }
 
 impl dma_window {
-    /// Construct a DMA window from a physical extent.
-    ///
-    /// The extent must be frame-aligned and must not overflow `u64`. The window
-    /// does not validate that the frames are free — that is the allocator's job —
-    /// but it rejects degenerate geometry that would break allocation arithmetic.
-    pub(crate) const fn new(base: u64, length: u64) -> Result<Self, dma_error> {
+    pub(super) const fn new(base: u64, length: u64) -> Result<Self, dma_error> {
         let Some(end) = base.checked_add(length) else {
             return Err(dma_error::window_overflow);
         };
-        if length == 0 || !base.is_multiple_of(crate::memory::physical::frame_size) {
+        if length == 0 || !base.is_multiple_of(frame_size) || !length.is_multiple_of(frame_size) {
             return Err(dma_error::unaligned_window);
         }
-        if !length.is_multiple_of(crate::memory::physical::frame_size) {
-            return Err(dma_error::unaligned_window);
-        }
-        if end.checked_sub(1).is_none() {
-            return Err(dma_error::window_overflow);
+        if end > address_limit {
+            return Err(dma_error::extent_outside_window);
         }
         Ok(Self { base, length })
     }
 
-    /// The physical base of the window.
-    pub(crate) const fn base(self) -> u64 {
+    pub(super) const fn base(self) -> u64 {
         self.base
     }
 
-    /// The length in bytes.
-    pub(crate) const fn length(self) -> u64 {
+    pub(super) const fn length(self) -> u64 {
         self.length
     }
 
-    /// The exclusive end of the window.
-    pub(crate) const fn end(self) -> u64 {
+    pub(super) const fn end(self) -> u64 {
         self.base + self.length
     }
 
-    /// Whether a physical extent is entirely contained in this window.
-    pub(crate) fn contains(self, range: physical_range) -> bool {
-        range.length != 0 && range.base >= self.base && range.base + range.length <= self.end()
-    }
-
-    /// The kernel virtual address corresponding to `physical`.
-    ///
-    /// Returns `None` if `physical` is outside the window. The caller must hold
-    /// a valid mapping authority for the window before dereferencing the result.
-    pub(crate) fn virtual_for(self, physical: u64) -> Option<u64> {
-        if physical < self.base || physical >= self.end() {
-            return None;
-        }
-        self.virtual_base()
-            .and_then(|vb| vb.checked_add(physical - self.base))
-    }
-
-    /// Compute the high-half virtual base for this window, if the platform
-    /// has chosen one. In a real kernel this is the direct-map or a per-window
-    /// alias; here it is a pure function of the window geometry.
-    const fn virtual_base(self) -> Option<u64> {
-        // The proof window base from physical_access.rs. A real implementation
-        // derives this from the platform probe; for now we use the existing
-        // proof alias so that the grant's virtual_base is stable and canonical.
-        const PROOF_WINDOW_BASE: u64 = 0xffff_9000_0000_0000;
-        let frame_size = crate::memory::physical::frame_size;
-        if !self.base.is_multiple_of(frame_size) {
-            return None;
-        }
-        let offset = self.base / frame_size;
-        PROOF_WINDOW_BASE.checked_add(offset * frame_size)
+    fn contains(self, range: physical_range) -> bool {
+        range.length != 0
+            && range.base >= self.base
+            && range.end().is_some_and(|end| end <= self.end())
     }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum dma_error {
-    /// No contiguous extent of the requested size exists in the DMA window.
-    out_of_memory,
-    /// The DMA window is not frame-aligned or is zero-length.
     unaligned_window,
-    /// An arithmetic overflow in the window geometry.
     window_overflow,
-    /// The frame allocator rejected the request (free list empty, etc.).
     allocator(frame_error),
-    /// The caller tried to release a grant that does not belong to this allocator.
     foreign_grant,
-    /// The allocator returned an extent outside the DMA window.
     extent_outside_window,
+    verification_failed,
 }
 
 impl dma_error {
-    pub(crate) const fn reason(self) -> &'static str {
+    pub(super) const fn reason(self) -> &'static str {
         match self {
-            Self::out_of_memory => "out_of_memory",
             Self::unaligned_window => "unaligned_window",
             Self::window_overflow => "window_overflow",
+            Self::allocator(frame_error::lease_bound) => "lease_bound",
+            Self::allocator(frame_error::clearing_failed) => "clearing_failed",
+            Self::allocator(frame_error::out_of_memory) => "out_of_memory",
             Self::allocator(_) => "allocator_failed",
             Self::foreign_grant => "foreign_grant",
             Self::extent_outside_window => "extent_outside_window",
+            Self::verification_failed => "verification_failed",
         }
     }
 }
 
 impl From<frame_error> for dma_error {
     fn from(error: frame_error) -> Self {
-        Self::allocator(error)
+        match error {
+            frame_error::foreign_lease => Self::foreign_grant,
+            other => Self::allocator(other),
+        }
     }
 }
 
-/// A bounded, device-reachable allocation.
-///
-/// The grant pairs:
-/// * `physical_base` — the guest-physical address to write into a virtqueue descriptor.
-/// * `virtual_base` — the kernel address to write the contents through.
-/// * `lease` — the opaque claim that must be returned to retire the grant.
-///
-/// The grant derefs to a `[u8]` slice covering the full extent, so drivers
-/// write virtqueue contents directly and the bounds are checked.
-#[must_use = "the grant is retired by returning it to the allocator"]
-pub(crate) struct dma_grant {
+/// A non-copyable claim. Only the allocator may transition it or touch bytes.
+/// The address is a descriptor value, never an independently usable CPU slice.
+#[derive(Debug)]
+#[must_use = "retain through quiescence and return to the issuing frame allocator"]
+pub(super) struct dma_grant {
     lease: frame_lease,
-    physical_base: u64,
-    virtual_base: *mut u8,
-    length: usize,
-}
-
-impl dma_grant {
-    /// The guest-physical address the device reads from / writes to.
-    pub(crate) const fn physical_base(&self) -> u64 {
-        self.physical_base
-    }
-
-    /// The kernel virtual address the driver writes contents through.
-    pub(crate) const fn virtual_base(&self) -> *mut u8 {
-        self.virtual_base
-    }
-
-    /// The length in bytes of the extent.
-    pub(crate) const fn length(&self) -> usize {
-        self.length
-    }
-
-    /// The physical range the device may reach.
-    pub(crate) fn physical_extent(&self) -> physical_range {
-        physical_range::new(self.physical_base, self.length as u64)
-    }
-
-    /// The kernel virtual extent the driver may read and write.
-    pub(crate) fn virtual_extent(&self) -> [*mut u8; 2] {
-        [self.virtual_base, unsafe {
-            self.virtual_base.add(self.length)
-        }]
-    }
-}
-
-impl core::ops::Deref for dma_grant {
-    type Target = [u8];
-
-    fn deref(&self) -> &[u8] {
-        // SAFETY: The grant's extent was exclusively allocated from the frame
-        // allocator and mapped through the window's alias. No other reference
-        // to this extent exists while the grant is live.
-        unsafe { core::slice::from_raw_parts(self.virtual_base, self.length) }
-    }
-}
-
-impl core::ops::DerefMut for dma_grant {
-    fn deref_mut(&mut self) -> &mut [u8] {
-        // SAFETY: See Deref; the grant holds exclusive authority.
-        unsafe { core::slice::from_raw_parts_mut(self.virtual_base, self.length) }
-    }
-}
-
-/// A DMA allocator bounded to a physical window the kernel already owns.
-///
-/// The allocator wraps a mutable borrow of the live `frame_allocator` and only
-/// returns frames whose physical addresses fall inside its window. On hardware
-/// without an IOMMU, the window is the low 4 GiB; an IOMMU integration replaces
-/// the window construction, not this API, so drivers are insulated from whether
-/// translation is a CPU page table or an IOMMU page table.
-///
-/// The platform probe is responsible for ensuring the underlying
-/// `frame_allocator` only has free frames within the window (by marking
-/// out-of-window frames unavailable during initialization). This module
-/// additionally validates each allocation against the window, so a misconfigured
-/// allocator fails closed with `extent_outside_window` rather than handing a
-/// device an unreachable address.
-pub(crate) struct dma_allocator<'a> {
-    allocator: &'a mut frame_allocator<'static>,
     window: dma_window,
 }
 
-impl<'a> dma_allocator<'a> {
-    /// Construct a DMA allocator bounded to `window`.
-    ///
-    /// The allocator does not take ownership of the `frame_allocator` — the
-    /// caller retains a borrow and must end it after the DMA allocator is
-    /// dropped. Frames outside the window should be marked unavailable before
-    /// construction; see the struct-level docs.
-    pub(crate) fn new(allocator: &'a mut frame_allocator<'static>, window: dma_window) -> Self {
-        Self { allocator, window }
+impl dma_grant {
+    pub(super) fn physical_base(&self) -> u64 {
+        self.lease.range().map_or(0, |range| range.base)
     }
 
-    /// The physical window the allocator is bounded to.
-    pub(crate) const fn window(&self) -> dma_window {
-        self.window
+    pub(super) fn length(&self) -> usize {
+        self.lease.range().map_or(0, |range| range.length as usize)
+    }
+}
+
+/// The production ledger is the published bootstrap ledger. Host proofs
+/// borrow their ledger from the fixture and never dereference guest addresses.
+#[cfg(not(test))]
+pub(crate) type dma_allocator<'a> = dma_pool<'a, 'static>;
+#[cfg(test)]
+pub(crate) type dma_allocator<'a> = dma_pool<'a, 'a>;
+
+pub(crate) struct dma_pool<'a, 'ledger> {
+    allocator: &'a mut frame_allocator<'ledger>,
+    window: dma_window,
+    memory: dma_memory,
+}
+
+impl<'a, 'ledger> dma_pool<'a, 'ledger> {
+    /// # Safety
+    /// Throughout this borrow the BSP exclusively controls the ledger and
+    /// stable write-back identity mapping of its allocatable RAM in the window.
+    /// No caller may publish an address before binding its grant. Hardware must
+    /// honor the selected extents and the owner's stop protocol.
+    pub(super) unsafe fn new(
+        allocator: &'a mut frame_allocator<'ledger>,
+        window: dma_window,
+    ) -> Self {
+        Self {
+            allocator,
+            window,
+            memory: dma_memory::default(),
+        }
     }
 
-    /// Allocate `frame_count` contiguous frames from the DMA window.
-    ///
-    /// The allocation is page-aligned by construction (the frame allocator
-    /// only returns frame-aligned extents). The returned grant's virtual base
-    /// maps the same bytes as its physical base, so a driver writes content
-    /// through `grant[..]` and hands `grant.physical_base()` to the device.
-    ///
-    /// # Safety contract for the caller
-    ///
-    /// The caller must ensure the device is in a state where it will not
-    /// observe a stale physical address before the returned grant is fully
-    /// written. The allocator fills the extent with zeros before returning.
-    pub(crate) fn allocate(
+    pub(super) fn accounting(&self) -> frame_accounting {
+        self.allocator.accounting()
+    }
+
+    pub(super) fn allocate(
         &mut self,
         frame_count: usize,
         alignment_frames: usize,
     ) -> Result<dma_grant, dma_error> {
-        if frame_count == 0 || !alignment_frames.is_power_of_two() {
-            return Err(dma_error::out_of_memory);
-        }
-
-        // The clear_and_verify callback must zero the extent and verify the
-        // zeroing. In a no_std kernel context, the actual clearing is done by
-        // the allocator's caller; here we use a simple zeroing stub that would
-        // be replaced by the platform-specific clear_and_verify in production.
         let window = self.window;
-        // SAFETY: The callback has exclusive writable access to each
-        // allocator-supplied range, clears it, and verifies the clearing.
-        // No hardware or hidden caller touches the range during clearing.
+        // The null page is never a usable CPU mapping or DMA descriptor.
+        let first = window.base().max(frame_size);
+        let extent = physical_range::new(first, window.end() - first);
+        let memory = &mut self.memory;
+        // SAFETY: The bounded search checks the complete extent before this
+        // callback. The constructor guarantees its exclusive identity mapping.
         let lease = unsafe {
-            self.allocator.allocate_with(
+            self.allocator.allocate_in_with(
+                extent,
                 frame_count,
                 alignment_frames,
                 frame_purpose::data,
-                |range| {
-                    // Validate the range is within the window and non-empty.
-                    // The actual zeroing is performed by the kernel's physical
-                    // access path; this callback confirms the extent is valid.
-                    let _ = window.contains(range) && range.length != 0;
-                    true
-                },
+                |range| window.contains(range) && memory.fill_and_verify(range, 0),
             )
         }?;
-
-        let Some(range) = lease.range() else {
-            return Err(dma_error::out_of_memory);
-        };
-
-        // Validate the lease's physical extent is within our window.
-        if !self.window.contains(range) {
-            // The allocator returned an extent outside the window. This should
-            // never happen if the platform probe configured the allocator
-            // correctly, but we fail closed rather than hand the device an
-            // unreachable address.
-            return Err(dma_error::extent_outside_window);
-        }
-
-        let virtual_base = self
-            .window
-            .virtual_for(range.base)
-            .ok_or(dma_error::extent_outside_window)? as *mut u8;
-
-        Ok(dma_grant {
-            lease,
-            physical_base: range.base,
-            virtual_base,
-            length: range.length as usize,
-        })
+        Ok(dma_grant { lease, window })
     }
 
-    /// Release a grant back to the underlying frame allocator.
-    ///
+    pub(super) fn is_bound(&self, grant: &dma_grant) -> Result<bool, dma_error> {
+        if grant.window != self.window {
+            return Err(dma_error::foreign_grant);
+        }
+        Ok(self.allocator.is_bound(&grant.lease)?)
+    }
+
+    fn cpu_range(&self, grant: &dma_grant) -> Result<physical_range, dma_error> {
+        if self.is_bound(grant)? {
+            return Err(frame_error::lease_bound.into());
+        }
+        grant
+            .lease
+            .range()
+            .filter(|range| self.window.contains(*range))
+            .ok_or(dma_error::extent_outside_window)
+    }
+
+    pub(super) fn fill_and_verify(
+        &mut self,
+        grant: &mut dma_grant,
+        byte: u8,
+    ) -> Result<(), dma_error> {
+        let range = self.cpu_range(grant)?;
+        // SAFETY: This ledger still owns the whole range and no binding is active.
+        if unsafe { self.memory.fill_and_verify(range, byte) } {
+            Ok(())
+        } else {
+            Err(dma_error::verification_failed)
+        }
+    }
+
+    pub(super) fn verify(&self, grant: &dma_grant, byte: u8) -> Result<(), dma_error> {
+        let range = self.cpu_range(grant)?;
+        // SAFETY: Same exclusive CPU ownership check as fill_and_verify.
+        if unsafe { self.memory.verify(range, byte) } {
+            Ok(())
+        } else {
+            Err(dma_error::verification_failed)
+        }
+    }
+
+    pub(super) fn bind(&mut self, grant: &mut dma_grant) -> Result<(), dma_error> {
+        self.cpu_range(grant)?;
+        self.allocator.bind(&grant.lease)?;
+        // Publish CPU initialization before the controller sees its address.
+        fence(Ordering::SeqCst);
+        Ok(())
+    }
+
     /// # Safety
-    ///
-    /// The caller must ensure the device has ceased DMA to the grant's extent
-    /// before calling this — the allocator cannot observe device quiescence.
-    /// After release, the extent is returned to the free pool and may be
-    /// reclaimed by a subsequent allocation. The extent is zeroed before
-    /// release to prevent information leakage between allocations.
-    pub(crate) unsafe fn release(&mut self, mut grant: dma_grant) -> Result<(), dma_error> {
-        // SAFETY: The caller guarantees the device has ceased DMA to the
-        // grant's extent. The callback has exclusive writable access to the
-        // extent, clears it to prevent information leakage, and verifies the
-        // clearing before the allocator returns the frames to its free pool.
-        let result = unsafe {
-            self.allocator.release_with(&mut grant.lease, |extent| {
-                // Clear the extent before returning it to the free pool.
-                // In production this would use platform-specific volatile
-                // zeroing. For pure logic, we return true.
-                let _ = extent;
-                true
-            })
-        };
-        result.map_err(dma_error::from)?;
+    /// The owner has proved the controller quiescent and withdrawn every
+    /// hardware reference. Neither timeout nor a stop request proves this.
+    pub(super) unsafe fn unbind(&mut self, grant: &mut dma_grant) -> Result<(), dma_error> {
+        if !self.is_bound(grant)? {
+            return Err(frame_error::lease_not_bound.into());
+        }
+        fence(Ordering::SeqCst);
+        Ok(self.allocator.unbind(&grant.lease)?)
+    }
+
+    pub(super) fn release(&mut self, grant: &mut dma_grant) -> Result<(), dma_error> {
+        self.cpu_range(grant)?;
+        let memory = &mut self.memory;
+        // SAFETY: The authoritative lease is unbound. Its release callback
+        // has exclusive access until all words have been cleared and read back.
+        // On failure the same handle still owns the frames for a later retry.
+        unsafe {
+            self.allocator
+                .release_with(&mut grant.lease, |range| memory.fill_and_verify(range, 0))?;
+        }
         Ok(())
     }
 }
 
-// ---------------------------------------------------------------------------
-// Unit tests: exercise the window geometry and error mapping logic against
-// the pure allocator fixtures, without entering kernel_main or publishing a
-// global.
-// ---------------------------------------------------------------------------
+#[derive(Default)]
+struct dma_memory {
+    #[cfg(test)]
+    words: std::vec::Vec<u64>,
+    #[cfg(test)]
+    corrupt_next_clear: bool,
+}
+
+impl dma_memory {
+    /// # Safety
+    /// Only pass a complete, frame-aligned, CPU-owned extent validated against
+    /// the constructor's window by the current allocator borrow.
+    unsafe fn fill_and_verify(&mut self, range: physical_range, byte: u8) -> bool {
+        let count = range.length as usize / size_of::<u64>();
+        let value = u64::from_ne_bytes([byte; 8]);
+        #[cfg(not(test))]
+        let base = core::ptr::without_provenance_mut::<u64>(range.base as usize);
+        #[cfg(test)]
+        let base = {
+            let start = range.base as usize / size_of::<u64>();
+            let Some(words) = self.words.get_mut(start..start + count) else {
+                return false;
+            };
+            words.as_mut_ptr()
+        };
+        for index in 0..count {
+            // SAFETY: Every aligned word lies in the exclusive extent.
+            unsafe { base.wrapping_add(index).write_volatile(value) };
+        }
+        #[cfg(test)]
+        if byte == 0 && core::mem::take(&mut self.corrupt_next_clear) {
+            // SAFETY: The extent contains at least one whole page.
+            unsafe { base.wrapping_add(count - 1).write_volatile(1) };
+        }
+        compiler_fence(Ordering::SeqCst);
+        // SAFETY: The same exclusive mapping remains valid through readback.
+        unsafe { self.verify(range, byte) }
+    }
+
+    /// # Safety
+    /// The range has the same requirements as fill_and_verify.
+    unsafe fn verify(&self, range: physical_range, byte: u8) -> bool {
+        let count = range.length as usize / size_of::<u64>();
+        let value = u64::from_ne_bytes([byte; 8]);
+        #[cfg(not(test))]
+        let base = core::ptr::without_provenance::<u64>(range.base as usize);
+        #[cfg(test)]
+        let base = {
+            let start = range.base as usize / size_of::<u64>();
+            let Some(words) = self.words.get(start..start + count) else {
+                return false;
+            };
+            words.as_ptr()
+        };
+        (0..count).all(|index| {
+            // SAFETY: Whole pages were verified to lie within the mapping.
+            unsafe { base.wrapping_add(index).read_volatile() == value }
+        })
+    }
+}
+
+#[cfg(test)]
+pub(super) fn with_test_allocator<R>(run: impl FnOnce(&mut dma_allocator<'_>) -> R) -> R {
+    use crate::boot_omen::memory_region;
+    let mut ledger = [0u8; 4];
+    let region = memory_region {
+        base: 0,
+        length: 16 * frame_size,
+        kind: 1,
+        attributes: 1,
+    };
+    let mut frames = frame_allocator::initialize(&mut ledger, &[region], &[]).unwrap();
+    let window = dma_window::new(3 * frame_size, 10 * frame_size).unwrap();
+    // SAFETY: Test builds exclusively use owned, aligned backing indexed by
+    // guest offsets. No identity pointer exists in the test implementation.
+    let mut dma = unsafe { dma_allocator::new(&mut frames, window) };
+    dma.memory.words = std::vec![u64::MAX; region.length as usize / size_of::<u64>()];
+    run(&mut dma)
+}
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    const frame_size: u64 = crate::memory::physical::frame_size;
     const page: u64 = frame_size;
+    const words_per_page: usize = page as usize / size_of::<u64>();
 
     #[test]
-    fn window_rejects_zero_length_and_unaligned_base() {
-        // Base 0 is frame-aligned, so it is valid geometry; the allocator
-        // layer must reject zero-length requests, not the window.
-        assert!(dma_window::new(0, 16 * page).is_ok());
-        assert_eq!(dma_window::new(page, 0), Err(dma_error::unaligned_window));
-        assert_eq!(
-            dma_window::new(page + 1, 16 * page),
-            Err(dma_error::unaligned_window)
-        );
+    fn windows_require_whole_identity_mapped_pages_and_checked_arithmetic() {
+        assert_eq!(dma_window::new(0, 0), Err(dma_error::unaligned_window));
+        assert_eq!(dma_window::new(1, page), Err(dma_error::unaligned_window));
         assert_eq!(
             dma_window::new(page, page + 1),
             Err(dma_error::unaligned_window)
         );
-    }
-
-    #[test]
-    fn window_rejects_overflow() {
         assert_eq!(
             dma_window::new(u64::MAX - page + 1, page),
             Err(dma_error::window_overflow)
         );
         assert_eq!(
-            dma_window::new(u64::MAX, page),
-            Err(dma_error::window_overflow)
+            dma_window::new(address_limit, page),
+            Err(dma_error::extent_outside_window)
         );
+        let window = dma_window::new(address_limit - page, page).unwrap();
+        assert_eq!(window.end(), address_limit);
+        assert!(window.contains(physical_range::new(address_limit - page, page)));
+        assert!(!window.contains(physical_range::new(address_limit - page, page + 1)));
+        assert!(!window.contains(physical_range::new(address_limit - page, 0)));
+        assert!(!window.contains(physical_range::new(u64::MAX - 1, page)));
     }
 
     #[test]
-    fn window_round_trips_geometry() {
-        let window = dma_window::new(0x0020_0000, 8 * page).unwrap();
-        assert_eq!(window.base(), 0x0020_0000);
-        assert_eq!(window.length(), 8 * page);
-        assert_eq!(window.end(), 0x0020_0000 + 8 * page);
+    fn search_skips_lower_free_ram_and_preserves_adjacent_sentinels() {
+        with_test_allocator(|dma| {
+            let initial = dma.accounting();
+            let mut grant = dma.allocate(2, 4).unwrap();
+            assert_eq!(grant.physical_base(), 4 * page);
+            assert_eq!(grant.length(), 2 * page as usize);
+            assert_eq!(dma.accounting().free, initial.free - 2);
+            dma.verify(&grant, 0).unwrap();
+            dma.fill_and_verify(&mut grant, 0x5a).unwrap();
+            assert_eq!(dma.verify(&grant, 0), Err(dma_error::verification_failed));
+            dma.release(&mut grant).unwrap();
+            assert_eq!(dma.accounting(), initial);
+            for (index, &word) in dma.memory.words.iter().enumerate() {
+                let wiped = (4..6).contains(&(index / words_per_page));
+                assert_eq!(word, if wiped { 0 } else { u64::MAX });
+            }
+        });
     }
 
     #[test]
-    fn window_contains_checks_extent_bounds() {
-        let window = dma_window::new(0x100000, 4 * page).unwrap();
-        assert!(window.contains(physical_range::new(0x100000, page)));
-        assert!(window.contains(physical_range::new(0x100000, 4 * page)));
-        // The last page (offset 3*page, length page) is contained.
-        assert!(window.contains(physical_range::new(0x100000 + 3 * page, page)));
-        // Ranges that extend past the window are not contained.
-        assert!(!window.contains(physical_range::new(0x100000 + 3 * page, 2 * page)));
-        // Ranges starting outside the window are not contained.
-        assert!(!window.contains(physical_range::new(0x100000 + 4 * page, page)));
-        assert!(!window.contains(physical_range::new(0x0ffff0, 0x20)));
-        assert!(!window.contains(physical_range::new(0, 0)));
+    fn allocation_misses_do_not_touch_bytes_or_consume_records() {
+        with_test_allocator(|dma| {
+            let initial = dma.accounting();
+            for (count, alignment) in [(0, 1), (1, 0), (1, 3), (11, 1), (6, 8), (usize::MAX, 1)] {
+                assert!(dma.allocate(count, alignment).is_err());
+            }
+            assert_eq!(dma.accounting(), initial);
+            assert!(dma.memory.words.iter().all(|word| *word == u64::MAX));
+            let mut full = dma.allocate(10, 1).unwrap();
+            assert_eq!(full.physical_base(), 3 * page);
+            assert_eq!(
+                dma.allocate(1, 1).unwrap_err(),
+                dma_error::allocator(frame_error::out_of_memory)
+            );
+            dma.release(&mut full).unwrap();
+            assert_eq!(dma.accounting(), initial);
+        });
     }
 
     #[test]
-    fn window_virtual_for_maps_in_range() {
-        let window = dma_window::new(0x0010_0000, 8 * page).unwrap();
-        // virtual_base = PROOF_WINDOW_BASE + (0x100000 / frame_size) * frame_size
-        let expected_base = 0xffff_9000_0000_0000 + (0x0010_0000 / frame_size) * frame_size;
-        assert_eq!(window.virtual_for(0x0010_0000), Some(expected_base));
-        assert_eq!(
-            window.virtual_for(0x0010_0000 + page),
-            Some(expected_base + page)
-        );
-        assert_eq!(window.virtual_for(0x000f_ffff), None);
-        assert_eq!(window.virtual_for(0x0010_0000 + 8 * page), None);
+    fn null_descriptor_page_is_never_allocated() {
+        with_test_allocator(|dma| {
+            dma.window = dma_window::new(0, page).unwrap();
+            assert!(dma.allocate(1, 1).is_err());
+            dma.window = dma_window::new(0, 2 * page).unwrap();
+            let mut grant = dma.allocate(1, 1).unwrap();
+            assert_eq!(grant.physical_base(), page);
+            dma.release(&mut grant).unwrap();
+            assert!(
+                dma.memory.words[..words_per_page]
+                    .iter()
+                    .all(|word| *word == u64::MAX)
+            );
+        });
     }
 
     #[test]
-    fn dma_error_reason_is_stable() {
-        assert_eq!(dma_error::out_of_memory.reason(), "out_of_memory");
-        assert_eq!(dma_error::unaligned_window.reason(), "unaligned_window");
-        assert_eq!(dma_error::window_overflow.reason(), "window_overflow");
-        assert_eq!(
-            dma_error::allocator(frame_error::out_of_memory).reason(),
-            "allocator_failed"
-        );
-        assert_eq!(dma_error::foreign_grant.reason(), "foreign_grant");
-        assert_eq!(
-            dma_error::extent_outside_window.reason(),
-            "extent_outside_window"
-        );
+    fn binding_withholds_cpu_access_and_release_until_fenced() {
+        with_test_allocator(|dma| {
+            let initial = dma.accounting();
+            let mut grant = dma.allocate(1, 1).unwrap();
+            dma.fill_and_verify(&mut grant, 0xa5).unwrap();
+            dma.bind(&mut grant).unwrap();
+            assert_eq!(dma.accounting().bound_leases, initial.bound_leases + 1);
+            let bound = Err(dma_error::allocator(frame_error::lease_bound));
+            assert_eq!(dma.bind(&mut grant), bound);
+            assert_eq!(dma.fill_and_verify(&mut grant, 0), bound);
+            assert_eq!(dma.verify(&grant, 0xa5), bound);
+            assert_eq!(dma.release(&mut grant), bound);
+            assert!(dma.is_bound(&grant).unwrap());
+            let mut other = dma.allocate(1, 1).unwrap();
+            assert_ne!(other.physical_base(), grant.physical_base());
+            dma.release(&mut other).unwrap();
+            // SAFETY: No DMA engine exists in this isolated ledger fixture.
+            unsafe { dma.unbind(&mut grant) }.unwrap();
+            dma.verify(&grant, 0xa5).unwrap();
+            dma.release(&mut grant).unwrap();
+            assert_eq!(dma.accounting(), initial);
+        });
+    }
+
+    #[test]
+    fn foreign_and_retired_grants_cannot_clear_or_bind_new_owners() {
+        with_test_allocator(|dma| {
+            let mut grant = dma.allocate(1, 1).unwrap();
+            let address = grant.physical_base();
+            with_test_allocator(|other| {
+                let mut owned = other.allocate(1, 1).unwrap();
+                assert_eq!(owned.physical_base(), address);
+                other.fill_and_verify(&mut owned, 0x44).unwrap();
+                assert_eq!(other.bind(&mut grant), Err(dma_error::foreign_grant));
+                assert_eq!(other.release(&mut grant), Err(dma_error::foreign_grant));
+                other.verify(&owned, 0x44).unwrap();
+                other.release(&mut owned).unwrap();
+            });
+            dma.release(&mut grant).unwrap();
+            assert_eq!((grant.physical_base(), grant.length()), (0, 0));
+            let mut next = dma.allocate(1, 1).unwrap();
+            assert_eq!(next.physical_base(), address);
+            dma.fill_and_verify(&mut next, 0x33).unwrap();
+            let retired = Err(dma_error::allocator(frame_error::lease_inactive));
+            assert_eq!(dma.bind(&mut grant), retired);
+            assert_eq!(dma.release(&mut grant), retired);
+            dma.verify(&next, 0x33).unwrap();
+            dma.release(&mut next).unwrap();
+        });
+    }
+
+    #[test]
+    fn clear_failure_before_issue_is_atomic_and_retirement_is_retryable() {
+        with_test_allocator(|dma| {
+            let baseline = dma.accounting();
+            let failed = dma_error::allocator(frame_error::clearing_failed);
+            dma.memory.corrupt_next_clear = true;
+            assert_eq!(dma.allocate(2, 1).unwrap_err(), failed);
+            assert_eq!(dma.accounting(), baseline);
+            let mut grant = dma.allocate(2, 1).unwrap();
+            dma.verify(&grant, 0).unwrap();
+            let allocated = dma.accounting();
+            dma.memory.corrupt_next_clear = true;
+            assert_eq!(dma.release(&mut grant), Err(failed));
+            assert_eq!(dma.accounting(), allocated);
+            assert_eq!(dma.verify(&grant, 0), Err(dma_error::verification_failed));
+            dma.release(&mut grant).unwrap();
+            assert_eq!(dma.accounting(), baseline);
+        });
     }
 }

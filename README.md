@@ -49,6 +49,11 @@ tests, images and static analysis. It does not boot the Ny guest.
   Virtio device types and AHCI port links. Its
   [read-only controller probe](docs/adr/0397-probe-storage-and-virtio-without-activation.md)
   leaves disk commands and DMA queues inactive.
+- **DMA recovery.** On a separate, diskless QEMU controller,
+  `make dma-recovery-smoke` runs the [FIS receive-engine proof](docs/adr/0400-fence-dma-ownership-through-ahci-recovery.md).
+  One frame stays bound across a missing stop confirmation. The kernel
+  checks detachment, scrubs the page and restores the frame count.
+  There is no disk I/O or IOMMU isolation in this experiment.
 - **Memory and execution.** Physical-memory ownership, page-table
   construction, ring-3 execution, interrupt delivery, preemption, fault
   containment, and supervised replacement of a running component.

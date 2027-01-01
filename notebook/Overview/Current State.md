@@ -19,6 +19,12 @@ AHCI port links and modern Virtio register descriptions. See
 [ADR 0397](../../docs/adr/0397-probe-storage-and-virtio-without-activation.md)
 and [ADR 0398](../../docs/adr/0398-read-hpet-capabilities-before-calibration.md).
 
+A separate [DMA diagnostic](../../docs/adr/0400-fence-dma-ownership-through-ahci-recovery.md)
+on q35 exercises one receive frame on a second empty ICH9. Withholding stop
+confirmation keeps the frame charged and unavailable to the CPU. An observed
+stop, restored address and verified scrub allow reuse. An inconclusive final
+stop leaves the frame bound until reboot.
+
 Ordinary boots still use the PIT and PIC. The private ATA PIO fixture remains
 the native durable-document path. No AHCI commands, Virtio queues, general
 storage capability or production driver service have been qualified here.

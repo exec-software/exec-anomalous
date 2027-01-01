@@ -519,6 +519,8 @@ mod physical_window;
 // feature (when tests need the allocator logic), or when tests need it directly.
 #[cfg(any(test, feature = "platform_probe"))]
 mod dma;
+#[cfg(any(test, feature = "dma_recovery_test"))]
+mod dma_recovery;
 mod prepared_launch;
 mod resident_plan;
 #[cfg(any(

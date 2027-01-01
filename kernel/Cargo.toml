@@ -28,6 +28,8 @@ interrupt_test = ["smoke_test"]
 # A read-only ACPI and PCI report (ADRs 0390, 0391). Sizing writes PCI
 # configuration state, so the normal image never carries this.
 platform_probe = ["smoke_test"]
+# ADR 0400. Opt-in QEMU-only receive-engine proof, with a second empty HBA.
+dma_recovery_test = ["platform_probe"]
 # Turn on the IOAPIC routing that ADR 0392 qualifies (ADRs 0390, 0391). When
 # the firmware reports a usable IOAPIC and local APIC, this replaces the
 # 8259's delivery of IRQ0 and IRQ1 with IOAPIC redirection entries. The 8259

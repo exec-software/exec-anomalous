@@ -248,6 +248,10 @@ interrupt-smoke:
 platform-probe-smoke:
 	cargo xtask platform-probe-smoke
 
+.PHONY: dma-recovery-smoke
+dma-recovery-smoke:
+	cargo xtask dma-recovery-smoke
+
 input-wait-smoke:
 	cargo xtask input-wait-smoke
 
@@ -518,6 +522,7 @@ check:
 	cargo test --package anomalous-session-router
 	cargo test --package kernel --lib
 	cargo test --package kernel --lib --features platform_probe
+	cargo test --package kernel --lib --features dma_recovery_test
 	cargo test --package kernel --lib --features apic_routing
 	cargo test --package kernel --lib --features timebase
 	cargo test --package kernel --lib --features circle_test
@@ -735,6 +740,7 @@ check:
 		-- -D warnings
 	cargo clippy --package xtask --all-targets -- -D warnings
 	cargo clippy --package kernel --target x86_64-unknown-none --features platform_probe -- -D warnings
+	cargo clippy --package kernel --target x86_64-unknown-none --features dma_recovery_test -- -D warnings
 	cargo clippy --package kernel --target x86_64-unknown-none --features apic_routing -- -D warnings
 	cargo clippy --package kernel --target x86_64-unknown-none --features timebase -- -D warnings
 	cargo clippy --package kernel --target x86_64-unknown-none --features desktop_dev -- -D warnings

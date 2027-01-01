@@ -502,6 +502,8 @@ pub(super) enum probe_error {
     unmap_failed,
 }
 
+#[cfg(all(feature = "dma_recovery_test", not(test)))]
+pub(super) use platform::unmap_device;
 #[cfg(feature = "platform_probe")]
 pub(crate) use platform::{device_region, map_device};
 

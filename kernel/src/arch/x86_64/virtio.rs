@@ -1,5 +1,5 @@
 // ADR 0395. Kernel-side virtio transport core: PCI capability parsing,
-// BAR mapping authority, and virtqueue allocation backed by the DMA allocator.
+// BAR mapping authority, and the dormant virtqueue layout prototype.
 // The transport owns configuration space; drivers in vesper/virtio call
 // through it rather than touching PCI or DMA directly.
 #![allow(dead_code)]
@@ -25,7 +25,7 @@
 //! QEMU and VirtualBox on x86_64.
 
 use super::pci::{pci_chain, pci_function, pci_region};
-use crate::arch::x86_64::dma::{dma_allocator, dma_grant};
+use crate::arch::x86_64::dma::dma_allocator;
 
 /// The virtio PCI vendor ID assigned by the PCIe SIG.
 pub(crate) const virtio_vendor: u16 = 0x1AF4;
@@ -432,14 +432,11 @@ impl<'alloc> virtio_device<'alloc> {
     }
 }
 
-/// A result of allocating a virtqueue.
-///
-/// The grant covers the full extent (descriptor + available + used rings).
-/// The driver writes `descriptor_base` into the device's `queue_desc` register,
-/// `driver_base` into `queue_avail`, and `device_base` into `queue_used`.
-#[must_use = "the grant is retired when the queue is freed"]
+/// CPU-only storage for the dormant ring encoders. No constructor can
+/// turn a DMA grant into this slice. The transport must first gain a
+/// device owner that retires queues on acknowledged reset.
 pub(crate) struct virtqueue_grant {
-    grant: dma_grant,
+    ring: &'static mut [u8],
     descriptor_base: u64,
     available_base: u64,
     used_base: u64,
@@ -460,19 +457,19 @@ impl virtqueue_grant {
         self.descriptor_count
     }
     pub(crate) const fn total_length(&self) -> usize {
-        self.grant.length()
+        self.ring.len()
     }
 }
 
 impl core::ops::Deref for virtqueue_grant {
     type Target = [u8];
     fn deref(&self) -> &[u8] {
-        &self.grant
+        self.ring
     }
 }
 impl core::ops::DerefMut for virtqueue_grant {
     fn deref_mut(&mut self) -> &mut [u8] {
-        &mut self.grant
+        self.ring
     }
 }
 
@@ -489,6 +486,8 @@ pub(crate) enum virtio_error {
     missing_capability,
     /// The virtqueue allocation failed (out of DMA or window exhaustion).
     allocation_failed,
+    /// The prototype has no device reset and queue retirement contract.
+    queue_ownership_unavailable,
     /// The device reported an invalid state (e.g., unsupported queue count).
     device_error,
 }
@@ -502,6 +501,7 @@ impl virtio_error {
             Self::missing_capability => "missing_capability",
             Self::allocation_failed => "allocation_failed",
             Self::device_error => "device_error",
+            Self::queue_ownership_unavailable => "queue_ownership_unavailable",
         }
     }
 }
@@ -539,13 +539,8 @@ const fn align_up(value: usize, align: usize) -> Option<usize> {
     if aligned < value { None } else { Some(aligned) }
 }
 
-/// A virtqueue allocator that draws contiguous DMA-reachable extents and
-/// lays out virtio rings.
-///
-/// The allocator wraps a `dma_allocator` and validates the queue count against
-/// the device's reported maximum. On x86_64 the cache is coherent by default
-/// (architecture invariant), so the driver can write the rings through the
-/// grant's virtual mapping and notify the device directly.
+/// Keep allocation closed until the transport can bind each queue before
+/// publication and prove device quiescence before allowing CPU access again.
 pub(crate) struct virtqueue_allocator<'a> {
     dma: &'a mut dma_allocator<'a>,
 }
@@ -555,50 +550,14 @@ impl<'a> virtqueue_allocator<'a> {
         Self { dma }
     }
 
-    /// Allocate a virtqueue with `descriptor_count` descriptors.
-    ///
-    /// Returns a `virtqueue_grant` covering the full ring extent. The driver
-    /// writes the descriptor, available, and used table physical addresses
-    /// into the device's `queue_desc`, `queue_avail`, and `queue_used`
-    /// registers, then writes `queue_desc` + `descriptor_count * 16` bytes
-    /// to set the available ring address, etc.
     pub(crate) fn allocate(
         &mut self,
         descriptor_count: u16,
     ) -> Result<virtqueue_grant, virtio_error> {
-        if descriptor_count == 0 || !descriptor_count.is_power_of_two() {
-            // Virtio requires ring sizes to be powers of two. Some devices
-            // also report a maximum; the driver should validate against that
-            // before calling.
+        if !descriptor_count.is_power_of_two() || virtqueue_size(descriptor_count).is_none() {
             return Err(virtio_error::allocation_failed);
         }
-
-        let total = virtqueue_size(descriptor_count).ok_or(virtio_error::allocation_failed)?;
-        let frame_size = usize::try_from(crate::memory::physical::frame_size).unwrap_or(4096);
-        let frame_count =
-            align_up(total, frame_size).ok_or(virtio_error::allocation_failed)? / frame_size;
-
-        let grant = self
-            .dma
-            .allocate(frame_count, 1)
-            .map_err(|_| virtio_error::allocation_failed)?;
-
-        let physical_base = grant.physical_base();
-        let desc_size = usize::from(descriptor_count) * vring_desc_size;
-        let desc_aligned =
-            align_up(desc_size, vring_align).ok_or(virtio_error::allocation_failed)?;
-        let avail_size =
-            usize::from(descriptor_count) * vring_avail_elem_size + vring_avail_elem_size * 3;
-        let avail_aligned = align_up(desc_aligned + avail_size, vring_align)
-            .ok_or(virtio_error::allocation_failed)?;
-
-        Ok(virtqueue_grant {
-            grant,
-            descriptor_base: physical_base,
-            available_base: physical_base + u64::try_from(desc_aligned).unwrap_or(0),
-            used_base: physical_base + u64::try_from(avail_aligned).unwrap_or(0),
-            descriptor_count,
-        })
+        Err(virtio_error::queue_ownership_unavailable)
     }
 }
 

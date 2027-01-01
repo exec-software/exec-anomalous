@@ -1,5 +1,7 @@
 # ADR 0394 — Admit device-initiated memory access
 
+> **Implementation update.** The original proposal below is historical. Its virtual aliases, mutable slices and hardware confinement claims do not describe the implemented allocator. The ledger restricts issued frames. Hardware confinement still needs an IOMMU. See [ADR 0400](0400-fence-dma-ownership-through-ahci-recovery.md).
+
 * Status: proposed
 * Category: kernel
 * Decision-maker: Anomalous kernel team
