@@ -123,7 +123,7 @@ class SourceUnitTests(unittest.TestCase):
     def test_a_whole_number_rolls_to_itself(self):
         # What makes this safe to ask of every unit rather than a subset, and
         # what stops a second pass renumbering a unit that already moved.
-        for name in ("grimoire/hag", "vessels/beholdd"):
+        for name in ("grimoire/darwin", "grimoire/hag", "vessels/beholdd"):
             with self.subTest(unit=name):
                 self.assertEqual(units.rolls_to(name), units.unit_version(name))
 
