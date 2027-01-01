@@ -277,7 +277,14 @@ it. Searches and changes to the view preserve the file's identity and history.
   the guest can reject a file, release its pages and accept a replacement
   before any application runs. A [failed read](docs/djinn.md#launch-another-program-after-a-failed-read)
   can also end ROT13 with exit code 1 and leave the guest ready to run
-  GetKey or a new ROT13 instance.
+  GetKey or a new ROT13 instance. The [failed write test](docs/djinn.md#launch-another-program-after-a-failed-write)
+  preserves the first output and records exactly which bytes the next
+  write attempted before the program exited. A [short write](docs/djinn.md#return-a-short-write)
+  commits only a prefix. ROT13 uses the returned count for its next
+  read. It can [process another chunk](docs/djinn.md#read-after-a-short-write)
+  within that limit before exiting normally on EOF. In
+  [stream mode](docs/djinn.md#stream-rot13-until-eof), one ROT13 process
+  handles successive lines until the sender closes input.
   [Separate compiled clients](docs/adr/0302-close-windows-console-handles-independently.md)
   test closing stdout and stderr independently and reporting invalid
   handles. General Windows application loading remains open.

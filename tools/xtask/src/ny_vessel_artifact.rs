@@ -708,7 +708,12 @@ pub(super) fn verify_absent(symbols: &str, bytes: &[u8]) -> Result<(), String> {
         b"ny_plan_selection_",
         b"ny_vessel_handoff_state_invalid",
         b"ny_vessel_rollback_state_invalid",
+        b"ny_vessel_console_commit_changed",
+        b"ny_vessel_console_rejection_failed",
+        b"ny_vessel_stream_",
+        b"ny_vessel_short_write_",
         b"ny_vessel_peer_live_required",
+        b"ny_vessel_peer_input_early",
     ] {
         if count_subslice(bytes, marker) != 0 {
             return Err("normal kernel contains Ny vessel test data".into());
@@ -768,7 +773,17 @@ mod tests {
             b"kernel.ny_vessel.retry",
             b"kernel.ny_vessel.image.refused",
             b"kernel.ny_vessel.peer.failed",
+            b"kernel.ny_vessel.peer.write_failed",
+            b"kernel.ny_vessel.peer.write_short",
+            b"kernel.ny_vessel.peer.stream",
+            b"kernel.ny_vessel.peer.stream_closed",
+            b"ny_vessel_stream_invalid",
+            b"ny_vessel_short_write_prefix_invalid",
+            b"ny_vessel_short_write_length_invalid",
+            b"ny_vessel_console_rejection_failed",
+            b"ny_vessel_console_commit_changed",
             b"ny_vessel_peer_live_required",
+            b"ny_vessel_peer_input_early",
             b"xxSetConsoleMode\0yyGetStdHandle\0zzKERNEL32.dll\0",
         ] {
             assert!(verify_absent("", marker).is_err());
