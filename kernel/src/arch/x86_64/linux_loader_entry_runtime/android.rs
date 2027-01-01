@@ -22,6 +22,8 @@
 //! between two read-only intervals, then holds the next gettid.
 //! Launch nineteen checks two more thread queries against the registered
 //! word and holds the next anonymous allocation without staging it.
+//! Launch twenty maps that page. Launch twenty-one names it and checks
+//! the name and all three earlier bindings on the following request.
 use super::*;
 #[path = "android_access.rs"]
 mod access;
@@ -61,7 +63,7 @@ use anomalous_veil_protocol::{
 };
 pub(super) use mapping::stage_mapping;
 
-pub(super) const last_launch: u64 = 19;
+pub(super) const last_launch: u64 = 20;
 
 #[derive(Default)]
 pub(super) struct observation {
@@ -87,6 +89,7 @@ pub(super) struct observation {
     relro: protection::event,
     bss: Option<crate::arch::x86_64::linux_loader_plan::android_bss_span>,
     bss_name: naming::event<5>,
+    allocator_name: naming::event<27>,
     globals_refused: Option<[u64; 4]>,
     refused_policy: Option<[u64; 4]>,
 }
@@ -113,6 +116,7 @@ pub(super) fn terminal_sequence(scenario: u64) -> u64 {
         17 => 21,
         18 => 23,
         19 => 24,
+        20 => 25,
         _ => fail("android_scenario"),
     }
 }
@@ -240,12 +244,19 @@ pub(super) fn check_operation(state: &runtime, value: scheduler_frame) {
                     && args == [sequence, value.source_index, 0, 0, 0, 0]
             }
         }
-        (2, 19, 93..=95, anonymous_mapping_operation) => state.authenticated_request(23),
-        (2, 19, 96 | 97, complete_operation) => {
+        (2, 19..=last_launch, 93..=95, anonymous_mapping_operation) => {
+            state.authenticated_request(23)
+        }
+        (2, 19..=last_launch, 96 | 97, complete_operation) => {
             state.authenticated_request(23) && args == [23, value.source_index, 0, 23, 0, 0]
         }
-        (2, 19, 98, request_operation) => state.authenticated_request(24),
-        (2, 19, 99, complete_operation)
+        (2, 19..=last_launch, 98, request_operation) => state.authenticated_request(24),
+        (2, 20, 99 | 100, complete_operation) => {
+            state.authenticated_request(24) && args == [24, value.source_index, 0, 0, 0, 0]
+        }
+        (2, 20, 101, request_operation) => state.authenticated_request(25),
+        (2, 20, 102, complete_operation)
+        | (2, 19, 99, complete_operation)
         | (2, 18, 93, complete_operation)
         | (2, 17, 87, complete_operation)
         | (2, 16, 78, complete_operation)
@@ -506,7 +517,7 @@ pub(super) fn reject_completion(
         (3..=last_launch, 17, 4, 4)
         | (8..=last_launch, 47, 9, 9)
         | (11..=last_launch, 59, 12, 12)
-        | (19, 96, 23, 23)
+        | (19..=last_launch, 96, 23, 23)
             if current == stack.base =>
         {
             mapping::reject_base(state, value.source_index)
@@ -550,6 +561,9 @@ pub(super) fn reject_completion(
         (18..=last_launch, 87, 21, 0) | (18..=last_launch, 90, 22, 0) if current == stack.base => {
             tid::reject_query(state, value.source_index)
         }
+        (20, 99, 24, 0) if current == stack.base => {
+            naming::reject_allocator(state, value.source_index)
+        }
         _ => fail("android_rejection_phase"),
     }
     // SAFETY: Only the authenticated observer's private return frame changes.
@@ -581,6 +595,7 @@ pub(super) fn complete(
     let installing_stack = resume && sequence == 14 && state.scenario >= 13;
     let changing_globals = resume && state.scenario >= 17 && matches!(sequence, 18..=20);
     let querying = resume && state.scenario >= 18 && matches!(sequence, 21 | 22);
+    let naming_allocator = resume && sequence == 24 && state.scenario >= 20;
     let naming_bss = resume && sequence == 17 && state.scenario >= 16;
     let reducing = resume && sequence == 16 && state.scenario >= 15;
     let naming_stack = resume && sequence == 15 && state.scenario >= 14;
@@ -593,6 +608,7 @@ pub(super) fn complete(
         || naming_stack
         || reducing
         || naming_bss
+        || naming_allocator
         || changing_globals)
         && value.source_index != 0
     {
@@ -642,6 +658,15 @@ pub(super) fn complete(
             && state.android.allocator_mapping.ready()
             && state.fs.update.storage_is_cleared()
             && value.register_10 == sequence
+    } else if naming_allocator {
+        state.calls == 100
+            && state
+                .android
+                .allocator_name
+                .ready(state.reply_correlations[index])
+            && !state.execution.android_allocator_named()
+            && state.fs.update.storage_is_cleared()
+            && value.register_10 == 0
     } else if querying {
         state.calls == 88 + 3 * (sequence - 21)
             && state.android.tid.query_refused == Some(state.reply_correlations[index])
@@ -832,24 +857,30 @@ pub(super) fn complete(
             state.boundaries[11].result_bits,
         );
     }
-    if sequence == 24 {
+    if sequence >= 24 {
         state.android.allocator_mapping.inspect_allocator(
             &mut state.execution,
             &state.circles,
             &prepared,
             state.boundaries[22].result_bits,
         );
-        if naming::observe::<27>(
+    }
+    let allocator_label = (sequence >= 24).then(|| {
+        let label = naming::observe::<27>(
             &mut state.execution,
             &state.circles,
             &prepared,
             state.android.access.window.unwrap(),
             state.boundaries[23].arguments[4],
-        ) != *b"bionic_alloc_small_objects\0"
-        {
+        );
+        if label != *b"bionic_alloc_small_objects\0" {
             fail("android_allocator_label");
         }
-    }
+        if sequence > 24 {
+            state.android.allocator_name.checked(label, sequence, 24);
+        }
+        label
+    });
     if state.scenario >= 6 && matches!(sequence, 7 | 8) {
         state
             .android
@@ -989,12 +1020,22 @@ pub(super) fn complete(
             )
         });
         let bss_label = bss.as_ref().map(|update| update.label);
+        let allocator = allocator_label
+            .filter(|_| state.scenario >= 20)
+            .map(|bytes| {
+                let args = state.boundaries[23].arguments;
+                crate::arch::x86_64::owned_execution::android_mapping::allocator_update {
+                    request: naming_allocator.then_some([args[2], args[3]]),
+                    label: bytes,
+                }
+            });
         let names = state.execution.prepare_android_names(
             &prepared,
             fresh,
             naming_stack.then_some([args[2], args[3]]),
             label,
             bss,
+            allocator,
         );
         if changing_globals {
             check.apply_globals(&mut state.execution, &prepared, &state.boundaries[index]);
@@ -1014,6 +1055,12 @@ pub(super) fn complete(
         state
             .execution
             .commit_android_names(prepared, names, &mut state.circles, page);
+        if naming_allocator {
+            state
+                .android
+                .allocator_name
+                .committed(allocator_label.unwrap());
+        }
         if naming_bss {
             state.android.bss_name.committed(bss_label.unwrap());
         }
@@ -1105,6 +1152,7 @@ pub(super) fn capture_fault(state: &mut runtime, observer_fault: bool) {
     state.android.name = naming::event::default();
     state.android.stack_name = naming::event::default();
     state.android.bss_name = naming::event::default();
+    state.android.allocator_name = naming::event::default();
     state.android.globals_refused = None;
     protection::clear(&mut state.readonly_images);
     state.android.relro = protection::event::empty;
@@ -1137,6 +1185,7 @@ pub(super) fn qualified(state: &runtime) -> bool {
                     | (17, 89)
                     | (18, 95)
                     | (19, 101)
+                    | (20, 104)
             ) && state
                 .android
                 .stack
@@ -1384,6 +1433,9 @@ pub(super) fn emit(
     }
     if state.scenario >= 19 {
         mapping::emit_allocator(state, serial);
+    }
+    if state.scenario >= 20 {
+        naming::emit(state, serial, naming::kind::allocator);
     }
     let held = &state.boundaries[state.raw_calls as usize - 1];
     let _ = write!(

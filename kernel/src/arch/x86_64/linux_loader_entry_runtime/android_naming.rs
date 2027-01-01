@@ -43,6 +43,26 @@ pub(super) fn reject_stack(state: &mut runtime, result: u64) {
     state.android.stack_name = event::refused(state.reply_correlations[14]);
 }
 
+pub(super) fn reject_allocator(state: &mut runtime, result: u64) {
+    let call = &state.boundaries[23];
+    let allocation = &state.boundaries[22];
+    if result != 1
+        || state.android.allocator_name != event::empty
+        || !state.execution.has_android_allocator_page()
+        || state.execution.android_allocator_named()
+        || !state.execution.android_bss_named()
+        || !state.execution.android_stack_named()
+        || !state.execution.android_state_named()
+        || !altstack::can_advance(state)
+        || !bss::globals_qualified(state)
+        || call.number != 157
+        || call.arguments[2..4] != [allocation.result_bits, allocation.arguments[1]]
+    {
+        fail("android_allocator_name_refusal");
+    }
+    state.android.allocator_name = event::refused(state.reply_correlations[23]);
+}
+
 pub(super) fn observe<const size: usize>(
     execution: &mut owned_execution_group<3>,
     circles: &circle_table,
@@ -115,6 +135,11 @@ pub(super) fn qualified(state: &runtime) -> bool {
             .android
             .bss_name
             .qualified(state, 17, state.execution.android_bss_named())
+        && state.android.allocator_name.qualified(
+            state,
+            24,
+            state.execution.android_allocator_named(),
+        )
 }
 
 #[derive(Clone, Copy)]
@@ -122,6 +147,7 @@ pub(super) enum kind {
     random_state,
     stack,
     bss,
+    allocator,
 }
 
 impl<const size: usize> event<size> {
@@ -149,6 +175,14 @@ pub(super) fn emit(state: &runtime, serial: &mut serial_port, which: kind) {
             state.android.stack_name.retired(
                 state.execution.has_android_stack_mapping()
                     || state.execution.android_stack_named(),
+            ),
+        ),
+        kind::allocator => (
+            23,
+            "allocator_name_reply",
+            state.android.allocator_name.retired(
+                state.execution.has_android_allocator_page()
+                    || state.execution.android_allocator_named(),
             ),
         ),
         kind::bss => (
@@ -191,6 +225,13 @@ pub(super) fn emit(state: &runtime, serial: &mut serial_port, which: kind) {
         "next_correlation_hex",
         &state.reply_correlations[index + 1],
     );
+    if matches!(which, kind::allocator) {
+        let _ = writeln!(
+            serial,
+            r#","argument_count":5,"frame_projected":true,"pending_preserved":true,"owner_verified":true,"name_revalidated":true,"name_retired":true,"guard_preserved":true,"registration_preserved":true,"state_name_preserved":true,"stack_name_preserved":true,"bss_name_preserved":true,"relro_preserved":true,"globals_preserved":true,"resources_restored":true}}"#
+        );
+        return;
+    }
     if matches!(which, kind::bss) {
         let _ = writeln!(
             serial,

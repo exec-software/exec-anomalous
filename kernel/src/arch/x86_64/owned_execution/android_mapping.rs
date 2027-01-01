@@ -27,7 +27,7 @@ const state_start: u64 = 5 << 30;
 pub(in crate::arch::x86_64) const stack_length: u64 = 12 * page_size;
 pub(in crate::arch::x86_64) const stack_guard_length: u64 = 4 * page_size;
 const stack_start: u64 = 6 << 30;
-pub(in crate::arch::x86_64) const allocator_start: u64 = 7 << 30;
+pub(in crate::arch::x86_64) const allocator_start: u64 = name::allocator_span[0];
 const budget: runtime_budget = runtime_budget {
     virtual_pages: 3,
     data_pages: 3,
@@ -52,12 +52,18 @@ pub(in crate::arch::x86_64) struct bss_update {
     pub(in crate::arch::x86_64) label: [u8; 5],
 }
 
+pub(in crate::arch::x86_64) struct allocator_update {
+    pub(in crate::arch::x86_64) request: Option<[u64; 2]>,
+    pub(in crate::arch::x86_64) label: [u8; 27],
+}
+
 // Bind all name transitions to the prepared reply that produced them.
 pub(in crate::arch::x86_64) struct prepared_names {
     ticket: [u64; 4],
     state: name::binding,
     stack: name::stack_binding,
     bss: Option<name::bss_binding>,
+    allocator: Option<name::allocator_binding>,
 }
 
 pub(super) struct retained {
@@ -68,6 +74,7 @@ pub(super) struct retained {
     state: Option<sibling>,
     stack: Option<sibling>,
     allocator_page: Option<sibling>,
+    allocator_name: Option<name::allocator_binding>,
     relro_ticket: Option<[u64; 4]>,
     globals: Option<(change, globals::ticket)>,
     bss_name: Option<name::bss_binding>,
@@ -185,6 +192,11 @@ impl retained {
             && self.proposal.caller == caller
             && self.proposal.root == root
             && self.admitted().is_ok()
+            && self.allocator_name.is_none_or(|name| {
+                self.allocator_page.as_ref().is_some_and(|page| {
+                    name.span == [page.proposal.address, page.proposal.requested]
+                })
+            })
             && self.allocator_page.as_ref().is_none_or(|page| {
                 self.stack.as_ref().is_some_and(|stack| {
                     stack.stack_name.is_some()
@@ -354,6 +366,43 @@ impl owned_execution_group<3> {
             .is_some_and(|slot| slot.bss_name.is_some())
     }
 
+    pub(in crate::arch::x86_64) fn android_allocator_named(&self) -> bool {
+        self.android_mapping
+            .as_ref()
+            .is_some_and(|slot| slot.allocator_name.is_some())
+    }
+
+    fn next_allocator_name(
+        &self,
+        ticket: [u64; 4],
+        update: Option<allocator_update>,
+    ) -> Option<name::allocator_binding> {
+        let slot = self.android_mapping.as_ref().unwrap();
+        let Some(update) = update else {
+            if slot.allocator_name.is_some() {
+                fail("android_allocator_name_required");
+            }
+            return None;
+        };
+        let page = slot
+            .allocator_page
+            .as_ref()
+            .unwrap_or_else(|| fail("android_allocator_name_page"));
+        let span = [page.proposal.address, page.proposal.requested];
+        let checked = match (slot.allocator_name, update.request) {
+            (None, Some(request)) => name::allocator_binding::prepare(
+                span,
+                request,
+                page.proposal.correlation,
+                ticket,
+                update.label,
+            ),
+            (Some(binding), None) => binding.successor(span, ticket, update.label),
+            _ => None,
+        };
+        Some(checked.unwrap_or_else(|| fail("android_allocator_name_transition")))
+    }
+
     fn next_bss_name(
         &self,
         call: &scheduler_call_authorization,
@@ -404,6 +453,7 @@ impl owned_execution_group<3> {
         request: Option<[u64; 2]>,
         label: [u8; name::stack_width],
         bss: Option<bss_update>,
+        allocator: Option<allocator_update>,
     ) -> prepared_names {
         let call = prepared.authorization();
         let ticket = call.correlation_words();
@@ -411,6 +461,7 @@ impl owned_execution_group<3> {
             .android_guarded_span(call)
             .unwrap_or_else(|| fail("android_stack_name_span"));
         let bss_name = self.next_bss_name(call, bss);
+        let allocator = self.next_allocator_name(ticket, allocator);
         let (_, checked) = self.next_android_name(prepared, fresh);
         let slot = self.android_mapping.as_mut().unwrap();
         let stack = slot.stack.as_ref().unwrap();
@@ -427,6 +478,7 @@ impl owned_execution_group<3> {
             state: checked,
             stack: named,
             bss: bss_name,
+            allocator,
         }
     }
 
@@ -464,6 +516,7 @@ impl owned_execution_group<3> {
         state.name = Some(names.state);
         stack.stack_name = Some(names.stack);
         slot.bss_name = names.bss;
+        slot.allocator_name = names.allocator;
         if let Some(entry) = published {
             entry.committed = true;
         }
@@ -772,6 +825,7 @@ impl owned_execution_group<3> {
             state: None,
             stack: None,
             allocator_page: None,
+            allocator_name: None,
             relro_ticket: None,
             globals: None,
             bss_name: None,
@@ -872,6 +926,7 @@ impl owned_execution_group<3> {
             // The two image reductions and guarded stack remain in force.
             let base = self.launches[0].as_ref().unwrap().mapping();
             unsafe { slot.release_latest(base, allocator, circles, &mut self.access) };
+            slot.allocator_name = None;
         }
         // SAFETY: The original three mappings are still retained. Restore
         // the protections under the same bootstrap exclusion as withdrawal.

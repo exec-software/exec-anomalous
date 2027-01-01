@@ -36,7 +36,7 @@ pub(in crate::arch::x86_64) fn arguments(sequence: u64, raw: [u64; 6]) -> Option
         // gettid has no arguments. Even RDI may contain unrelated state.
         21 | 22 => Some([0; 6]),
         // Only expose all six words for the exact one-page allocation.
-        23 if raw == [0, 4096, 3, 0x22, 0xffff_ffff, 0] => Some(raw),
+        23 | 25 if raw == [0, 4096, 3, 0x22, 0xffff_ffff, 0] => Some(raw),
         // Only the label of the mapped page is expected here. R9 is scratch.
         24 if matches!(raw, [0x5356_4d41, 0, 0x1_c000_0000, 4096, 0x6000_9406, _]) => {
             Some([raw[0], raw[1], raw[2], raw[3], raw[4], 0])
@@ -48,7 +48,7 @@ pub(in crate::arch::x86_64) fn arguments(sequence: u64, raw: [u64; 6]) -> Option
 pub(super) fn argument_count(sequence: u64) -> u64 {
     match sequence {
         11 => 1,
-        12 | 23 => 6,
+        12 | 23 | 25 => 6,
         13 | 16 | 18..=20 => 3,
         21 | 22 => 0,
         14 => 2,
@@ -249,6 +249,8 @@ mod tests {
     fn allocation_after_thread_queries_requires_exactly_one_page_and_all_six_inputs() {
         let input = [0, 4096, 3, 0x22, 0xffff_ffff, 0];
         assert_eq!(arguments(23, input), Some(input));
+        assert_eq!(arguments(25, input), Some(input));
+        assert_eq!(arguments(26, input), None);
         assert_eq!(arguments(12, input), None);
         assert_eq!(arguments(24, input), None);
         for index in 0..6 {
@@ -256,10 +258,12 @@ mod tests {
                 let mut changed = input;
                 changed[index] ^= 1 << bit;
                 assert_eq!(arguments(23, changed), None);
+                assert_eq!(arguments(25, changed), None);
             }
         }
         let original = core::array::from_fn(|i| i as u64 + 1);
         assert_eq!(frame(&original, 23), frame(&original, 12));
+        assert_eq!(frame(&original, 25), frame(&original, 23));
     }
 
     #[test]

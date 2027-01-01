@@ -6,7 +6,9 @@ mod android;
 mod file_reply;
 
 pub(super) const android_feature: &str = "android_linker_test";
-pub(super) const android_transcript_limit: usize = 512 * 1024;
+// The 21-launch journal exceeds 512 KiB. Charge the boot records and
+// the full journal to one limit in both live and recorded runs.
+pub(super) const android_transcript_limit: usize = 576 * 1024;
 
 pub(super) const feature: &str = "linux_loader_entry_test";
 pub(super) const echo_feature: &str = "linux_loader_echo_test";
@@ -249,7 +251,7 @@ pub(super) fn smoke(profile: program_profile) -> Result<(), String> {
     }
     match profile {
         program_profile::android => println!(
-            "Verified Android 16 linker64 at 96/320 MiB. Bionic mapped a private 4096-byte page. The prctl request to name it bionic_alloc_small_objects remains pending."
+            "Verified Android 16 linker64 at 96/320 MiB. Bionic named its first allocator page bionic_alloc_small_objects. A second private 4096-byte mmap remains pending."
         ),
         program_profile::true_program => println!(
             "Verified loader replies through sequence 25 at 96/320 MiB. libc received fixed 64 KiB stack limits and the caller retired through exit_group(0) at sequence 26"

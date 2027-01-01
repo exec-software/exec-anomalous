@@ -399,8 +399,10 @@ Anomalous. [ADR 0000](0000-adr-process.md) defines the process and statuses.
 - [0404 — Navigate workbenches below the UNIBAR](0404-workbench-strip.md) — Switch between a project and its child views and keep the guest within its existing image limits.
 - [0405 — Let cards own controls and keep decisions in Permissions](0405-atom-controls-permissions-and-tutor.md) — Present shape-specific controls, meter completed scenes and anchor Tutor to user actions.
 - [0408 — Return a bounded result from a reviewed console task](0408-return-a-bounded-console-result.md) — Collect up to 64 KiB from a stopped expanded task before clearing its private state.
+- [0409 — Name Bionic’s first allocator page](0409-name-bionics-first-allocator-page.md) — Bind the small-object label to its page and keep the second identical request pending.
 - [0411 — Map Bionic's first allocator page](0411-map-bionics-first-allocator-page.md) — Keep the guarded stack and earlier allocations live through a fourth mapping.
 - [0412 — Inherit setup priority before feature expansion](0412-inherit-setup-priority-before-feature-expansion.md) — Match raw mixed requests to setup through native and ELF profile selection.
+- [0415 — Verify inherited framebuffer placement before drawing](0415-verify-inherited-framebuffer-placement.md) — Check the full framebuffer against the copied memory map before drawing or publishing allocator state.
 - [0416 — Qualify the Radeon aperture policies](0416-qualify-the-radeon-aperture-policies.md) — Exercise BAR0 sizing and simulated recovery through the pinned driver without device access.
 - [0417 — Verify Radeon recovery in the kernel](0417-verify-radeon-recovery-in-the-kernel.md) — Match the Ny receipt and fresh PCI state before releasing either simulated BAR0 reservation.
 

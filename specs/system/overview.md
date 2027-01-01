@@ -599,6 +599,12 @@ Bionic asks to name the page `bionic_alloc_small_objects`. The observer
 holds this five-argument request. The signal stack guard remains in
 force until the guest withdraws the fourth mapping at retirement.
 
+The [twenty-first launch](../../docs/adr/0409-name-bionics-first-allocator-page.md)
+returns zero from that naming call. Bionic writes to the first page and
+requests another with the same six arguments. The observer verifies the
+new ticket and holds the request. The first page keeps its name until
+the guest withdraws the mapping.
+
 Keep foreign policy in each userspace veil.
 Native surface composition can serve several platforms. Executable loading,
 runtime behavior and display protocols need separate tests for each platform.
