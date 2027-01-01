@@ -204,6 +204,16 @@ and verify which command page the renderer submitted.
 Without a GPU, run `./djinn run -- vesper-sdma-memory-smoke` to check the
 adapter and `./djinn run -- uniscreen-sdma-guest-smoke` to test guest recovery.
 
+To check Resizable BAR without a GPU, use the
+[Radeon aperture checks](docs/djinn.md#check-the-radeon-aperture).
+They test BAR0 visibility and size selection, then exercise reassignment
+and rollback with a simulated PCI owner. Physical resizing remains disabled.
+
+Run the [q35 recovery check](docs/djinn.md#verify-radeon-recovery-in-qemu)
+to test the linked Ny policy and the kernel’s handling of interrupted
+updates. It uses simulated registers and checks that a lost result keeps
+both address ranges reserved.
+
 For a [standalone host preview](docs/optional-runtime.md#hosted-radeon-renderer),
 use `./djinn run -- uniscreen-radeon-run`. Linux owns the physical GPU
 and monitor in both modes.
@@ -487,6 +497,13 @@ inputs for the guest tests, including `./djinn run -- android-linker-smoke`.
 `./djinn run -- threshold-stream-smoke` tests the BIOS loader in QEMU with temporary
 images up to the [4 MiB kernel file limit](specs/system/boot.md#bios-kernel-transfer).
 It also checks that corrupted and oversized images stop before kernel entry.
+
+`./djinn run -- threshold-aperture-smoke` checks the inherited framebuffer against
+QEMU’s standard VGA aperture. A second display makes the match ambiguous.
+A disposable loader that points the framebuffer at usable RAM must stop the
+kernel with a VGA text diagnostic and leave the sampled RAM unchanged.
+[ADR 0415](docs/adr/0415-verify-inherited-framebuffer-placement.md) describes
+why these checks cannot establish physical Radeon scanout ownership.
 
 With the native renderer baseline fixtures provisioned,
 `./djinn run -- native-renderer-residency-smoke` boots a separate Antimatter image

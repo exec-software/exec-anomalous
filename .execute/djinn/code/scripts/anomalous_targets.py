@@ -52,6 +52,7 @@ def _xtask_commands() -> dict[str, str]:
             "shell-vessel",
             "memory",
             "interrupt",
+            "radeon-owner",
             "network-device",
             "input-wait",
             "display-vessel",
@@ -198,8 +199,26 @@ _vesper = {
     "vesper": "vesper/radeon/scripts/amd-display.sh",
     "vesper-edid": "vesper/edid/scripts/edid.sh",
     "vesper-sdma": "vesper/radeon/scripts/sdma-probe.sh",
-    "vesper-sdma-policy": "vesper/radeon/scripts/sdma-policy.sh",
-    "vesper-sdma-memory": "vesper/radeon/scripts/sdma-test.sh",
+}
+# These accept only "smoke". Keep discovery, pin verification and dispatch on
+# the same list so adding a fixture never creates a hardware probe.
+_radeon_fixtures = {
+    "vesper-sdma-policy-smoke": (
+        "sdma-policy.sh",
+        "Test Radeon SDMA packets and address layout without a GPU",
+    ),
+    "vesper-sdma-memory-smoke": (
+        "sdma-test.sh",
+        "Check Radeon mapping, rollback and revocation with simulated DRM",
+    ),
+    "vesper-rebar-policy-smoke": (
+        "rebar-policy.sh",
+        "Check Radeon BAR0 visibility and proposed sizes without a GPU",
+    ),
+    "vesper-resize-policy-smoke": (
+        "resize-policy.sh",
+        "Check BAR0 reassignment and recovery with a simulated PCI owner",
+    ),
 }
 _virtualbox = {
     "virtualbox": "image",
@@ -222,6 +241,7 @@ def targets() -> dict[str, str]:
         "frame-assets-check": "Compare the versioned desktop frame references with their exporter",
         "clean": "Clean Cargo output and top-level image and capture files in build/",
         "threshold-stream-smoke": "Check sector streaming with the normal boot image",
+        "threshold-aperture-smoke": "Check the inherited display extent and refusal of RAM in q35",
         "uniscreen-radeon-run": "Run the Ny guest desktop on a hosted Radeon GPU",
         "uniscreen-radeon-smoke": "Compare Radeon output with guest CPU rows on Linux",
         "uniscreen-radeon-reference": "Compare Mesa software shaders with guest CPU rows",
@@ -307,6 +327,8 @@ def targets() -> dict[str, str]:
         "demo": "Launch the {} demo",
         "proof": "Run the {} proof",
     }
+    for name, (_, description) in _radeon_fixtures.items():
+        descriptions[name] = description
     for name, script in _vesper.items():
         if name == "vesper-sdma":
             descriptions["vesper-sdma-smoke"] = (
@@ -314,13 +336,6 @@ def targets() -> dict[str, str]:
             )
             descriptions["vesper-sdma-probe"] = (
                 "Check the active Radeon SDMA profile without submitting copies"
-            )
-            continue
-        if name in ("vesper-sdma-policy", "vesper-sdma-memory"):
-            descriptions[f"{name}-smoke"] = (
-                "Test Radeon SDMA packets and address layout without a GPU"
-                if name == "vesper-sdma-policy"
-                else "Check Radeon mapping, rollback and revocation with simulated DRM"
             )
             continue
         driver = Path(script).parts[1]
@@ -531,6 +546,7 @@ _owned_features = (
     "owned_tls_test,owned_source_test",
 )
 _kernel_tests = (
+    "radeon_owner_test",
     "circle_test",
     "control_test",
     "rite_test",
@@ -580,6 +596,7 @@ _kernel_tests = (
     "owned_workspace_cpu_test",
 )
 _kernel_lints = (
+    "radeon_owner_test",
     "desktop_dev",
     "workspace_dev",
     "workspace_gpu_queue",
@@ -667,6 +684,7 @@ def _quick_tests(work: _workspace):
 
 def _host_tests(work: _workspace):
     work.command("cargo", "fmt", "--all", "--", "--check")
+    work.command("python3", "-I", "-B", "scripts/test-threshold-aperture.py")
     work.command("python3", "scripts/native-interactive-proof-test.py")
     work.command("python3", "scripts/native-editor-workspace-proof-test.py")
     work.command(
@@ -1037,6 +1055,9 @@ def run(root: Path, name: str, args: list[str]) -> int:
     work = _workspace(root)
     try:
         if name in _xtasks:
+            if name == "radeon-owner-smoke" and args:
+                print(f"{name} takes no arguments", file=sys.stderr)
+                return 2
             work.xtask(_xtasks[name], *args)
         elif name not in targets():
             print(f"Unknown Anomalous target: {name}", file=sys.stderr)
@@ -1188,6 +1209,10 @@ def run(root: Path, name: str, args: list[str]) -> int:
             return _check(work)
         elif name == "clean":
             _clean(work)
+        elif name == "threshold-aperture-smoke":
+            work.xtask("image")
+            work.command("python3", "-I", "-B", "scripts/test-threshold-aperture.py")
+            work.command("python3", "-I", "-B", "scripts/threshold-aperture.py")
         elif name == "threshold-stream-smoke":
             work.xtask("image")
             work.command("python3", "-B", "scripts/test_threshold_stream.py", "build/anomalous.img")
@@ -1211,8 +1236,12 @@ def run(root: Path, name: str, args: list[str]) -> int:
         elif name in _uniscreen_proofs:
             _uniscreen_proof(work, _uniscreen_proofs[name])
         elif name.startswith("vesper-"):
-            driver, _, action = name.rpartition("-")
-            script = _vesper[driver]
+            if name in _radeon_fixtures:
+                script = f"vesper/radeon/scripts/{_radeon_fixtures[name][0]}"
+                action = "smoke"
+            else:
+                driver, _, action = name.rpartition("-")
+                script = _vesper[driver]
             if not os.access(work.root / script, os.X_OK):
                 print(f"Run git submodule update --init {Path(script).parents[1]}", file=sys.stderr)
                 return 1

@@ -1,5 +1,8 @@
 mod x86_64;
 
+#[cfg(all(feature = "radeon_owner_test", target_os = "none"))]
+pub(crate) use x86_64::report_radeon_owner;
+
 // The one's-complement sum, reachable outside `arch` because what a machine
 // remembers across a restart carries one over itself. See the note on
 // `checksum` itself: one implementation of arithmetic that is easy to get

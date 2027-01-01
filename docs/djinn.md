@@ -67,6 +67,52 @@ distribution may need paths to retained copies. For `ci`, also install
 the scanner, formatter, QEMU and Python Markdown (`python3-markdown` on
 Ubuntu) for the documentation tests. Run a guest check to verify a boot.
 
+## Check the Radeon aperture
+
+These two tests need only the pinned Radeon component and an x86-64 Linux
+development SDK. Set `NIL_SDK` to the absolute directory containing
+`nilcompiler`, `nilassembler`, `nilinterpreter` and the matching freestanding
+runtime under `nillib/native`. Install a C compiler and GNU binutils.
+Assemblers without `--general-regs-only` need LLVM IR output and Clang 18.
+
+```sh
+python3 -I -B tools/source_units.py init vesper/radeon
+./djinn run -- vesper-rebar-policy-smoke
+./djinn run -- vesper-resize-policy-smoke
+```
+
+The first test checks what portion of VRAM is visible through BAR0 and
+when a size proposal is valid. The second uses a simulated owner to test
+readback, rollback and loss of the final result. An uncertain outcome
+keeps both address ranges reserved. Neither command opens a GPU, accepts
+a device argument or writes PCI configuration. A failed check returns
+nonzero and stops there. See [ADR 0416](adr/0416-qualify-the-radeon-aperture-policies.md)
+for the limits of this evidence.
+
+## Verify Radeon recovery in QEMU
+
+Use `./setup.sh --components`, the normal x86-64 build dependencies and
+QEMU with TCG. Set `NIL_SDK` to the directory of a matched Linux LLVM
+development SDK. The verified builds are
+[`7666887`](https://github.com/exec-software/exec-nilf/commit/76668871ca2a4da85434397f6640cb777ea52cdb),
+[`75d2384`](https://github.com/exec-software/exec-nilf/commit/75d2384601460cb48f358f84f49d4a222f8d7741)
+and [`b2df91e`](https://github.com/exec-software/exec-nilf/commit/b2df91e487a04f53954e4f931f782c3f812486b4).
+The first two use Clang 18 for scalar code generation.
+
+```sh
+./djinn run -- radeon-owner-smoke
+```
+
+The command first checks that the normal image excludes the test hooks.
+It builds a separate image with the Ny policy and its matching runtime,
+checks the linked instructions and boots a disposable q35 snapshot with
+no network or host display. Expect one `platform.radeon.owner` record with
+`cases` equal to 10, `simulated` and `verified` true, and `hardware_access`
+false. The guest must also reach display and interrupt readiness.
+An unknown build pair or a missing result fails the command. No test
+outcome enables physical programming. See
+[ADR 0417](adr/0417-verify-radeon-recovery-in-the-kernel.md).
+
 ## Check Storage Cleanup
 
 For the hosted desktop, set `NIL_SDK` to the directory containing the host compiler,
@@ -152,6 +198,7 @@ configuration it exercises.
 ./djinn run -- smoke                   # require boot.ready and kernel.interrupts.ready
 ./djinn run -- fault-smoke             # check attribution of an invalid opcode
 ./djinn run -- threshold-stream-smoke  # exercise BIOS transfer sizes and rejection paths
+./djinn run -- threshold-aperture-smoke # check the display extent and reject usable RAM in q35
 ./djinn run -- darwin-application-smoke # raw BSD traps with the pinned Ny SDK
 ./djinn run -- darwin-runtime-smoke # static Ny library with the additional assembler
 ./djinn run -- verify-darwin-runtime-log build/qemu_darwin_runtime_96M.log
