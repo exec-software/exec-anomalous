@@ -505,7 +505,11 @@ def run(root: Path, name: str, args: list[str]) -> int:
         cwd = root.resolve() / component
         if cwd.is_symlink() or not cwd.is_dir():
             raise ValueError(f"Expected a component directory at {cwd}")
-        if (root / ".gitmodules").is_file() and not (cwd / "version").is_file():
+        # This only detects an uninitialized mount. The source unit audit
+        # checks the exact version file declared by each project's manifest.
+        if (root / ".gitmodules").is_file() and not any(
+            (cwd / marker).is_file() for marker in ("version", "VERSION")
+        ):
             raise ValueError(f"Missing {component} sources. Run ./setup.sh --components")
         if component == "oculus":
             _oculus(cwd, action)

@@ -117,6 +117,25 @@ class component_tests(unittest.TestCase):
                 ],
             )
 
+    def test_component_mount_check_accepts_both_version_filenames(self):
+        (self.root / ".gitmodules").touch()
+        for component, marker in (("oculus", "VERSION"), ("eidolon", "version")):
+            with (
+                self.subTest(component=component),
+                mock.patch.object(components, "_" + component) as dispatch,
+            ):
+                target = component + "-check"
+                self.assertEqual(self.invoke(target), 1)
+                self.assertIn("Run ./setup.sh --components", self.err.getvalue())
+                dispatch.assert_not_called()
+                cwd = self.root / component
+                (cwd / marker).touch()
+                self.assertEqual(self.invoke(target), 0, self.err.getvalue())
+                if component == "oculus":
+                    dispatch.assert_called_once_with(cwd, "check")
+                else:
+                    dispatch.assert_called_once_with(cwd, "check", [])
+
     def test_suite_rebuilds_every_book_and_does_not_need_host_packages(self):
         self.install()
         os.environ["NY_SRC"] = "source path; with spaces"
