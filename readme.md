@@ -256,6 +256,8 @@ it. Searches and changes to the view preserve the file's identity and history.
   writes `Hello, Darwin!` and returns zero to the runtime. A second
   [C example](docs/optional-runtime.md#multiple-writes-from-c) splits
   that greeting across three calls. The Ny service handles each trap.
+  An [argument and environment example](docs/optional-runtime.md#arguments-and-environment-for-darwin-c)
+  runs one binary with two launch files and checks the strings in C.
   General macOS applications remain unsupported.
 - The [Windows x64 test](https://github.com/exec-software/exec-anomalous-tools-windows-x64/blob/main/README.md#run-getkey) runs
   LTR Data's released `getkey.exe` in a separate user task. Its console
@@ -430,6 +432,8 @@ follow the [discovery setup](docs/optional-runtime.md#darwin-image-discovery)
 and run `./djinn run -- darwin-discovery-smoke`. To build a freestanding
 C program and check its return to the runtime, follow the
 [main example](docs/optional-runtime.md#returning-from-darwin-c-main).
+Use [the process example](docs/optional-runtime.md#arguments-and-environment-for-darwin-c)
+to supply `argc`, `argv` and `envp` from a file.
 The separate
 `./djinn run -- darwin-image-inspect` command
 checks the file format without an SDK or a guest boot.

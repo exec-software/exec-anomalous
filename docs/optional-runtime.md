@@ -358,6 +358,61 @@ client can start again at offset zero. Finish the last pass before
 returning zero. See [ADR 0375](adr/0375-resume-a-darwin-caller-after-each-write.md)
 for the call and replay checks.
 
+## Arguments and environment for Darwin C
+
+Use the [C11 environment](#darwin-c-consumer) and `jq`. The
+[example](https://github.com/exec-software/exec-anomalous-dimension/blob/379dabc1ff4d04d535da97eb70a5ba83643d174f/code/tests/darwin_process.c)
+defines `int main(int argc, char **argv, char **envp)`. From the OS
+root with a clean Dimension checkout, run the public check.
+
+```sh
+git -C "$ANOMALOUS_DARWIN_DIMENSION" fetch origin 379dabc1ff4d04d535da97eb70a5ba83643d174f
+git -C "$ANOMALOUS_DARWIN_DIMENSION" checkout --detach 379dabc1ff4d04d535da97eb70a5ba83643d174f
+ANOMALOUS_ROOT="$PWD" make -C "$ANOMALOUS_DARWIN_DIMENSION" darwin-process-guest
+```
+
+Both invocations print `Hello, Darwin!` and return zero. The program
+checks every string and both null pointers before the first write.
+
+| Launch file in the kit's `code/tests` directory | argc | Environment entries | Write lengths |
+| --- | ---: | ---: | --- |
+| `darwin_process.txt` | 3 | 2 | 7, 6, 2 |
+| `darwin_process_short.txt` | 1 | 0 | 15 |
+
+To keep a copy of the program for further runs, build it from the OS
+root. The full input supplies the program name, an argument containing
+spaces, an empty argument, `NAME=Darwin` and `EMPTY=`.
+
+```sh
+kit="$ANOMALOUS_DARWIN_DIMENSION/code"
+mkdir -p build
+"$LLVM_BIN/clang" -target x86_64-apple-macos11 -std=c11 -Os -ffreestanding -nostdinc \
+    -fno-stack-protector -mno-red-zone -fno-omit-frame-pointer -fno-unwind-tables \
+    -fno-asynchronous-unwind-tables -I"$kit" -c "$kit/tests/darwin_process.c" -o build/process.o
+make -C grimoire/darwin link-main CLIENT_OBJECT="$PWD/build/process.o" OUT="$PWD/build/process" \
+    NILCOMPILER="$PWD/runtime/nilcompiler" NILASSEMBLER="$ANOMALOUS_DARWIN_NILASSEMBLER"
+program="$PWD/build/process/consumer.macho"
+input="$kit/tests/darwin_process.txt"
+./djinn run -- darwin-process-run "$program" "$input"
+./djinn run -- verify-darwin-process-log "$program" "$input" build/qemu_darwin_discovery_external_96M.log
+```
+
+Use one to eight `arg=VALUE` lines followed by up to eight
+`env=NAME=VALUE` lines. End every line with LF. The first argument
+must be nonempty. Other values can be empty. Spaces and equals signs
+are literal. Use distinct, case-sensitive shell variable names.
+The entire file is limited to 512 bytes of printable ASCII and LF.
+Only explicit entries reach the guest.
+
+Keep secrets out of this test. The launcher makes a temporary copy in
+the build directory for QEMU, removed when the child finishes. Abrupt
+termination can leave that copy behind. The `process` record includes
+the two counts, byte length and input digest. Replay requires the same
+input and executable, along with the two library files in the build
+directory. The next external run replaces both logs. The
+[entry contract](adr/0389-pass-explicit-inputs-to-darwin-main.md)
+retains the [stdout limits](#multiple-writes-from-c).
+
 ## Uniscreen guest
 
 Run `./setup.sh --components` to initialize the workspace with the
