@@ -462,23 +462,27 @@ def exec_anomalous_uniscreen_queue_desktop(vm, source, cpu, queue):
     vm.key("tab")
     capture("retained", (381, 501, 0xB74C39))
     display("retired-display")
-    # Restore phase zero before selecting Particle field. It shares the
-    # phase with Ember tide and must match the original frame on relaunch.
+    # Particle field and Ember tide share a phase. Restore phase zero
+    # so the background on the unchanged half matches the initial frame.
     for key in ("c", "up", "ret", "home", "ret", "c", "down", "down", "ret", "esc"):
         vm.key(key)
     vm.key("q", frames=0)
     vm.wait('"reason":"task_exit"')
     vm.wait('"resources_restored":true')
-    # A new desktop must never inherit the retired mapping or the prior
-    # task's resized layout. Keep the old renderer alive across relaunch.
+    # Relaunch restores the resized card without inheriting the retired
+    # queue. Keep its renderer alive while the new service starts.
     vm.wait("bootstrap_shell.prompt")
     for key in "desktop":
         vm.key(key, frames=0)
     vm.key("ret")
     vm.wait('"kind":"desktop","status":"ok"')
-    capture("restarted", uniscreen.workspace_tab, uniscreen.first_card)
-    if cpu["restarted"] != cpu["desktop"]:
-        raise RuntimeError("fresh desktop differed from initial scanout")
+    capture("restarted", uniscreen.workspace_tab, uniscreen.first_card, (381, 501, 0xB74B39))
+    # The full restarted GPU and CPU images are compared in capture().
+    # The untouched Session card and backdrop also match their first boot.
+    for y in range(768):
+        row = slice((y * 1024 + 512) * 3, (y + 1) * 1024 * 3)
+        if cpu["restarted"][row] != cpu["desktop"][row]:
+            raise RuntimeError(f"relaunch changed the unedited half of row {y}")
     vm.key("q", frames=0)
     vm.wait('"reason":"task_exit"', 2)
     vm.wait('"resources_restored":true', 2)

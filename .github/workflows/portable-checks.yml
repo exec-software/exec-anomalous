@@ -35,6 +35,8 @@ jobs:
           ./djinn doc check
       - name: Test the Djinn command interface
         run: /usr/bin/python3 -m unittest discover -s tools -p 'test_djinn*.py'
+      - name: Test Uniscreen profile files and verified frame records
+        run: python3 -I -B -m unittest discover -s scripts -p 'test_uniscreen_*.py'
       - name: Test the source-audit boundary
         run: python3 tools/test_audit_secrets.py
       - name: Test the independent codec and explicit tool selection
