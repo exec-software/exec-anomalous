@@ -380,6 +380,7 @@ Anomalous. [ADR 0000](0000-adr-process.md) defines the process and statuses.
 - [0375 — Resume a Darwin caller after each write](0375-resume-a-darwin-caller-after-each-write.md) — Check each call, the combined output and the final return across up to eight writes.
 - [0376 — Preview Ember tide within the workspace budget](0376-preview-ember-tide-within-the-workspace-budget.md) — Preview three palettes, scrub the active phase and keep the static guest within 256 KiB.
 - [0377 — Own floating-point state for reviewed console programs](0377-own-console-floating-point-state.md) — Select a dedicated eager x87/SSE2 loader from the reviewed ELF binding.
+- [0388 — Commit the provider incarnation before activation](0388-commit-the-provider-incarnation-before-activation.md) — Proposed task-bound entropy and verified cold publication before a synthetic Enigma provider activates.
 
 ### Decision numbers in earlier branches
 

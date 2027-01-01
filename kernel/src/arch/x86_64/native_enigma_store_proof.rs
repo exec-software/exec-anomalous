@@ -19,6 +19,10 @@ use super::{
     },
 };
 
+#[cfg(feature = "native_provider_activation_test")]
+#[path = "native_provider_activation_proof.rs"]
+mod activation;
+
 const fixture_name: &[u8] = b"opt/anomalous-enigma-store";
 const fixture_bytes: usize = 24;
 const first_tag: u8 = 0x39;
@@ -33,7 +37,13 @@ enum phase {
     corrupt_media = 3,
 }
 
-fn read_fixture() -> Result<(phase, [u8; 8]), &'static str> {
+enum fixture_phase {
+    storage(phase),
+    #[cfg(feature = "native_provider_activation_test")]
+    activation(activation::phase),
+}
+
+fn read_fixture() -> Result<(fixture_phase, [u8; 8]), &'static str> {
     if interrupts::interrupts_enabled() {
         return Err("interrupts_enabled");
     }
@@ -48,10 +58,18 @@ fn read_fixture() -> Result<(phase, [u8; 8]), &'static str> {
         return Err("fixture_header");
     }
     let phase = match u64::from_le_bytes(bytes[8..16].try_into().unwrap()) {
-        0 => phase::provision,
-        1 => phase::lose_observation,
-        2 => phase::cold_recovery,
-        3 => phase::corrupt_media,
+        0 => fixture_phase::storage(phase::provision),
+        1 => fixture_phase::storage(phase::lose_observation),
+        2 => fixture_phase::storage(phase::cold_recovery),
+        3 => fixture_phase::storage(phase::corrupt_media),
+        #[cfg(feature = "native_provider_activation_test")]
+        4 => fixture_phase::activation(activation::phase::renew),
+        #[cfg(feature = "native_provider_activation_test")]
+        5 => fixture_phase::activation(activation::phase::unavailable),
+        #[cfg(feature = "native_provider_activation_test")]
+        6 => fixture_phase::activation(activation::phase::uncertain),
+        #[cfg(feature = "native_provider_activation_test")]
+        7 => fixture_phase::activation(activation::phase::recover),
         _ => return Err("fixture_phase"),
     };
     let seed: [u8; 8] = bytes[16..].try_into().unwrap();
@@ -215,11 +233,13 @@ fn provision(store: &mut store<probe_media<'_>>, seed: [u8; 8]) -> Result<(), &'
         return Err("writer_fence");
     }
 
-    if !matches!(
-        store.commit(tasks.current(successor)?, lease, 0, &bytes),
-        Ok(1)
-    ) {
-        return Err("initial_commit");
+    match store.commit(tasks.current(successor)?, lease, 0, &bytes) {
+        Ok(1) => {}
+        Err(error::unpublished(storage_error::poll_exhausted)) => {
+            return Err("initial_commit_poll_exhausted");
+        }
+        Err(error::outcome_unknown) => return Err("initial_commit_unknown"),
+        _ => return Err("initial_commit"),
     }
     require_payload(
         store.read(tasks.current(successor)?, lease),
@@ -283,18 +303,26 @@ struct receipt {
     quarantined: bool,
 }
 
-fn exercise(phase: phase, seed: [u8; 8]) -> Result<(receipt, io_counters), &'static str> {
+fn open_medium(
+    last_counters: &Cell<io_counters>,
+    lose_second_flush: bool,
+) -> Result<probe_media<'_>, &'static str> {
     // SAFETY: This proof is the terminal early-boot controller. IF is clear,
     // NMI stays masked, and the exclusive secondary ATA disk is provisioned
     // for this image by the QEMU runner.
     let mut disk = unsafe { device::acquire(enigma_extent_start) }.map_err(|_| "device_acquire")?;
     disk.identify().map_err(|_| "device_identify")?;
-    let last_counters = Cell::new(disk.counters());
-    let medium = probe_media {
+    last_counters.set(disk.counters());
+    Ok(probe_media {
         disk,
-        lose_second_flush: matches!(phase, phase::lose_observation),
-        last_counters: &last_counters,
-    };
+        lose_second_flush,
+        last_counters,
+    })
+}
+
+fn exercise(phase: phase, seed: [u8; 8]) -> Result<(receipt, io_counters), &'static str> {
+    let last_counters = Cell::new(io_counters::default());
+    let medium = open_medium(&last_counters, matches!(phase, phase::lose_observation))?;
     if matches!(phase, phase::corrupt_media) {
         if !matches!(store::open(medium), Err(error::corrupt)) {
             return Err("corrupt_mount");
@@ -338,11 +366,14 @@ fn exercise(phase: phase, seed: [u8; 8]) -> Result<(receipt, io_counters), &'sta
     ))
 }
 
-pub(super) fn run(serial: &mut serial_port) {
-    match read_fixture()
-        .and_then(|(phase, seed)| exercise(phase, seed).map(|result| (phase, result)))
-    {
-        Ok((phase, (report, counters))) => {
+fn run_phase(
+    serial: &mut serial_port,
+    selected: fixture_phase,
+    seed: [u8; 8],
+) -> Result<(), &'static str> {
+    match selected {
+        fixture_phase::storage(phase) => {
+            let (report, counters) = exercise(phase, seed)?;
             let _ = writeln!(
                 serial,
                 r#"{{"schema":1,"event":"kernel.native_enigma_store.passed","level":"info","phase":{},"generation":{},"bytes":{},"state":"{}","stale_refused":{},"quarantined":{},"writes":{},"flushes":{}}}"#,
@@ -355,8 +386,16 @@ pub(super) fn run(serial: &mut serial_port) {
                 counters.sectors_written,
                 counters.flushes,
             );
-            super::qemu_exit_success();
+            Ok(())
         }
+        #[cfg(feature = "native_provider_activation_test")]
+        fixture_phase::activation(phase) => activation::run(serial, phase, seed),
+    }
+}
+
+pub(super) fn run(serial: &mut serial_port) {
+    match read_fixture().and_then(|(phase, seed)| run_phase(serial, phase, seed)) {
+        Ok(()) => super::qemu_exit_success(),
         Err(reason) => {
             let _ = writeln!(
                 serial,

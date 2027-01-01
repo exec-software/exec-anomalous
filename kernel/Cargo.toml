@@ -92,6 +92,8 @@ native_renderer_persistence_test = [
 ]
 # A standalone boot proof for one private, fenced opaque object (ADR 0363).
 native_enigma_store_test = ["smoke_test"]
+# Renew the incarnation before activating a provider on the fenced medium.
+native_provider_activation_test = ["native_enigma_store_test"]
 native_durable_test = ["native_document_test"]
 native_repeated_editor_test = ["native_durable_test"]
 native_durable_failure_test = ["native_durable_test"]

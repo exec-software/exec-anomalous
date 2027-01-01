@@ -79,6 +79,17 @@ recovery after a lost commit response, then verifies that a copy with a
 damaged newest value refuses to mount. The proof disk is disposable.
 [Storage proof decision](adr/0363-qualify-a-fenced-native-enigma-object.md)
 
+## Check native Enigma provider activation
+
+```sh
+./djinn run -- native-provider-activation-smoke
+```
+
+Five QEMU boots check that a task-bound entropy draw and verified
+publication precede activation. The target also masks guest RDRAND,
+loses one commit response, and recovers in a new guest. The disk is
+disposable. [Provider activation decision](adr/0388-commit-the-provider-incarnation-before-activation.md)
+
 ## Check Storage Cleanup
 
 For the hosted desktop, set `NIL_SDK` to the directory containing the host compiler,
