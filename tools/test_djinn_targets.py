@@ -88,6 +88,7 @@ class target_tests(unittest.TestCase):
             "check",
             "clean",
             "threshold-stream-smoke",
+            "threshold-aperture-smoke",
             "native-renderer-comparison-smoke",
             "virtualbox",
             "desktop-virtualbox",
@@ -377,7 +378,13 @@ class target_tests(unittest.TestCase):
     def test_failed_prerequisite_stops_the_recipe(self):
         self.process.side_effect = subprocess.CalledProcessError(17, ["cargo"])
         with patch.object(anomalous_components, "run") as components:
-            for name in ("check", "test", "workspace-virtualbox", "threshold-stream-smoke"):
+            for name in (
+                "check",
+                "test",
+                "workspace-virtualbox",
+                "threshold-stream-smoke",
+                "threshold-aperture-smoke",
+            ):
                 self.process.reset_mock()
                 self.assertEqual(self.invoke(name), 17)
                 self.process.assert_called_once()
@@ -780,6 +787,19 @@ class target_tests(unittest.TestCase):
             [
                 (*xtask, "image"),
                 ("python3", "-B", "scripts/test_threshold_stream.py", "build/anomalous.img"),
+            ],
+        )
+
+    def test_threshold_aperture_requires_ordinary_image_and_offline_checks(self):
+        self.assertEqual(self.invoke("threshold-aperture-smoke", "unexpected"), 2)
+        self.process.assert_not_called()
+        self.assertEqual(self.invoke("threshold-aperture-smoke"), 0)
+        self.assertEqual(
+            self.commands(),
+            [
+                (*xtask, "image"),
+                ("python3", "-I", "-B", "scripts/test-threshold-aperture.py"),
+                ("python3", "-I", "-B", "scripts/threshold-aperture.py"),
             ],
         )
 

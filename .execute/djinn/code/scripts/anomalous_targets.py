@@ -241,6 +241,7 @@ def targets() -> dict[str, str]:
         "frame-assets-check": "Compare the versioned desktop frame references with their exporter",
         "clean": "Clean Cargo output and top-level image and capture files in build/",
         "threshold-stream-smoke": "Check sector streaming with the normal boot image",
+        "threshold-aperture-smoke": "Check the inherited display extent and refusal of RAM in q35",
         "uniscreen-radeon-run": "Run the Ny guest desktop on a hosted Radeon GPU",
         "uniscreen-radeon-smoke": "Compare Radeon output with guest CPU rows on Linux",
         "uniscreen-radeon-reference": "Compare Mesa software shaders with guest CPU rows",
@@ -683,6 +684,7 @@ def _quick_tests(work: _workspace):
 
 def _host_tests(work: _workspace):
     work.command("cargo", "fmt", "--all", "--", "--check")
+    work.command("python3", "-I", "-B", "scripts/test-threshold-aperture.py")
     work.command("python3", "scripts/native-interactive-proof-test.py")
     work.command("python3", "scripts/native-editor-workspace-proof-test.py")
     work.command(
@@ -1207,6 +1209,10 @@ def run(root: Path, name: str, args: list[str]) -> int:
             return _check(work)
         elif name == "clean":
             _clean(work)
+        elif name == "threshold-aperture-smoke":
+            work.xtask("image")
+            work.command("python3", "-I", "-B", "scripts/test-threshold-aperture.py")
+            work.command("python3", "-I", "-B", "scripts/threshold-aperture.py")
         elif name == "threshold-stream-smoke":
             work.xtask("image")
             work.command("python3", "-B", "scripts/test_threshold_stream.py", "build/anomalous.img")

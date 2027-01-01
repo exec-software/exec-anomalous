@@ -167,10 +167,8 @@ pub unsafe extern "C" fn kernel_main(
         Ok(framebuffer) => framebuffer,
         Err(error) => reject_memory(&mut serial, error.reason(), None),
     };
-    let diagnostic_framebuffer =
-        framebuffer.filter(|framebuffer| memory::framebuffer_is_safe_for_diagnostics(*framebuffer));
     if !omen.is_valid() {
-        reject_memory(&mut serial, "handoff_schema", diagnostic_framebuffer);
+        reject_memory(&mut serial, "handoff_schema", None);
     }
 
     let _ = writeln!(
@@ -184,8 +182,12 @@ pub unsafe extern "C" fn kernel_main(
     // it readable throughout the copy.
     let memory_map = match unsafe { omen.memory_map() } {
         Ok(memory_map) => memory_map,
-        Err(error) => reject_memory(&mut serial, error.reason(), diagnostic_framebuffer),
+        Err(error) => reject_memory(&mut serial, error.reason(), None),
     };
+    // Never paint a failure message through an aperture that the copied map
+    // identifies as RAM, even when the allocator could reserve those pages.
+    let diagnostic_framebuffer = framebuffer
+        .filter(|info| memory::framebuffer_is_safe_for_diagnostics(memory_map.regions(), *info));
     if !arch::initialize_memory_protections() {
         reject_memory(
             &mut serial,
@@ -1118,14 +1120,20 @@ fn reject_memory(
         serial,
         r#"{{"schema":1,"event":"boot.memory.invalid","level":"fatal","reason":"{reason}"}}"#
     );
-    if let Some(framebuffer) = framebuffer {
+    let surface = if let Some(framebuffer) = framebuffer {
         // SAFETY: The handoff parser validated the complete pixel layout, and
-        // the diagnostic layout check proved the aperture disjoint from low
-        // and linked kernel memory before allocator publication.
+        // the diagnostic layout check excluded low memory, the kernel and
+        // conflicting firmware descriptors before allocator publication.
         unsafe { console::draw_memory_failure_surface(framebuffer) };
+        "framebuffer"
     } else {
         console::draw_memory_failure();
-    }
+        "vga_text"
+    };
+    let _ = writeln!(
+        serial,
+        r#"{{"schema":1,"event":"boot.memory.diagnostic","level":"info","surface":"{surface}"}}"#
+    );
     arch::qemu_exit_failure();
     arch::halt_forever()
 }
