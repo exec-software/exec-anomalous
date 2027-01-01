@@ -9,6 +9,7 @@ const _: () = assert!(record_bytes == 152);
 pub(crate) struct catalog {
     pub(super) object: PathBuf,
     records: Vec<u8>,
+    cpu: cpu_profile,
     // Retain RX only in host memory for the final negative disk check.
     images: Vec<Vec<u8>>,
 }
@@ -21,6 +22,7 @@ pub(crate) fn package_catalog(
     if arguments.is_empty() || !arguments.len().is_multiple_of(2) {
         return Err("console-loader-image requires 1 to 8 ELF SHA256 pairs".into());
     }
+    let mut profile = None;
     let mut records = Vec::new();
     let mut images = Vec::new();
     for pair in arguments.chunks_exact(2) {
@@ -35,7 +37,13 @@ pub(crate) fn package_catalog(
             return Err("duplicate console loader SHA-256".into());
         }
         // Reuse the fixed-offset ELF inspector but never write a payload wrapper.
-        let payload = inspect(&bytes, delivery::post_boot)?;
+        let (payload, cpu) = inspect(&bytes, delivery::post_boot)?;
+        // The kernel profile is fixed at build time and the catalog pins
+        // every byte, including the binding version. Never silently extend
+        // floating-point access to a general-register program.
+        if *profile.get_or_insert(cpu) != cpu {
+            return Err("console loader requires one CPU profile per catalog".into());
+        }
         records.extend_from_slice(&hash);
         records.extend_from_slice(&(bytes.len() as u64).to_le_bytes());
         records.extend(
@@ -79,6 +87,7 @@ x86_64_console_catalog_end:
         120,
     )?;
     Ok(catalog {
+        cpu: profile.ok_or("empty console catalog")?,
         object: output.join("catalog.o"),
         records,
         images,
@@ -86,6 +95,13 @@ x86_64_console_catalog_end:
 }
 
 impl catalog {
+    pub(crate) fn profile(&self) -> &'static [&'static str] {
+        match self.cpu {
+            cpu_profile::general_registers => &loader_features,
+            cpu_profile::x87_sse2 => &fp_loader_features,
+        }
+    }
+
     pub(super) fn verify(&self, disk: &[u8], kernel: &[u8], symbols: &str) -> Result<(), String> {
         let linked = linked_range(kernel, symbols, "x86_64_console_catalog")?;
         if linked != self.records {

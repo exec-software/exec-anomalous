@@ -10,6 +10,13 @@ domain: foundations
 
 ## Native console checkpoint
 
+The [eager CPU loader](../../docs/adr/0377-own-console-floating-point-state.md)
+ran the original HAG allocator regression, its forced failure and a fresh
+success in one boot. Two further launches compared 3,584 binary32
+encodings, 100,000 double conversions and 100,000 signed integer conversions
+per task with NIL's reference and Linux. The integer-only loader remains
+available for programs without this requirement.
+
 The [console vessel profile](../../docs/adr/0294-run-reviewed-console-vessels.md)
 ran the archived HAG Info C entry in QEMU with a no-device provider. Its
 6,622 executable bytes produced four writes totalling 172 bytes and exit 0.
