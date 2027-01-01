@@ -69,7 +69,7 @@ Settings inlay on the Uniscreen.” It leaves the current desk in place.
 | **Display path** | The [three stages shown in Settings → Display](adr/0373-show-the-live-uniscreen-display-path.md). The **renderer** draws a scene, **transfer** gets the resulting pixels to the presenter and **scanout** puts them on the display. |
 | **Drawer** | A configurable slide-out collection. A placement in the upper half folds it into the UNIBAR menu. |
 | **Inlay** | A system application presented within the Uniscreen. Activity, Settings and Terminal open this way. |
-| **Desk** | A live workspace selected by a tab. The tab is its selector. |
+| **Desk** | A live workspace with its own arrangement, selection and edit history. A tab switches to that desk. |
 | **Reactor** | The UNIBAR tree for browsing applications, placing views and tools, and switching desks. Opening an application branch reveals its contents. |
 | **Desks** | The Reactor branch for switching between live tabs. The guest also uses this name for the record that restores the two desk arrangements. |
 | **Surfaces** | The top-level Reactor links to Wiring, Activity and Canvas. They stay visible when Desks folds and hide while an application expands. |
@@ -80,11 +80,15 @@ Settings inlay on the Uniscreen.” It leaves the current desk in place.
 | **Lattice** | The arrangement of cells that host content on a desk. |
 | **Stage** | A temporary presentation of selected content that preserves the underlying lattice. |
 | **View** | A particular presentation of content. A developer can ship a default view and alternate views. |
-| **Custom view** | A named arrangement listed under an application. The [development guest](adr/0402-separate-reactor-navigation-from-placement.md) keeps two per app for the current desktop session. |
+| **Custom view** | A named arrangement a person saves under an application. It can combine atoms from several applications. |
 | **Card** | A place on a desk with its own position and size. |
 | **Instrument** | A widget hosted by a card, such as Pointer or Geometry. |
 | **Instrument frame** | The visible outline of an instrument within its card. Drawing, picking and drop previews respect any clipped corners. |
-| **Workbench** | A working arrangement of modules, controls and connections for a task. |
+| **Workbench** | A working arrangement of modules, controls and connections for a task. The guest can save a project view and related child views for it. |
+| **Project view** | A workbench's named starting arrangement, also called its root. Selecting it restores the composition on the active desk. |
+| **Child view** | A named alternative within the same application, such as a debugging layout. It captures a complete arrangement and survives removal of the project view. |
+| **Workbench strip** | The row below the UNIBAR for recalling a project and its child views on the current desk. The desk tabs above it switch workspaces. |
+| **Views** | The [guest profile](adr/0403-remember-reactor-views.md) that stores one optional project and up to two child views per built-in application, independently of the live Desks profile. |
 | **Profile** | A named, reusable personal workbench definition listed under an application in the Reactor. |
 | **Shape** | An item of functionality or data with shared identity and semantics for people and agents. Its canon describes its form. |
 | **Desk snapshot** | A read-only description of the active desk's shapes, their origins, current states, typed ports and connections. |

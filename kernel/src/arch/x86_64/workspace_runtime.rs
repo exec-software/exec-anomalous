@@ -43,6 +43,9 @@ mod workspace_mailbox;
 #[cfg(feature = "workspace_gpu_queue")]
 #[path = "workspace_queue.rs"]
 mod workspace_queue;
+#[cfg(feature = "workspace_display_probe")]
+#[path = "workspace_views.rs"]
+mod workspace_views;
 
 const page: u64 = 4096;
 const image_address: u64 = 0x0000_6000_0000_1000;
@@ -89,6 +92,8 @@ struct runtime {
     canvas: workspace_canvas::canvas,
     #[cfg(feature = "workspace_display_probe")]
     desks: workspace_desks::desks,
+    #[cfg(feature = "workspace_display_probe")]
+    views: workspace_views::views,
     frames: u64,
     progress_tick: u64,
     controlled_fault: u64,
@@ -100,6 +105,7 @@ struct runtime {
 struct preferences {
     canvas: u32,
     desks: Option<workspace_desks::profile>,
+    views: workspace_views::profile,
 }
 
 pub(super) fn run(framebuffer: framebuffer_info, timing: [u64; 2]) -> ! {
@@ -295,11 +301,14 @@ fn run_owned(
     let seed = profile.get_or_insert_with(|| preferences {
         canvas: canvas_seed(),
         desks: desks_seed(),
+        views: views_seed().unwrap_or_default(),
     });
     #[cfg(feature = "workspace_display_probe")]
     let canvas = workspace_canvas::canvas::from_seed(seed.canvas);
     #[cfg(feature = "workspace_display_probe")]
     let desks = workspace_desks::desks::from_seed(seed.desks);
+    #[cfg(feature = "workspace_display_probe")]
+    let views = workspace_views::views::from_seed(seed.views);
     #[cfg(feature = "workspace_display_probe")]
     {
         if let Some(pair) = desks.applied {
@@ -310,6 +319,18 @@ fn run_owned(
             unsafe {
                 ptr::copy_nonoverlapping(bytes.as_ptr(), mailbox.base as *mut u8, bytes.len());
             }
+        }
+        const _: () =
+            assert!(workspace_desks::seed_size + workspace_views::seed_size <= page as usize);
+        let bytes = views.applied.encode();
+        // SAFETY: Views always follows the reserved Desks range, even if it
+        // was empty. Both records fit the exclusively owned launch page.
+        unsafe {
+            ptr::copy_nonoverlapping(
+                bytes.as_ptr(),
+                (mailbox.base as *mut u8).add(workspace_desks::seed_size),
+                bytes.len(),
+            );
         }
         // The development service starts with six SysV integer arguments.
         // This observation neither identifies the owner of the boot surface
@@ -440,6 +461,8 @@ fn run_owned(
         canvas,
         #[cfg(feature = "workspace_display_probe")]
         desks,
+        #[cfg(feature = "workspace_display_probe")]
+        views,
         frames: 0,
         progress_tick: 0,
         controlled_fault: image_address + fault_offset,
@@ -564,6 +587,7 @@ fn run_owned(
         *profile = Some(preferences {
             canvas: state.canvas.applied,
             desks: state.desks.applied,
+            views: state.views.applied,
         });
     }
     Ok((reason, frames))
@@ -734,6 +758,21 @@ fn desks_seed() -> Option<workspace_desks::profile> {
 }
 
 #[cfg(feature = "workspace_display_probe")]
+fn views_seed() -> Option<workspace_views::profile> {
+    use super::fw_cfg::{firmware_ports, hardware_ports, select_file};
+    let mut ports = hardware_ports;
+    let mut bytes = [0; workspace_views::seed_size];
+    select_file(
+        &mut ports,
+        bytes.len() as u64,
+        b"opt/anomalous/uniscreen-views",
+    )
+    .ok()?;
+    ports.read_bytes(&mut bytes);
+    workspace_views::profile::decode(&bytes)
+}
+
+#[cfg(feature = "workspace_display_probe")]
 fn canvas_seed() -> u32 {
     use super::fw_cfg::{firmware_ports, hardware_ports, select_file};
     // Once per boot on the sole BSP with IF clear, before service publication.
@@ -875,15 +914,15 @@ fn handle_call(state: &mut runtime) -> Result<bool, &'static str> {
         let stage = state.stage.as_mut().ok_or("workspace_stage_missing")?;
         let rejection = match patch.version() {
             #[cfg(feature = "workspace_display_probe")]
-            3 | 4 => {
+            3..=5 => {
                 let started = stage.rows_staged() != 0;
                 #[cfg(feature = "workspace_gpu_queue")]
                 let started = started || state.queue.as_ref().is_some_and(|link| link.assembling());
                 let bytes = &state.scratch[..size as usize];
-                let staged = if patch.version() == 3 {
-                    state.canvas.stage(bytes, started)
-                } else {
-                    state.desks.stage(bytes, started)
+                let staged = match patch.version() {
+                    3 => state.canvas.stage(bytes, started),
+                    4 => state.desks.stage(bytes, started),
+                    _ => state.views.stage(bytes, started),
                 };
                 (!staged).then_some(rite_status::bad_payload)
             }
@@ -982,6 +1021,13 @@ fn handle_call(state: &mut runtime) -> Result<bool, &'static str> {
                     let _ = writeln!(
                         serial,
                         r#"{{"schema":1,"event":"workspace.desks_applied","level":"info","sequence":{sequence},"desks":[{a},{b},{c},{d}]}}"#
+                    );
+                }
+                #[cfg(feature = "workspace_display_probe")]
+                if let Some(views) = state.views.presented() {
+                    let _ = writeln!(
+                        serial,
+                        r#"{{"schema":1,"event":"workspace.views_applied","level":"info","sequence":{sequence},"views":{views}}}"#
                     );
                 }
                 state.stage = Some(

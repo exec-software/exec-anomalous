@@ -3823,6 +3823,9 @@ mod workspace_mailbox;
 #[cfg(test)]
 mod workspace_queue;
 
+#[cfg(test)]
+mod workspace_views;
+
 #[cfg(all(
     feature = "interrupt_test",
     not(feature = "supervised_renderer_test"),

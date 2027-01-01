@@ -19,6 +19,7 @@ const imports: &[&str] = &[
     "exec_anomalous_vessel_workspace_radial",
     "exec_anomalous_vessel_workspace_rect",
     "exec_anomalous_vessel_workspace_round",
+    "exec_anomalous_vessel_workspace_views_profile",
     "exec_anomalous_vessel_workspace_vignette",
     "nyrt_abi_version",
     "nyrt_context_begin",
@@ -108,7 +109,7 @@ pub(super) fn compile(
             0,
             120,
         )?;
-        ny_vessel_artifact::check_object_imports(root, &renamed, sdma_imports)?;
+        ny_vessel_artifact::check_object_imports(root, &renamed, &scalar_imports(sdma_imports))?;
         inputs.push(("ANOMALOUS_UNISCREEN_SDMA_OBJECT", renamed.into_os_string()));
     }
     inputs.push((
@@ -131,7 +132,8 @@ fn compile_object(
     let object = output.join("guest.o");
     let direct = output.join("guest.direct.o");
     let ir = output.join("guest.ll");
-    for path in [&nil, &direct, &ir, &object] {
+    let scalar = output.join("guest.scalar.ll");
+    for path in [&nil, &direct, &ir, &scalar, &object] {
         remove_optional_file(path)?;
     }
     let mut arguments = vec![
@@ -174,6 +176,9 @@ fn compile_object(
     // unexpected import from the pinned assembler. The workspace maps at
     // a high address and saves no SIMD state, even during transitions.
     ny_vessel_artifact::check_object_imports(root, &direct, expected)?;
+    let source = fs::read_to_string(&ir).map_err(|e| format!("read {}: {e}", ir.display()))?;
+    let specialized = freestanding_profile(&source, ny_vessel_artifact::pinned_runtime.1)?;
+    fs::write(&scalar, specialized).map_err(|e| format!("write {}: {e}", scalar.display()))?;
     ny_vessel_artifact::run_stage(
         root,
         Path::new("clang-18"),
@@ -183,6 +188,10 @@ fn compile_object(
             "-x".into(),
             "ir".into(),
             "-Oz".into(),
+            // Keep slot dispatch scalar. LLVM would otherwise materialize a
+            // relocated table of writable pointers in read-only image data.
+            "-mllvm".into(),
+            "-switch-to-lookup=false".into(),
             "-c".into(),
             "-ffreestanding".into(),
             // The final service is fixed at a high address, but its text,
@@ -196,7 +205,7 @@ fn compile_object(
             "-mgeneral-regs-only".into(),
             "-o".into(),
             object.as_os_str().into(),
-            ir.into_os_string(),
+            scalar.into_os_string(),
         ],
         output,
         "optimize",
@@ -209,8 +218,36 @@ fn compile_object(
             output.join("optimize.stderr").display()
         )
     })?;
-    ny_vessel_artifact::check_object_imports(root, &object, expected)?;
+    ny_vessel_artifact::check_object_imports(root, &object, &scalar_imports(expected))?;
     Ok(object)
+}
+
+fn scalar_imports<'a>(expected: &[&'a str]) -> Vec<&'a str> {
+    expected
+        .iter()
+        .copied()
+        .filter(|name| *name != "nyrt_profile_site")
+        .collect()
+}
+
+// checked_sdk has already verified the archive. Its profiling hook is
+// just endbr64 + ret. Tell LLVM that fact only for this reviewed archive
+// and declaration. Preserve the direct object and original IR for audit.
+fn freestanding_profile(ir: &str, digest: &str) -> Result<String, String> {
+    const reviewed: &str = "e9cfa0dfab9009bf23ec76369be2dc43af43dd1cbf0cbc76aac37bbea4a34a51";
+    const declaration: &str = "declare void @nyrt_profile_site(ptr, ptr, i64)";
+    if digest != reviewed || ir.lines().filter(|line| *line == declaration).count() != 1 {
+        return Err("review Uniscreen profiling hook before specializing this runtime".into());
+    }
+    let mut output = String::with_capacity(ir.len() + 48);
+    for line in ir.lines() {
+        output.push_str(line);
+        if line == declaration {
+            output.push_str(" nounwind willreturn memory(none)");
+        }
+        output.push('\n');
+    }
+    Ok(output)
 }
 
 pub(super) fn check_linked(
@@ -290,6 +327,21 @@ fn check_symbols(listing: &str, text: std::ops::Range<u64>, queued: bool) -> Res
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn profile_hint_is_limited_to_the_verified_freestanding_hook() {
+        let digest = ny_vessel_artifact::pinned_runtime.1;
+        let hook = "declare void @nyrt_profile_site(ptr, ptr, i64)";
+        let caller = "call void @nyrt_profile_site(ptr @0, ptr @1, i64 7)";
+        let source = format!("{caller}\n; {hook}\n{hook}\n");
+        assert_eq!(
+            freestanding_profile(&source, digest).unwrap(),
+            format!("{caller}\n; {hook}\n{hook} nounwind willreturn memory(none)\n")
+        );
+        assert!(freestanding_profile(&source, "another archive").is_err());
+        assert!(freestanding_profile(&source.replace("i64)", "i32)"), digest).is_err());
+        assert!(freestanding_profile(&format!("{source}{hook}"), digest).is_err());
+    }
 
     #[test]
     fn guest_rejects_simd_stack_copies() {

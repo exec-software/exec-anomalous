@@ -14,7 +14,7 @@ fn rectangle_valid(bounds: u64) -> bool {
     x >= 8 && y >= 56 && width >= 235 && height >= 230 && x + width <= 1016 && y + height <= 712
 }
 
-fn desk_valid(left: u64, right: u64) -> bool {
+pub(super) fn desk_valid(left: u64, right: u64) -> bool {
     if left >> 58 != 0 || right >> 40 != 0 || !rectangle_valid(left) || !rectangle_valid(right) {
         return false;
     }
