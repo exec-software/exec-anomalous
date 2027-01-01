@@ -676,7 +676,7 @@ not a fallback.
   permits repeated live deliveries to one ROT13 task. Validate and
   report each read and write before reusing its observation slots.
   Keep cumulative counts and check the final read on EOF.
-  [ADR 0400](../../docs/adr/0400-relaunch-after-windows-stream-eof.md)
+  [ADR 0403](../../docs/adr/0403-relaunch-after-windows-stream-eof.md)
   allows one fresh selection after a successful stream and verified
   release. A late refusal prevents relaunch. Start the replacement
   with its own channel, input sequence, buffer and read capacity.

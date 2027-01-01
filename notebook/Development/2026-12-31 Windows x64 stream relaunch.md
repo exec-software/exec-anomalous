@@ -13,7 +13,7 @@ Its output was `Uryyb, Al!NOP`. It read EOF at capacity one and exited
 free frames on the 96 MiB guest before asking for a second program.
 GetKey then echoed `Z` and exited 122 in that boot.
 
-[Run both examples](../../docs/djinn.md#launch-another-program-after-stream-eof) · [ADR 0400](../../docs/adr/0400-relaunch-after-windows-stream-eof.md)
+[Run both examples](../../docs/djinn.md#launch-another-program-after-stream-eof) · [ADR 0403](../../docs/adr/0403-relaunch-after-windows-stream-eof.md)
 
 ## Separate application lifetimes
 

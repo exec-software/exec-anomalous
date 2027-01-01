@@ -35,6 +35,9 @@ mod display_pci;
 #[cfg(feature = "workspace_display_probe")]
 #[path = "workspace_canvas.rs"]
 mod workspace_canvas;
+#[cfg(feature = "workspace_display_probe")]
+#[path = "workspace_desks.rs"]
+mod workspace_desks;
 #[path = "workspace_mailbox.rs"]
 mod workspace_mailbox;
 #[cfg(feature = "workspace_gpu_queue")]
@@ -84,11 +87,19 @@ struct runtime {
     queue: Option<workspace_queue::queue<'static>>,
     #[cfg(feature = "workspace_display_probe")]
     canvas: workspace_canvas::canvas,
+    #[cfg(feature = "workspace_display_probe")]
+    desks: workspace_desks::desks,
     frames: u64,
     progress_tick: u64,
     controlled_fault: u64,
     stopped: Option<&'static str>,
     prefer_pointer: bool,
+}
+
+#[cfg(feature = "workspace_display_probe")]
+struct preferences {
+    canvas: u32,
+    desks: Option<workspace_desks::profile>,
 }
 
 pub(super) fn run(framebuffer: framebuffer_info, timing: [u64; 2]) -> ! {
@@ -156,7 +167,7 @@ fn run_owned(
     allocator: &mut frame_allocator<'_>,
     framebuffer: framebuffer_info,
     _timing: [u64; 2],
-    #[cfg(feature = "workspace_display_probe")] profile: &mut Option<u32>,
+    #[cfg(feature = "workspace_display_probe")] profile: &mut Option<preferences>,
 ) -> Result<(&'static str, u64), &'static str> {
     let initial = allocator.accounting();
     let kernel_cr3 = paging::read_cr3();
@@ -281,9 +292,25 @@ fn run_owned(
     #[cfg(feature = "workspace_gpu_queue")]
     let queue;
     #[cfg(feature = "workspace_display_probe")]
-    let canvas = workspace_canvas::canvas::from_seed(profile.unwrap_or_else(canvas_seed));
+    let seed = profile.get_or_insert_with(|| preferences {
+        canvas: canvas_seed(),
+        desks: desks_seed(),
+    });
+    #[cfg(feature = "workspace_display_probe")]
+    let canvas = workspace_canvas::canvas::from_seed(seed.canvas);
+    #[cfg(feature = "workspace_display_probe")]
+    let desks = workspace_desks::desks::from_seed(seed.desks);
     #[cfg(feature = "workspace_display_probe")]
     {
+        if let Some(pair) = desks.applied {
+            let bytes = pair.encode();
+            // SAFETY: The first, zeroed mailbox page belongs exclusively to
+            // this launch. The 36-byte seed fits before private data at +page.
+            // The bridge takes its copy before the first rite reuses the page.
+            unsafe {
+                ptr::copy_nonoverlapping(bytes.as_ptr(), mailbox.base as *mut u8, bytes.len());
+            }
+        }
         // The development service starts with six SysV integer arguments.
         // This observation neither identifies the owner of the boot surface
         // nor changes its rights. The service has no PCI or I/O permission.
@@ -411,6 +438,8 @@ fn run_owned(
         queue,
         #[cfg(feature = "workspace_display_probe")]
         canvas,
+        #[cfg(feature = "workspace_display_probe")]
+        desks,
         frames: 0,
         progress_tick: 0,
         controlled_fault: image_address + fault_offset,
@@ -532,7 +561,10 @@ fn run_owned(
     // Only carry the last verified display preference across service lifetimes.
     #[cfg(feature = "workspace_display_probe")]
     {
-        *profile = Some(state.canvas.applied);
+        *profile = Some(preferences {
+            canvas: state.canvas.applied,
+            desks: state.desks.applied,
+        });
     }
     Ok((reason, frames))
 }
@@ -687,6 +719,21 @@ unsafe extern "C" fn x86_64_workspace_rite_dispatch(
 }
 
 #[cfg(feature = "workspace_display_probe")]
+fn desks_seed() -> Option<workspace_desks::profile> {
+    use super::fw_cfg::{firmware_ports, hardware_ports, select_file};
+    let mut ports = hardware_ports;
+    let mut bytes = [0; workspace_desks::seed_size];
+    select_file(
+        &mut ports,
+        bytes.len() as u64,
+        b"opt/anomalous/uniscreen-desks",
+    )
+    .ok()?;
+    ports.read_bytes(&mut bytes);
+    workspace_desks::profile::decode(&bytes)
+}
+
+#[cfg(feature = "workspace_display_probe")]
 fn canvas_seed() -> u32 {
     use super::fw_cfg::{firmware_ports, hardware_ports, select_file};
     // Once per boot on the sole BSP with IF clear, before service publication.
@@ -828,12 +875,17 @@ fn handle_call(state: &mut runtime) -> Result<bool, &'static str> {
         let stage = state.stage.as_mut().ok_or("workspace_stage_missing")?;
         let rejection = match patch.version() {
             #[cfg(feature = "workspace_display_probe")]
-            3 => {
+            3 | 4 => {
                 let started = stage.rows_staged() != 0;
                 #[cfg(feature = "workspace_gpu_queue")]
                 let started = started || state.queue.as_ref().is_some_and(|link| link.assembling());
-                (!state.canvas.stage(&state.scratch[..size as usize], started))
-                    .then_some(rite_status::bad_payload)
+                let bytes = &state.scratch[..size as usize];
+                let staged = if patch.version() == 3 {
+                    state.canvas.stage(bytes, started)
+                } else {
+                    state.desks.stage(bytes, started)
+                };
+                (!staged).then_some(rite_status::bad_payload)
             }
             #[cfg(feature = "workspace_gpu_queue")]
             2 => {
@@ -923,6 +975,13 @@ fn handle_call(state: &mut runtime) -> Result<bool, &'static str> {
                     let _ = writeln!(
                         serial,
                         r#"{{"schema":1,"event":"workspace.canvas_applied","level":"info","sequence":{sequence},"profile":{profile}}}"#
+                    );
+                }
+                #[cfg(feature = "workspace_display_probe")]
+                if let Some([a, b, c, d]) = state.desks.presented() {
+                    let _ = writeln!(
+                        serial,
+                        r#"{{"schema":1,"event":"workspace.desks_applied","level":"info","sequence":{sequence},"desks":[{a},{b},{c},{d}]}}"#
                     );
                 }
                 state.stage = Some(

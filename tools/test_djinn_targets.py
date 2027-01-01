@@ -278,6 +278,22 @@ class target_tests(unittest.TestCase):
         self.assertEqual(commands[-1][-2:], ("-p", "test_virtualbox_proof.py"))
         self.assertTrue((self.root / "target").is_dir())
         self.assertIn(("target/workspace-mailbox-copy-tests",), commands)
+        self.assertIn(("target/workspace-uniscreen-canvas-tests",), commands)
+        self.assertIn(("target/workspace-uniscreen-desks-tests",), commands)
+        self.assertIn(
+            (
+                "python3",
+                "-B",
+                "-m",
+                "unittest",
+                "discover",
+                "-s",
+                "scripts",
+                "-p",
+                "test_uniscreen_*.py",
+            ),
+            commands,
+        )
         self.assertIn(
             (
                 "cargo",

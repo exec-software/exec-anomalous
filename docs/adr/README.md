@@ -392,7 +392,10 @@ Anomalous. [ADR 0000](0000-adr-process.md) defines the process and statuses.
 - [0388 — Remember the applied Uniscreen Canvas](0388-remember-the-applied-uniscreen-canvas.md) — Retain one verified desktop choice across service relaunches and optionally across QEMU boots.
 - [0389 — Check live desktop boot records before replay](0389-check-live-desktop-boot-records-before-replay.md) — Check live network reports and preserve the separate Ny archive replay path.
 - [0399 — Pass explicit inputs to Darwin main](0399-pass-explicit-inputs-to-darwin-main.md) — Construct argument and environment vectors for a returning C client and verify its launch file on replay.
-- [0400 — Relaunch after Windows stream EOF](0400-relaunch-after-windows-stream-eof.md) — Retire the stream and accept one fresh selection after a checked release.
+- [0400 — Restore both Uniscreen desks after presentation](0400-restore-two-uniscreen-desks.md) — Restore committed card, instrument and split choices as one validated pair.
+- [0401 — Browse applications on Uniscreen](0401-browse-applications-on-uniscreen.md) — Browse shipped layouts, session choices and tools by application in Reactor.
+- [0402 — Separate Reactor navigation from placement](0402-separate-reactor-navigation-from-placement.md) — Browse applications and live desks, recall named session views and use each widget's outline for drawing and input.
+- [0403 — Relaunch after Windows stream EOF](0403-relaunch-after-windows-stream-eof.md) — Retire the stream and accept one fresh selection after a checked release.
 
 ### Decision numbers in earlier branches
 
@@ -458,5 +461,5 @@ The Darwin C process input record used 0389 on its review branch. It is
 0399 here to keep the desktop replay record and the intervening platform
 records distinct.
 
-The Windows stream relaunch record moved from 0384 on its review branch
-to 0400 here to keep the settings slot decision at 0384.
+The Windows stream relaunch record used 0384 and then 0400 on the review
+branch. It is 0403 here to preserve the settings and Uniscreen records.

@@ -1,4 +1,4 @@
-# ADR 0400 — Relaunch after Windows stream EOF
+# ADR 0403 — Relaunch after Windows stream EOF
 
 - Status — Accepted for the optional x86-64 Ny vessel test
 - Date — 2026-12-31

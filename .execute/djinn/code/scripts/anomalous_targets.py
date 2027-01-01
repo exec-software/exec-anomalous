@@ -737,18 +737,20 @@ def _host_tests(work: _workspace):
     )
     work.tests("anomalous-workspace-service", None, "native_remote", library=True)
     (work.root / "target").mkdir(exist_ok=True)
-    work.command(
-        "rustc",
-        "--edition",
-        "2024",
-        "--test",
-        "-D",
-        "warnings",
-        "vessels/workspace-service/src/mailbox_copy.rs",
-        "-o",
-        "target/workspace-mailbox-copy-tests",
-    )
-    work.command("target/workspace-mailbox-copy-tests")
+    for source in ("mailbox_copy", "uniscreen_canvas", "uniscreen_desks"):
+        binary = f"target/workspace-{source.replace('_', '-')}-tests"
+        work.command(
+            "rustc",
+            "--edition",
+            "2024",
+            "--test",
+            "-D",
+            "warnings",
+            f"vessels/workspace-service/src/{source}.rs",
+            "-o",
+            binary,
+        )
+        work.command(binary)
     work.tests("anomalous-desktop-transport", None, "service_adapter")
     work.tests("anomalous-session")
     work.tests("anomalous-session-router")
@@ -940,7 +942,7 @@ def _check(work: _workspace) -> int:
     # Needs the optional Ny runtime; skips explicitly when it is absent.
     work.command("python3", "-B", "tools/darwin/test_veil_policy.py")
     work.command("bash", "-n", "scripts/run-virtualbox.sh")
-    for pattern in ("test_antimatter*.py", "test_virtualbox_proof.py"):
+    for pattern in ("test_antimatter*.py", "test_uniscreen_*.py", "test_virtualbox_proof.py"):
         work.command("python3", "-B", "-m", "unittest", "discover", "-s", "scripts", "-p", pattern)
     import anomalous_components
 

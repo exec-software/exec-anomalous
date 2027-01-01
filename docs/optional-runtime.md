@@ -458,6 +458,45 @@ have it, install it in `runtime/` and run the verifier above. After
 `./setup.sh`, you can boot the [Rust workspace demo](../readme.md#boot-in-qemu)
 without this SDK.
 
+### Reactor toolbox
+
+Open [Reactor](adr/0402-separate-reactor-navigation-from-placement.md)
+with **R** or its UNIBAR icon. Both apps start folded, with focus on
+the app matching your current tab. **Desks** starts open. Click a
+heading or press **Enter** to toggle it. **Right** expands a branch
+and **Left** folds it. Use **Up**, **Down** or **Tab** to move between
+rows. Type to search across branches. **Esc** clears a search before
+closing the panel.
+
+On the Workspace tab, open **Applications → Input** and choose
+**Default view**. Pointer and Keyboard now occupy Workspace. Choose
+**Desks → Input** to visit the separate Input tab. Switch back to
+Workspace to continue with the pair you placed there.
+
+| To try | Gesture |
+| --- | --- |
+| Place an app | Drag the app name or **Default view** ten pixels to reveal the free desk, including the area behind Reactor. Release to place the previewed pair. **Esc** cancels the drag. |
+| Reset the layout | Choose **Default view** to restore the app's original free cards on the active tab. |
+| Try a split | Choose **Split across** in Workspace or **Split down** in Input. |
+| Combine tools | Drag a tool onto a free card. Click a tool to use the target at the foot of Reactor. Click the target to change it. |
+| Name a layout | Expand either app and choose **Save current view**. Type a name and press **Enter**. The new row stays selected. |
+| Recall or replace a view | Choose its name under **Custom views** or search for it. **Enter** applies it. **Ctrl+Enter** or the pencil opens **Replace view**. **Esc** cancels the edit. |
+| Open a surface | Choose Wiring, Activity or Canvas under **Surfaces**. These top-level links stay visible when **Desks** folds. Expanding an app temporarily hides them to make room for its views and tools. |
+
+**Ctrl+Z** and **Ctrl+Y** undo and redo one desk edit. Browsing, saving
+a name and reapplying an identical free layout preserve a pending redo.
+Pointer has two clipped corners. Drag through the exposed upper-right
+or lower-left triangle to reach the surface behind it. Its lower-right
+grip still resizes the card.
+
+The guest keeps **two named views per app** until you return to the
+shell. Use up to 20 letters A–Z, digits and spaces. Names within an
+app must be distinct regardless of case. To try it, save a wider card
+as `nova`, restore **Default view**, then search for `nova` and press
+**Enter**. [Desks](#remember-desk-layouts) can restore the resulting
+arrangement on relaunch. The names and unused views expire with the
+session. Existing two-desk records still work.
+
 ### Built-in canvas shader
 
 The booted desktop renders [Ember tide](adr/0374-render-ember-tide-on-uniscreen.md)
@@ -474,7 +513,7 @@ uses instruction-relative addressing within the existing fixed workspace.
 Both desks share the theme, backdrop, motion, Ember tide colour and
 phase. **Q** returns to the shell. Type `desktop` to start another
 service with the last [verified Canvas](adr/0388-remember-the-applied-uniscreen-canvas.md).
-Other desk state starts fresh. A moving background resumes from the
+Both desk arrangements also survive a relaunch. A moving background resumes from the
 last explicit edit. Preview, Cancel and idle animation never save a frame.
 
 To keep this preference across QEMU boots, use a trusted x86-64 Linux
@@ -503,6 +542,35 @@ queue image built above. Append a Radeon queue-host executable to
 python3 -I -B -m unittest discover -s scripts -p test_uniscreen_canvas.py
 python3 -I -B scripts/uniscreen-queue.py canvas-check
 ```
+
+### Remember desk layouts
+
+Resize a free card with its lower-right grip or **Shift+Arrow**. Press
+**Tab** and change the other desk. Return to the shell with **Q** and
+type `desktop`. Workspace opens first. Both desks retain their card
+bounds, instruments and arrangement. **H** can bring back a held split
+with its divider where you left it. Undo history and shortcuts start fresh.
+
+To restore both desks across QEMU boots, build the queue image above and
+choose a dedicated file for the [pair](adr/0400-restore-two-uniscreen-desks.md).
+Use either profile by itself or both together.
+
+```sh
+state="${XDG_STATE_HOME:-$HOME/.local/state}/anomalous"
+python3 -I -B scripts/uniscreen-queue.py run --desks-profile "$state/Desks" --canvas-profile "$state/Canvas"
+```
+
+Close the QEMU window normally. The launcher saves both desks in one
+private 36-byte file only after a verified edit. Tab, an interrupted
+drag and an idle restart leave the file untouched. A malformed profile
+falls back to defaults and the launcher refuses to overwrite it. Use a
+different file if another session is editing that layout.
+
+Run `python3 -I -B scripts/uniscreen-queue.py desks-check` for a headless
+round trip with temporary files. Append the queue host and its usual
+renderer flags to stop the GPU on release and verify CPU replay. The
+linked host accepts the same four unsigned decimal words, separated by
+commas, in `ANOMALOUS_RADEON_DESKS`.
 
 ## Hosted Radeon renderer
 
