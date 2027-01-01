@@ -36,6 +36,7 @@ apic_routing = ["platform_probe"]
 timebase = ["platform_probe"]
 # ADR 0405. Opt-in QEMU calendar observation only.
 rtc_test = ["platform_probe"]
+radeon_owner_test = ["platform_probe"]
 scheduler_test = ["smoke_test"]
 dispatcher_test = ["scheduler_test"]
 owned_dispatcher_test = ["dispatcher_test"]

@@ -393,6 +393,8 @@ pub fn report(serial: &mut impl Write) {
         super::clock::report_calibration(serial);
         #[cfg(feature = "rtc_test")]
         super::rtc::report(serial);
+        #[cfg(all(feature = "radeon_owner_test", target_os = "none"))]
+        pci::aperture::report(serial);
     });
     #[cfg(feature = "apic_routing")]
     match apic::exercise() {

@@ -45,15 +45,29 @@ tests, images and static analysis. It does not boot the Ny guest.
 - **Boot.** Threshold, the project's own x86-64 boot loader, brings a BIOS disk
   image up into the kernel. No GRUB.
 - **Device discovery.** On QEMU q35, `make platform-probe-smoke` checks
-  ACPI and PCI discovery, [HPET capabilities](docs/adr/0398-read-hpet-capabilities-before-calibration.md),
-  Virtio device types and AHCI port links. Its
-  [read-only controller probe](docs/adr/0397-probe-storage-and-virtio-without-activation.md)
-  leaves disk commands and DMA queues inactive.
-- **DMA recovery.** On a separate, diskless QEMU controller,
-  `make dma-recovery-smoke` runs the [FIS receive-engine proof](docs/adr/0400-fence-dma-ownership-through-ahci-recovery.md).
-  One frame stays bound across a missing stop confirmation. The kernel
-  checks detachment, scrubs the page and restores the frame count.
-  There is no disk I/O or IOMMU isolation in this experiment.
+  ACPI and PCI topology, [HPET capabilities](docs/adr/0398-read-hpet-capabilities-before-calibration.md),
+  and [Virtio descriptions and AHCI links](docs/adr/0397-probe-storage-and-virtio-without-activation.md).
+  The [PCIe probe](docs/adr/0402-read-pcie-resources-without-resizing.md)
+  cross-checks memory-mapped configuration space (ECAM) and MSI-X table
+  bounds. Resizable BAR decoding has host tests only. The probe neither
+  resizes a BAR nor programs interrupt vectors.
+- **AHCI reads and DMA recovery.** `make dma-recovery-smoke` uses a second
+  emulated ICH9 controller. It tests [receive-engine recovery](docs/adr/0400-fence-dma-ownership-through-ahci-recovery.md)
+  on an empty port, then [identifies a disposable disk and verifies one
+  512-byte sector](docs/adr/0401-verify-one-ahci-sector-on-a-disposable-disk.md)
+  in a separate boot. A lost read result keeps the DMA page bound until
+  the VM exits. The diagnostic issues no disk writes.
+- **Interrupts and clocks.** In separate q35 images,
+  `make apic-routing-smoke` [routes PIT ticks through the I/O APIC](docs/adr/0403-verify-the-pit-route-before-retiring-the-pic.md)
+  and verifies that PIC delivery resumes. `make timebase-smoke`
+  [measures the TSC against an idle HPET](docs/adr/0404-measure-tsc-against-an-idle-q35-hpet.md)
+  and restores the counter. `make rtc-smoke` checks
+  [stable calendar reads](docs/adr/0405-read-a-stable-q35-rtc-without-changing-time.md)
+  without setting system time. Ordinary boots keep the PIT and PIC.
+- **Radeon Resizable BAR.** With the matching NIL SDK,
+  `make radeon-owner-smoke` links the [Ny driver and PCI resource owner](docs/adr/0406-hold-radeon-apertures-through-recovery.md)
+  in a dedicated q35 image. A simulated device exercises commit, rollback
+  and quarantine. Physical resize and native scanout remain unqualified.
 - **Memory and execution.** Physical-memory ownership, page-table
   construction, ring-3 execution, interrupt delivery, preemption, fault
   containment, and supervised replacement of a running component.
@@ -102,7 +116,10 @@ exactly like one that works:
   bond, purpose and actor for one inspected image. The normal image excludes
   this fixture. Authenticating an installed package and a person's decisions,
   then issuing and revoking those grants in the normal launcher, remains open.
-- **Hardware.** Development and validation target QEMU and VirtualBox.
+- **Hardware.** The [driver inventory](notebook/Development/2026-12-30%20Driver%20Inventory.md)
+  records the scope of the QEMU q35 diagnostics. Other boot tests also
+  target VirtualBox. Physical hardware, IOMMU confinement, general block
+  I/O and persistent interrupt routing remain unqualified.
 
 ## Build and boot
 

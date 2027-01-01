@@ -64,6 +64,7 @@ mod owned_workspace;
 mod owned_workspace_cpu;
 mod pcie_smoke;
 mod program_manifest;
+mod radeon_owner_smoke;
 mod rtc_smoke;
 mod shared_veil_smoke;
 mod source_execute_artifact;
@@ -3436,6 +3437,10 @@ fn run() -> Result<(), String> {
             let image = build_image(&["interrupt_test"])?;
             run_qemu_interrupt_smoke(&image)
         }
+        Some("radeon-owner-smoke") => {
+            reject_extra_arguments(arguments)?;
+            radeon_owner_smoke::run()
+        }
         Some("rtc-smoke") => {
             reject_extra_arguments(arguments)?;
             build_and_inspect_normal_image()?;
@@ -3796,6 +3801,11 @@ fn build_image_for_service(
     } else {
         build_kernel(&root, kernel_features)?;
     }
+    let radeon_policy = if kernel_features == ["radeon_owner_test"] {
+        Some(radeon_owner_smoke::package(&root, &build)?)
+    } else {
+        None
+    };
     let kernel_elf = link_kernel(
         &root,
         &build,
@@ -3913,8 +3923,10 @@ fn build_image_for_service(
                 ny_vessel_payload
                     .as_ref()
                     .map(|artifact| artifact.object.as_path())
-            }),
-        service == workspace_dev::service::uniscreen
+            })
+            .or(radeon_policy.as_deref()),
+        radeon_policy.is_some()
+            || service == workspace_dev::service::uniscreen
             || native_editor_workspace::selected(kernel_features)
             || shared_veil_smoke::selected(kernel_features)
             || linux_tls_smoke::selected(kernel_features)
@@ -6991,6 +7003,7 @@ fn inspect_normal_feature_exclusion(
     owned_workspace_cpu::verify_absent(&symbol_listing, &bytes)?;
     dispatcher_smoke::verify_absent(&symbol_listing, &bytes)?;
     dma_recovery_smoke::verify_absent(&symbol_listing, &bytes)?;
+    radeon_owner_smoke::verify_absent(&symbol_listing, &bytes)?;
     owned_dispatcher_smoke::verify_absent(&symbol_listing, &bytes)?;
     owned_multi_region_smoke::verify_absent(&symbol_listing, &bytes)?;
     owned_source_smoke::verify_absent(&symbol_listing, &bytes)?;
@@ -16947,6 +16960,7 @@ Usage:\n\
   cargo xtask verify-memory-transcript LOG KERNEL_ELF [SECOND_LOG] verify captured memory proof; optional 96M then 320M pair\n\
   cargo xtask memory-smoke prove bounded memory ownership at two RAM sizes\n\
   cargo xtask interrupt-smoke prove bounded IRQ, time, input, and loss delivery\n\
+  cargo xtask radeon-owner-smoke link the Ny resize policy and verify simulated recovery in q35\n\
   cargo xtask rtc-smoke verify fixed q35 calendar samples and refused access\n\
   cargo xtask timebase-smoke observe a temporary HPET calibration with PIT delivery\n\
   cargo xtask apic-routing-smoke verify the q35 PIT transfer and PIC restoration\n\

@@ -1,26 +1,84 @@
 # Driver inventory
 
-## DMA and controller recovery on 2027-01-01
+## QEMU q35 diagnostics on 2027-01-01
 
-[ADR 0400](../../docs/adr/0400-fence-dma-ownership-through-ahci-recovery.md)
-adds a separate q35 feature and `make dma-recovery-smoke`. The test uses a
-second ICH9 on slot 5 with no drives. The receive engine runs against one
-page. Release fails both while running and after a stop request with the
-confirmation withheld. A second observation proves the stop and buffer
-detachment before the scrub and ledger return. The control boots exercise
-an occupied port, missing controller, missing PAT and missing host opt-in.
-Only host models inject stuck or disappearing hardware.
+The following boot targets passed on the emulated x86-64 platform. Each
+target builds a separate image. The DMA, routing, calibration and RTC
+operations also require an exact host permit. Omitting the permit must
+produce a refusal. These checks run on the bootstrap processor and grant
+no application control over a device.
 
-The boot controller stays outside that grant. No AHCI commands or Virtio
-queues have been qualified. A future command-engine proof must own command
-lists, tables and data pages together, distinguish completion from a lost
-outcome and demonstrate bounded recovery on a disposable device. Physical
-DMA still requires a confinement and platform qualification decision.
+### PCIe discovery
 
-## Handoff on 2026-12-31
+`make platform-probe-smoke` passed five configurations. The kernel
+[checks ECAM](../../docs/adr/0402-read-pcie-resources-without-resizing.md)
+against ACPI MCFG, the q35 host bridge and its enabled PCIEXBAR. Two
+matching reads must agree with the conventional PCI scan. The E1000e
+reported two extended capability headers and five MSI-X vectors. The
+probe checks both the table and pending bit array against measured BARs.
+It refuses an unmeasured display table and declines ECAM when PAT is
+absent. It never programs vectors. Resizable BAR decoding and malformed
+capabilities have host tests. None of these boots exposed a Resizable BAR
+or exercised a resize.
 
-The q35 boot diagnostic now checks these results independently of a
-successful exit. See [0397](../../docs/adr/0397-probe-storage-and-virtio-without-activation.md)
+### Radeon BAR0
+
+The [kernel owner proof](../../docs/adr/0406-hold-radeon-apertures-through-recovery.md)
+links the scalar Vesper Ny transaction to a PCI reservation ledger.
+`make radeon-owner-smoke` uses a simulated 8060S and bridge on q35.
+The configuration, device guards and acknowledgements come from a fixture.
+A held claim keeps both the original and proposed extents unavailable until
+a matching final receipt and fresh readback. Physical resizing still needs
+the hardware owner, device isolation and an independent recovery display.
+The ordinary desktop uses the boot framebuffer.
+
+### AHCI and DMA
+
+`make dma-recovery-smoke` passed nine boots on q35. The onboard boot
+controller stays outside the grant. Only the second ICH9 at `00:05.0`
+is eligible.
+
+- [Five receive-engine cases](../../docs/adr/0400-fence-dma-ownership-through-ahci-recovery.md)
+  cover an empty port, an occupied port, a missing controller, missing
+  PAT and missing permission. On the empty port, a withheld stop
+  confirmation blocks release. A later stop observation permits detachment,
+  verified scrubbing and return of the frame.
+- [Four command cases](../../docs/adr/0401-verify-one-ahci-sector-on-a-disposable-disk.md)
+  use a private 2 MiB disposable disk on port zero. The kernel issues
+  IDENTIFY DEVICE before READ DMA EXT and verifies all 512 bytes of LBA 7.
+  An unexpected serial stops the sequence before the read. A changed final
+  byte fails verification. Withholding the read result produces
+  `outcome_unknown` and keeps the page bound until VM exit. There is no
+  retry, payload access or release on that path.
+
+The success path checks command completion before stopping the engines,
+restores both buffer addresses, scrubs the page and verifies frame
+accounting. No disk write is issued. Stuck or disappearing devices have
+host models only. General storage still needs reset recovery, device
+confinement and hardware qualification.
+
+### Interrupt delivery and time
+
+| Check | Observed on q35 | Limit |
+| --- | --- | --- |
+| [I/O APIC](../../docs/adr/0403-verify-the-pit-route-before-retiring-the-pic.md) · `make apic-routing-smoke` | Version 32, 24 pins. At least eight PIT interrupts on pin 2, vector 37, then at least three after PIC restoration. Missing PAT and missing permission both refused. | Timer only. No keyboard transfer, persistent route, secondary CPU delivery or MSI-X programming. |
+| [TSC calibration](../../docs/adr/0404-measure-tsc-against-an-idle-q35-hpet.md) · `make timebase-smoke` | Three samples against the 100 MHz HPET, verified counter restoration and unmapping. Missing permission, HPET, PAT or TSC each refused. | The measured rate applies to that boot. PIT delivery continues, with no TSC deadline programming. |
+| [RTC](../../docs/adr/0405-read-a-stable-q35-rtc-without-changing-time.md) · `make rtc-smoke` | Verified 29 February 2024, 1 March 2100 and refusal without permission. The FADT names century index `0x32`. | No system clock update or time zone inference. BCD and binary decoding in 12- and 24-hour modes have host tests. |
+
+After permit lookup, independent QEMU traces showed 28 RTC data reads
+in each permitted boot, no data writes and no status C selections. Every
+selector write requested NMI masking, ending with Threshold's `0xff`.
+QEMU cannot report the mask state. Without a permit, the diagnostic
+made no RTC accesses.
+
+Ordinary boots keep the PIT and PIC. The private ATA PIO document fixture
+is unchanged. Virtio queue ownership and reset, IOMMU confinement, general
+block I/O, xHCI and NVMe remain outside this evidence.
+
+## Historical handoff on 2026-12-31
+
+The remaining work in this snapshot predates the q35 tests above. The
+discovery smoke checks these results independently of a successful exit. See [0397](../../docs/adr/0397-probe-storage-and-virtio-without-activation.md)
 and [0398](../../docs/adr/0398-read-hpet-capabilities-before-calibration.md).
 
 | Area | Measured or tested | Remaining work |
@@ -43,6 +101,10 @@ interpreter and libc through `ANOMALOUS_LINUX_LOADER_INTERPRETER` and
 The hashes in the loader fixture remain authoritative.
 
 ## Original audit on 2026-12-30
+
+The audit and implementation notes below preserve the starting point.
+Use the January diagnostics above for current coverage, including the
+corrections to interrupt delivery, clock calibration and DMA ownership.
 
 An audit of what Anomalous can actually drive, what is missing, and the order
 the gaps have to be closed in. Taken on 2026-12-30 against
@@ -72,7 +134,7 @@ for the boundary that unblocks the rest.
 
 `familiar/` is an empty directory. No familiar has been built.
 
-## Missing platform layer
+## Platform gaps at the original audit
 
 Zero references across `kernel/`, `boot/` and `crates/`: ACPI, RSDP, MADT,
 local APIC, IOAPIC, MSI, MSI-X, HPET, TSC, CMOS/RTC, IOMMU, VT-d, application
@@ -100,11 +162,10 @@ Five things must exist before any PCI device driver can be written:
    `native_storage_device::device` is today a single hardcoded global claim
    with no release, reset or re-acquire.
 
-## Missing drivers, in dependency order
+## Driver priorities at the original audit
 
 **Tier 0 — platform.** Each is a kernel privilege boundary, so each stays in
-this repository and needs an ADR. Reserved numbers are listed under
-*Sequenced work* below.
+this repository and needs an ADR. See *Status of the initial decisions*.
 
 ACPI table discovery · local APIC and IOAPIC · HPET and TSC timebase · MSI-X ·
 PCI enumeration with BAR and capability service · DMA region authority
@@ -126,10 +187,10 @@ short of · PS/2 translation for USB-only machines
 GPT partition tables · a boot filesystem reader · battery and AC · thermal ·
 backlight · suspend and resume · touchpad gestures
 
-Nothing in Tier 2 or Tier 3 has a spec, an ADR or a notebook entry. These are
-genuinely unwritten rather than pending.
+The original audit found no records for Tier 2 or Tier 3. ADRs 0397, 0400
+and 0401 now cover the AHCI diagnostics.
 
-## Decisions taken
+## Driver design at the original audit
 
 - Tier 0 is kernel work and stays in this repository, in Rust, under the
   ADR 0003 and ADR 0045 carve-out for privileged code. Each boundary gets its
@@ -138,32 +199,24 @@ genuinely unwritten rather than pending.
   `exec-anomalous-vesper-<project>` repository on the Execute Starter Kit,
   pinned at `vesper/<project>`, written in **Ny**, with symbols under
   `exec_anomalous_vesper_<project>_*`. A driver vessel is a *familiar*.
-- The virtio transport is a kernel-side bus service that owns configuration
-  space and hands drivers mapped BARs plus a virtqueue allocator. Drivers do
-  not touch configuration space themselves. This is the only arrangement that
-  survives the later IOMMU work.
+- The proposed Virtio bus service would keep configuration space under
+  kernel ownership and supply mapped BARs and queue memory to drivers.
+  ADR 0397 limits the current implementation to discovery.
 - virtio comes **after** the Tier 0 platform layer, not before. A virtio-blk
   driver can be brought up on the PIC with polling and no MSI, but that path
   is throwaway and is the same shape as the ATA proof that already exists.
   Build the real thing once.
 
-## ADR numbers
+## Status of the initial decisions
 
-The maximum ADR number across all 153 local branches is **0384**
-(`codex/darwin-boot-evidence`). Earlier guidance to start at 0260 is stale.
-This series begins at 0390 to leave headroom. Reserved:
-
-| Number | Subject | State |
+| Number | Subject | Scope after the q35 checks |
 | --- | --- | --- |
-| 0390 | Enumerate PCI devices and size their regions | **Accepted for QEMU q35** |
-| 0391 | Discover platform topology from ACPI | **Accepted for QEMU q35** |
-| 0392 | Route interrupts through the local APIC and IOAPIC | **Accepted — enable step implemented, not yet booted** |
-| 0393 | Establish a monotonic platform timebase | **Accepted — mechanism implemented, not yet booted** |
-| 0394 | Admit device-initiated memory access | **Accepted** |
-| 0395 | Adopt virtio as the first device transport family | **Accepted** |
-
-Claim a reserved number by writing the record. Re-check the branch maximum
-before adding a number past 0395; several unpushed branches carry high numbers.
+| 0390 | Enumerate PCI devices and size their regions | Accepted for QEMU q35. ADR 0402 adds ECAM checks. |
+| 0391 | Discover platform topology from ACPI | Accepted for QEMU q35. |
+| 0392 | Program APIC routing | Superseded by ADR 0403. Only the PIT transfer and return have boot evidence. |
+| 0393 | Establish a monotonic platform timebase | Proposed. ADR 0404 measures the TSC. Deadline delivery remains open. |
+| 0394 | Admit device-initiated memory access | Proposed. ADRs 0400 and 0401 describe the implemented page ownership rules. |
+| 0395 | Adopt Virtio as the first device transport family | Proposed. ADR 0397 covers discovery only. |
 
 ## Sequenced work
 
@@ -181,64 +234,32 @@ before adding a number past 0395; several unpushed branches carry high numbers.
    `0xfee00000`, one IOAPIC at `0xfec00000`, the timer resolving to interrupt
    2, one MCFG allocation at `0xb0000000`, and the enabled-processor count
    confirmed against `-smp 2`. QEMU gives a revision-0 anchor, so the XSDT and
-   extended-checksum paths have host fixtures only. MCFG is what gives enumeration
-   memory-mapped configuration access instead of the `0xcf8` port pair, which
-   cannot be shared; switching ADR 0390 over to it is a change to that record,
-   not this one.
-3. **APIC and IOAPIC.** ADR 0392. Needed before any PCI interrupt can land.
-   Retires the PIC to a masked fallback. The register logic, its read-only
-   report, and the enable step — `apic::apply_routing` writing the computed
-   redirection entries and masking the PIC — are written and qualified against
-   QEMU q35 with 18 host fixtures. The enable step compiles for
-   `x86_64-unknown-none` and is gated behind `feature = "apic_routing"`; it
-   has not been carried through the boot path or run on real firmware. Landed
-   as [`apic.rs`](../../kernel/src/arch/x86_64/apic.rs) with 3 additional fixtures
-   for `write_redirection_entry`. See ADR 0392 for the limits.
-4. **Timebase.** ADR 0393. HPET for calibration, TSC deadline for scheduling.
-   Landed as [`clock.rs`](../../kernel/src/arch/x86_64/clock.rs) with 9 host
-   fixtures: HPET frequency derivation, TSC frequency plausibility bounds, tick
-   period computation, the calibration ratio, and the `timebase` enum states.
-   The module compiles for `x86_64-unknown-none` and is gated behind the
-   `timebase` feature (which depends on `platform_probe`). The boot-path
-   consumer that calls `clock::apply()` from `initialize_external_interrupts`
-   has not yet been wired in; the probe and calibration are ready for that
-   integration. See ADR 0393 for the limits.
-5. **DMA authority.** ADR 0394. Landed as
-   [`dma.rs`](../../kernel/src/arch/x86_64/dma.rs) with 6 host fixtures: window
-   geometry, overflow rejection, zero-length rejection, extent validation,
-   and error stability. The `dma_allocator` wraps `frame_allocator` and bounds
-   allocations to a `dma_window`; the `dma_grant` pairs guest-physical and
-   kernel-virtual addresses and derefs to `[u8]` for direct content writes.
-   Gated behind `platform_probe`; `make platform-probe-smoke` confirms the
-   module links and the normal image excludes it (`make normal-exclusion`).
-6. **virtio transport.** ADR 0395. Landed as
-   [`virtio.rs`](../../kernel/src/arch/x86_64/virtio.rs) with 7 host fixtures:
-   capability parsing (packed fields, non-virtio rejection, short input),
-   `virtqueue_size` layout calculations (power-of-two counts, zero rejection),
-   alignment computation, and non-virtio vendor rejection. The transport
-   provides PCI capability walking, a `virtqueue_allocator` backed by the DMA
-   allocator, and a `virtio_device` handle that isolates drivers from PCI
-   configuration and physical allocation. The first `exec-anomalous-vesper-virtio`
-   repository is ready to be created from the canon template once the kernel
-   transport is wired into the boot path.
+   extended-checksum paths have host fixtures only. ADR 0402 uses MCFG to
+   cross-check a subset of functions through ECAM. Conventional discovery
+   still requires exclusive access to the `0xcf8` selector.
+3. **APIC and I/O APIC.** The initial implementation confused the
+   register selector with the controller ID. ADR 0403 replaces that model
+   with indirect identity reads, a checked pin count and proof of delivery.
+4. **Timebase.** ADR 0398 corrects the source of the HPET period. ADR 0404
+   extends the read-only probe with a temporary calibration in its own
+   image. The two ADR 0393 proposals remain separate from clock selection.
+5. **DMA authority.** The [frame ledger](../../kernel/src/arch/x86_64/dma.rs)
+   blocks CPU access and release while a device owns the grant. The grant
+   exposes no mutable slice. Hardware confinement is still open.
+6. **Virtio transport.** [Discovery](../../kernel/src/arch/x86_64/virtio.rs)
+   checks PCI capabilities. Queue activation requires a driver owner,
+   feature negotiation and acknowledged reset before DMA memory can be
+   returned.
 
 ## The platform report
 
-Both records needed a boot-path consumer and neither had one, which is what
-left them unqualified. `arch::x86_64::platform_probe`, behind the
-`platform_probe` feature, is that consumer: it runs ACPI discovery and PCI
-enumeration once after interrupts are up and writes what they found as
-structured events. It enables nothing and retains nothing.
-
-`make platform-probe-smoke` builds that image and checks the transcript
-against pinned values, so a parser regression shows up as a wrong number
-rather than a missing line. It is feature-gated because PCI sizing writes
-configuration state, which the normal image must never do, and
-`make normal-exclusion` continues to prove the normal image carries none of it.
-
-This is the pattern for the rest of the series: a mechanism with host
-fixtures, then a read-only report that exercises it against real firmware,
-before anything programs the hardware it describes.
+`arch::x86_64::platform_probe` reports structured events while external
+interrupts are disabled on the bootstrap processor. PCI sizing temporarily
+writes configuration registers on eligible non-display functions. The
+discovery image leaves device queues inactive and the PIC in service.
+`make platform-probe-smoke` checks the observed values and refusals in each
+fixture. `make normal-exclusion` checks that the ordinary image excludes
+diagnostic code.
 
 ## Repositories
 
@@ -258,9 +279,7 @@ with `repo` scope, so creation is unblocked when the work reaches that point.
 Per-device drivers, `exec-anomalous-vesper-virtio-blk` and its siblings, are
 separate repositories again, each independently versioned.
 
-## Handoff
-
-Picking this up mid-stream:
+## Historical handoff at the original audit
 
 - **State at the cutoff.** ADR 0390 is written and implemented. `make check`
   does not pass on this host for a reason that predates this work and is

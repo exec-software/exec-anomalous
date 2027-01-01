@@ -245,6 +245,10 @@ memory-smoke:
 interrupt-smoke:
 	cargo xtask interrupt-smoke
 
+.PHONY: radeon-owner-smoke
+radeon-owner-smoke:
+	cargo xtask radeon-owner-smoke
+
 .PHONY: rtc-smoke
 rtc-smoke:
 	cargo xtask rtc-smoke
@@ -538,6 +542,7 @@ check:
 	cargo test --package kernel --lib --features apic_routing
 	cargo test --package kernel --lib --features timebase
 	cargo test --package kernel --lib --features rtc_test
+	cargo test --package kernel --lib --features radeon_owner_test
 	cargo test --package kernel --lib --features circle_test
 	cargo test --package kernel --lib --features control_test
 	cargo test --package kernel --lib --features rite_test
@@ -757,6 +762,7 @@ check:
 	cargo clippy --package kernel --target x86_64-unknown-none --features apic_routing -- -D warnings
 	cargo clippy --package kernel --target x86_64-unknown-none --features timebase -- -D warnings
 	cargo clippy --package kernel --target x86_64-unknown-none --features rtc_test -- -D warnings
+	cargo clippy --package kernel --target x86_64-unknown-none --features radeon_owner_test -- -D warnings
 	cargo clippy --package kernel --target x86_64-unknown-none --features desktop_dev -- -D warnings
 	cargo clippy --package kernel --target x86_64-unknown-none --features workspace_dev -- -D warnings
 	cargo clippy --package kernel --target x86_64-unknown-none --features owned_workspace_test -- -D warnings
