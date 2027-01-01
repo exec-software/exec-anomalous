@@ -945,8 +945,16 @@ important state depends only on color, depth, animation, or pixels.
   permits one fresh selection after a rejected image and verified cleanup.
   A [supervised pair](adr/0307-relaunch-after-a-windows-read-failure.md)
   can now launch another program after ROT13 handles a failed read
-  and exits 1. Next, exercise an output device error and distinguish
-  a failed write from a committed one before relaunch.
+  and exits 1. The [failed write test](adr/0380-interrupt-a-windows-write-before-commit.md)
+  records attempted output separately and checks that only the first
+  write appears on the console. The [short write test](adr/0381-return-a-short-windows-write.md)
+  checks the accepted prefix and the next read capacity.
+  [Continued input](adr/0382-read-after-a-short-windows-write.md)
+  reaches the same program within that capacity.
+  [Stream mode](adr/0383-stream-windows-console-input.md) accepts live
+  input until EOF without a delivery count at launch. Next, start a
+  fresh program after a stream ends in the same boot. Check that the
+  new program inherits no input, reduced capacity or console state.
 - Terminate IA-32 execution plus 32-bit Win32 ABI pointer widths, handles,
   and calling conventions in a user-space compatibility veil that translates
   into x86-64 native rites.

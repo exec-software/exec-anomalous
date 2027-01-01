@@ -4,6 +4,7 @@
 """List reviewed submodule pins or initialize and verify the public source units."""
 
 import argparse
+import re
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import NamedTuple
@@ -70,7 +71,7 @@ UNITS = {
     "vessels/darwin-veil": unit("2bc4334c0e91d71089b052edfab3e325c9b2e4f8", "v1-rc.5", True),
     "vessels/elf-loader": unit("a891fcabe9988ae05ca7ae8a7d5923c3f15b05d6", "v1-rc.1", True),
     "vessels/linux-client": unit("8e75097a45b4eeb433ef765753fa0e228c682412", "v1-rc.1", True),
-    "vessels/linux-veil": unit("d5edeaf1f53e8d82ec0d4a8d8a380fc55546a069", "v1-rc.9", True),
+    "vessels/linux-veil": unit("ff3e54b66a946c0fee2c2c4b6548a9afcd34002b", "v10", True),
     "vessels/native-client": unit("3d269dfcba391c6c1f457d717ffc4c48b6d11f31", "v1-rc.1", True),
     "vessels/native-document-client": unit(
         "b3e4ebcc8545f3c0490c1f6f687d93109ef0bd19", "v1-rc.1", True
@@ -91,7 +92,7 @@ UNITS = {
         "0f3c378689a6c57c35558df549af2d7d44f646f1", "v1-rc.1", True
     ),
     "vessels/ny-probe": unit("afb3c58decf8d1e297b2774e51fcf168cbaafa6d", "v1-rc.1", True),
-    "vessels/ny-vessel": unit("12a7ab669c9357ac46f907dbdef0cb810af482fe", "v1-rc.1", True),
+    "vessels/ny-vessel": unit("f8aad674c2c5302700dec29c5b915a2421f23286", "v1-rc.2", True),
     "vessels/semantic-surface-consumer": unit(
         "2532af3aab953b96bd264a86a95b3622eef9e762", "v1-rc.1", True
     ),
@@ -108,11 +109,11 @@ UNITS = {
     "vessels/desktop-preferences-probe": unit(
         "5db433b791b3337e62d3e856d4b6ae08ac178052", "v1-rc.1", True
     ),
-    "tools/android-ndk": unit("1af968bfda7047bc022ae5f511f49e7d904107fd", "v1-rc.9", True),
+    "tools/android-ndk": unit("57d75c0ed5ec0960343b2e6348f2020aa83cc489", "v10", True),
     # Higher rolling version of each side: main advanced Darwin to v1-rc.4,
     # this branch advanced the Windows tools to v1-rc.10.
     "tools/darwin": unit("6185e6610318c714295665de7a0156e5f7b68fb4", "v1-rc.4", True),
-    "tools/windows-x64": unit("922a25c42ecd379f3921da2ad6846f41ed09176c", "v1-rc.10", True),
+    "tools/windows-x64": unit("0fd9593327e2de4690392a9296e5e77105c33065", "v1-rc.14", True),
     "tools/lambda-gestures": unit("d317ab4ac425f46c51895a621ac4b0097bbf21a7", "v1-rc.2", True),
     "assets/frames": unit("c82f5c85d08633f5013644f3d11c851b36763cfe", "v1-rc.1", True),
     "grimoire/darwin": unit("3e47ff532c6ad67051f893396bb52493d9c2045f", "v1-rc.8", True),
@@ -141,6 +142,32 @@ def unit_version(name: str) -> str:
     if release is None:
         raise KeyError(name)
     return release
+
+
+# A label left over from the candidate form that ADR 0386 dropped. Derived, not
+# listed: a hand-written mapping of 54 names is the same shape of table this
+# file's header warns about, and it would drift the moment a unit rolled.
+_candidate = re.compile(r"v(?P<version>\d+)-rc\.(?P<revisions>\d+)")
+
+
+def rolls_to(name: str) -> str:
+    """The whole number a unit's candidate label becomes.
+
+    The first version plus the revisions counted since it, so `v1-rc.13` is
+    fourteen states and becomes `v14`. A unit already on a whole number is
+    returned unchanged, which is what makes this safe to ask of every unit.
+    """
+    release = unit_version(name)
+    candidate = _candidate.fullmatch(release)
+    if candidate is None:
+        return release
+    return f"v{int(candidate['version']) + int(candidate['revisions'])}"
+
+
+# What each unit is tracked as becoming, for Djinn to report against. A unit
+# whose release is already a whole number maps to itself, so this is the whole
+# inventory and not just the part awaiting a roll.
+RENUMBERING = {name: rolls_to(name) for name in UNITS if mountable(name)}
 
 
 def package(name: str) -> str:

@@ -663,6 +663,19 @@ not a fallback.
   allows a supervisor to signal an input device error after the first
   ROT13 write. A fresh selection follows the application's error exit
   and full retirement. Malformed input remains terminal.
+  [ADR 0380](../../docs/adr/0380-interrupt-a-windows-write-before-commit.md)
+  permits one interrupted second write after a complete second input.
+  Its attempted bytes remain separate from committed console output.
+  [ADR 0381](../../docs/adr/0381-return-a-short-windows-write.md)
+  also permits a successful second write of a strict prefix. The next
+  read must request exactly the committed byte count.
+  [ADR 0382](../../docs/adr/0382-read-after-a-short-windows-write.md)
+  permits one more delivery within that capacity. Check the final
+  read against the last write before EOF.
+  [ADR 0383](../../docs/adr/0383-stream-windows-console-input.md)
+  permits repeated live deliveries to one ROT13 task. Validate and
+  report each read and write before reusing its observation slots.
+  Keep cumulative counts and check the final read on EOF.
   General image admission and dynamic library loading remain open.
 
 Credit Apple and the Darwin contributors, the Android Open Source Project, and

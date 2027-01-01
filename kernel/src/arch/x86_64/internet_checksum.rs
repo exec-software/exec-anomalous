@@ -17,7 +17,15 @@
 ///
 /// The result is what goes in a checksum field, which is why the field itself
 /// must be zero while this reads it.
-pub(super) fn checksum(data: &[u8]) -> u16 {
+///
+/// Reachable outside `arch` because a second, unrelated thing needs the same
+/// arithmetic: what a machine remembers across a restart carries a sum over
+/// itself. Two implementations of something this module's own notes call easy
+/// to get wrong and invisible when wrong would be two chances to get it wrong.
+/// It is still **a weak check that catches accident, not malice** -- a torn
+/// write, not a forgery -- and a caller that needs the second thing needs a
+/// signature instead.
+pub(crate) fn checksum(data: &[u8]) -> u16 {
     !folded(sum_of(data))
 }
 
