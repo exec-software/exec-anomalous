@@ -390,6 +390,7 @@ Anomalous. [ADR 0000](0000-adr-process.md) defines the process and statuses.
 - [0386 — A version is only a number](0386-a-version-is-only-a-number.md) — Dropped the `vN-rc.M` candidate form: Anomalous's rolling number is made of its unit pins, so updating a unit is increment the unit and increment Anomalous, and a scheme whose value is having one kind of state should not have two.
 - [0387 — The number a candidate becomes](0387-the-number-a-candidate-becomes.md) — A candidate label rolls to the first version plus the revisions counted since it, so `v1-rc.13` becomes `v14`; derived in the inventory for Djinn to report against rather than written out as a table that would drift.
 - [0388 — Remember the applied Uniscreen Canvas](0388-remember-the-applied-uniscreen-canvas.md) — Retain one verified desktop choice across service relaunches and optionally across QEMU boots.
+- [0389 — Check live desktop boot records before replay](0389-check-live-desktop-boot-records-before-replay.md) — Check live network reports and preserve the separate Ny archive replay path.
 
 ### Decision numbers in earlier branches
 
