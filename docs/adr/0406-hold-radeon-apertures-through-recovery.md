@@ -88,9 +88,11 @@ authority. Normal boots retain the existing display path.
   checks that the three interface symbols are absent from the normal
   image and present exactly once in the proof, then checks the final
   executable disassembly for vector and floating-point state use.
-- Require one verified seven-case event in the complete q35 transcript.
-  Exercise one commit, four restorations (lost disable, lost apply,
-  partial apply, lost enable) and two quarantines (lost final seals).
+- Require one verified event in the complete q35 transcript. The first
+  seven cases cover one commit, four restorations (lost disable, lost
+  apply, partial apply, lost enable) and two quarantines (lost final
+  seals). The final [three register cases](0407-check-each-radeon-configuration-effect.md)
+  use the same entry and ledger.
   Verify effect counts, original and target availability and refusal of
   new work after quarantine. The cases destroy separate simulated
   machines only after checking retained reservations.

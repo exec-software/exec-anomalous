@@ -120,7 +120,7 @@ fn normal_image_excludes_driver_hooks_and_simulated_results() {
 }
 
 fn verify(log: &str) -> Result<(), String> {
-    let expected = r#"{"schema":1,"event":"platform.radeon.owner","level":"info","simulated":true,"verified":true,"cases":7,"hardware_access":false}"#;
+    let expected = r#"{"schema":1,"event":"platform.radeon.owner","level":"info","simulated":true,"verified":true,"cases":10,"hardware_access":false}"#;
     if !log
         .lines()
         .filter(|l| l.contains("platform.radeon."))
@@ -170,12 +170,12 @@ pub(super) fn run() -> Result<(), String> {
 
 #[test]
 fn only_a_complete_simulated_transaction_matrix_qualifies() {
-    let row = r#"{"schema":1,"event":"platform.radeon.owner","level":"info","simulated":true,"verified":true,"cases":7,"hardware_access":false}"#;
+    let row = r#"{"schema":1,"event":"platform.radeon.owner","level":"info","simulated":true,"verified":true,"cases":10,"hardware_access":false}"#;
     verify(row).unwrap();
     for invalid in [
         row.replace("true", "false"),
         row.replace("false", "true"),
-        row.replace('7', "6"),
+        row.replace("10", "9"),
         format!("{row}\n{row}"),
         format!("{row}\nplatform.dma.begin"),
         String::new(),

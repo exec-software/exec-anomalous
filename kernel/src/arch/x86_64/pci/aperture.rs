@@ -451,6 +451,7 @@ impl claim {
     }
 }
 
+mod configuration;
 #[cfg(any(test, feature = "radeon_owner_test"))]
 mod fixture;
 #[cfg(all(feature = "radeon_owner_test", target_os = "none"))]

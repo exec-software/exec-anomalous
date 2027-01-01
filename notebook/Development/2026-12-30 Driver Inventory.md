@@ -27,10 +27,21 @@ The [kernel owner proof](../../docs/adr/0406-hold-radeon-apertures-through-recov
 links the scalar Vesper Ny transaction to a PCI reservation ledger.
 `make radeon-owner-smoke` uses a simulated 8060S and bridge on q35.
 The configuration, device guards and acknowledgements come from a fixture.
-A held claim keeps both the original and proposed extents unavailable until
-a matching final receipt and fresh readback. Physical resizing still needs
+The seven transaction cases cover one commit, four restorations and
+two lost seals. Three [register-level cases](../../docs/adr/0407-check-each-radeon-configuration-effect.md)
+check relocation, recovery after a lost size acknowledgement, and
+quarantine after a missing completion fence. A held claim keeps both
+extents unavailable until a matching receipt and fresh readback. Physical resizing still needs
 the hardware owner, device isolation and an independent recovery display.
 The ordinary desktop uses the boot framebuffer.
+
+The [Dimension hardware API](https://github.com/exec-software/exec-anomalous-dimension/blob/e8d6b01e32d8860e30c2d3ed4418a544481e23c6/code/anomalous.hardware/readme.md)
+uses six independently approved readings. A host can supply a frozen
+display identity, BAR0 aperture, PCIe summary, TSC frequency, AHCI port
+summary or DMA diagnostic outcome. The application receives a checked
+summary without bus addresses or hardware control. The API does not
+open a guest device or stream live measurements. A simulated owner
+verification event is never evidence about a physical GPU.
 
 ### AHCI and DMA
 

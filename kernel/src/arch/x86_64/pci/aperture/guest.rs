@@ -1,6 +1,10 @@
 //! Only the opt-in proof links the freestanding Ny entry. This single-use
 //! test fixture cannot discover or program an actual adapter.
-use super::{fixture::*, *};
+use super::{
+    configuration::{fault, simulated},
+    fixture::*,
+    *,
+};
 use core::{
     cell::UnsafeCell,
     fmt::Write,
@@ -11,9 +15,26 @@ unsafe extern "C" {
     fn exec_anomalous_vesper_radeon_resize_entry() -> i32;
 }
 
+// One static slot. Keep both fixtures inline so no heap or stack
+// reference is needed across the freestanding driver call.
+#[allow(clippy::large_enum_variant)]
+enum backend {
+    endpoint(bus),
+    registers(simulated),
+}
+
 struct context {
     ledger: bridge<'static>,
-    device: bus,
+    device: backend,
+}
+
+impl context {
+    fn step(&mut self, id: i64, generation: i64, approval: i64) -> bool {
+        match &mut self.device {
+            backend::endpoint(b) => self.ledger.step(b, id, generation, approval),
+            backend::registers(b) => self.ledger.step(b, id, generation, approval),
+        }
+    }
 }
 
 struct slot {
@@ -55,20 +76,33 @@ extern "C" fn exec_anomalous_vesper_radeon_resize_step(
     approval: i64,
 ) -> i64 {
     i64::from(
-        with_slot(|s| {
-            s.as_mut()
-                .is_some_and(|c| c.ledger.step(&mut c.device, id, generation, approval))
-        })
-        .unwrap_or(false),
+        with_slot(|s| s.as_mut().is_some_and(|c| c.step(id, generation, approval)))
+            .unwrap_or(false),
     )
 }
 
-fn run(lost: Option<action>, partial: bool, expected: outcome, effects: u8) -> Option<()> {
+#[derive(Clone, Copy)]
+enum scenario {
+    endpoint(Option<action>, bool),
+    registers(fault),
+}
+
+fn run(case: scenario, expected: outcome, effects: u8) -> Option<()> {
     let mut ledger = bridge::new(window, function, original, &[])?;
-    let mut device = bus::new(lost);
-    device.partial = partial;
-    if !ledger.begin(&mut device, request) || ledger.available(original) || ledger.available(target)
-    {
+    let device = match case {
+        scenario::endpoint(lost, partial) => {
+            let mut b = bus::new(lost);
+            b.partial = partial;
+            ledger.begin(&mut b, request).then_some(())?;
+            backend::endpoint(b)
+        }
+        scenario::registers(failure) => {
+            let mut b = simulated::new(grant, failure);
+            ledger.begin(&mut b, request).then_some(())?;
+            backend::registers(b)
+        }
+    };
+    if ledger.available(original) || ledger.available(target) {
         return None;
     }
     with_slot(|s| {
@@ -85,7 +119,11 @@ fn run(lost: Option<action>, partial: bool, expected: outcome, effects: u8) -> O
         mut ledger,
         mut device,
     } = with_slot(Option::take)??;
-    if ledger.finish(&mut device, result) != expected || device.effects != effects {
+    let (observed, count) = match &mut device {
+        backend::endpoint(b) => (ledger.finish(b, result), b.effects),
+        backend::registers(b) => (ledger.finish(b, result), b.effects()),
+    };
+    if observed != expected || count != effects {
         return None;
     }
     // Each case describes a distinct simulated machine. Inspect the old
@@ -98,13 +136,16 @@ fn run(lost: Option<action>, partial: bool, expected: outcome, effects: u8) -> O
             result == 0x52420002
                 && !ledger.available(original)
                 && ledger.available(target)
-                && device.live == initial
+                && ledger.assigned == original
         }
         outcome::quarantined => {
             result == 0x52420004
                 && !ledger.available(original)
                 && !ledger.available(target)
-                && blocks_fresh(&mut ledger, &mut device)
+                && match &mut device {
+                    backend::endpoint(b) => blocks_fresh(&mut ledger, b),
+                    backend::registers(b) => b.blocks_fresh(&mut ledger),
+                }
         }
         outcome::refused => false,
     };
@@ -114,19 +155,23 @@ fn run(lost: Option<action>, partial: bool, expected: outcome, effects: u8) -> O
 pub(crate) fn report(serial: &mut impl Write) {
     use action::*;
     use outcome::*;
+    use scenario::*;
     let cases = [
-        (None, false, committed, 4),
-        (Some(disable_original), false, restored, 3),
-        (Some(apply_target), false, restored, 5),
-        (None, true, restored, 5),
-        (Some(enable_target), false, restored, 7),
-        (Some(seal_target), false, quarantined, 4),
-        (Some(seal_original), true, quarantined, 5),
+        (endpoint(None, false), committed, 4),
+        (endpoint(Some(disable_original), false), restored, 3),
+        (endpoint(Some(apply_target), false), restored, 5),
+        (endpoint(None, true), restored, 5),
+        (endpoint(Some(enable_target), false), restored, 7),
+        (endpoint(Some(seal_target), false), quarantined, 4),
+        (endpoint(Some(seal_original), true), quarantined, 5),
+        (registers(fault::none), committed, 6),
+        (registers(fault::lost_size), restored, 7),
+        (registers(fault::missing_drain), quarantined, 2),
     ];
     let mut completed = 0;
     if !started.swap(true, Ordering::AcqRel) {
-        for (lost, partial, expected, effects) in cases {
-            if run(lost, partial, expected, effects).is_none() {
+        for (case, expected, effects) in cases {
+            if run(case, expected, effects).is_none() {
                 break;
             }
             completed += 1;

@@ -66,8 +66,9 @@ tests, images and static analysis. It does not boot the Ny guest.
   without setting system time. Ordinary boots keep the PIT and PIC.
 - **Radeon Resizable BAR.** With the matching NIL SDK,
   `make radeon-owner-smoke` links the [Ny driver and PCI resource owner](docs/adr/0406-hold-radeon-apertures-through-recovery.md)
-  in a dedicated q35 image. A simulated device exercises commit, rollback
-  and quarantine. Physical resize and native scanout remain unqualified.
+  in a dedicated q35 image. Ten cases exercise commit, rollback and
+  quarantine, including [individual simulated PCI register updates](docs/adr/0407-check-each-radeon-configuration-effect.md).
+  Physical resize and native scanout remain unqualified.
 - **Memory and execution.** Physical-memory ownership, page-table
   construction, ring-3 execution, interrupt delivery, preemption, fault
   containment, and supervised replacement of a running component.
