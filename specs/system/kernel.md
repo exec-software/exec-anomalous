@@ -134,7 +134,7 @@ private extent before receiving another program.
 
 ### Per-launch result
 
-[ADR 0405](../../docs/adr/0405-return-a-bounded-console-result.md)
+[ADR 0408](../../docs/adr/0408-return-a-bounded-console-result.md)
 adds `ELF3` for one expanded launch. Use the same approved ELF and
 `INP1` framing as `ELF2`. Check the selected catalog entry's layout
 before requesting input. Only this request adds `max_output_bytes`

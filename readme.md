@@ -349,7 +349,7 @@ launch with a [private snapshot](docs/adr/0296-bind-a-snapshot-to-one-console-la
 of up to 64 KiB. Other launches receive no copy. An application can read
 the snapshot through `fopen("input", "rb")` with the Dimension library.
 
-An expanded program can also return a [binary result](docs/adr/0405-return-a-bounded-console-result.md)
+An expanded program can also return a [binary result](docs/adr/0408-return-a-bounded-console-result.md)
 of up to 64 KiB, leaving all fifteen console writes for diagnostics.
 With a matching Dimension kit, link with `--expanded --startup --writable-64k`
 and `--main NAME` or `--main-void`. Give `vessel-launch` either

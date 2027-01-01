@@ -1,4 +1,4 @@
-# ADR 0405 — Return a bounded result from a reviewed console task
+# ADR 0408 — Return a bounded result from a reviewed console task
 
 - Status — Accepted for the x86-64 development loader
 - Date — 2027-01-01

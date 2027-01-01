@@ -395,7 +395,7 @@ Anomalous. [ADR 0000](0000-adr-process.md) defines the process and statuses.
 - [0400 — Restore both Uniscreen desks after presentation](0400-restore-two-uniscreen-desks.md) — Restore committed card, instrument and split choices as one validated pair.
 - [0401 — Browse applications on Uniscreen](0401-browse-applications-on-uniscreen.md) — Browse shipped layouts, session choices and tools by application in Reactor.
 - [0402 — Separate Reactor navigation from placement](0402-separate-reactor-navigation-from-placement.md) — Browse applications and live desks, recall named session views and use each widget's outline for drawing and input.
-- [0405 — Return a bounded result from a reviewed console task](0405-return-a-bounded-console-result.md) — Collect up to 64 KiB from a stopped expanded task before clearing its private state.
+- [0408 — Return a bounded result from a reviewed console task](0408-return-a-bounded-console-result.md) — Collect up to 64 KiB from a stopped expanded task before clearing its private state.
 
 ### Decision numbers in earlier branches
 
