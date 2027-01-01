@@ -10,46 +10,8 @@ pub(super) enum mode {
     lost,
 }
 
-fn permitted(mut select: impl FnMut(u16), mut byte: impl FnMut() -> u8) -> Option<mode> {
-    select(0);
-    if core::array::from_fn::<_, 4, _>(|_| byte()) != *b"QEMU" {
-        return None;
-    }
-    select(1);
-    if u32::from_le_bytes(core::array::from_fn(|_| byte())) & 1 == 0 {
-        return None;
-    }
-    select(0x19);
-    let count = u32::from_be_bytes(core::array::from_fn(|_| byte()));
-    if !(1..=128).contains(&count) {
-        return None;
-    }
-    let mut key = None;
-    let mut seen = [0u16; 128];
-    for index in 0..count as usize {
-        let entry: [u8; 64] = core::array::from_fn(|_| byte());
-        let end = entry[8..].iter().position(|&b| b == 0)?;
-        let selector = u16::from_be_bytes([entry[4], entry[5]]);
-        if end == 0
-            || entry[6..8] != [0, 0]
-            || !(0x20..0x4000).contains(&selector)
-            || seen[..index].contains(&selector)
-        {
-            return None;
-        }
-        seen[index] = selector;
-        if &entry[8..8 + end] == name {
-            if key.is_some()
-                || entry[..4] != (empty.len() as u32).to_be_bytes()
-                || entry[8 + end..].iter().any(|&b| b != 0)
-            {
-                return None;
-            }
-            key = Some(selector);
-        }
-    }
-    select(key?);
-    match &core::array::from_fn::<_, { empty.len() }, _>(|_| byte()) {
+fn parse(data: &[u8; empty.len()]) -> Option<mode> {
+    match data {
         b"ich9-empty-v1" => Some(mode::empty),
         b"ich9-read1-v1" => Some(mode::disk),
         b"ich9-lost1-v1" => Some(mode::lost),
@@ -61,19 +23,8 @@ fn permitted(mut select: impl FnMut(u16), mut byte: impl FnMut() -> u8) -> Optio
 /// The BSP owns the QEMU firmware ports exclusively with interrupts masked.
 #[cfg(not(test))]
 pub(super) unsafe fn present() -> Option<mode> {
-    use core::arch::asm;
-    // SAFETY: Only the firmware selectors checked above and serial reads of
-    // their data are used. Every loop has a constant upper bound.
-    permitted(
-        |selector| unsafe {
-            asm!("out dx, ax", in("dx") 0x510u16, in("ax") selector, options(nostack, preserves_flags));
-        },
-        || unsafe {
-            let b: u8;
-            asm!("in al, dx", in("dx") 0x511u16, out("al") b, options(nostack, preserves_flags));
-            b
-        },
-    )
+    // SAFETY: The interrupt-masked BSP owns the selector throughout.
+    parse(&unsafe { crate::arch::x86_64::platform_permit::item(name) }?)
 }
 
 #[cfg(test)]
@@ -89,10 +40,11 @@ mod tests {
             .chain(entries.iter().flatten().copied())
             .chain(data.iter().copied());
         let mut selectors = [0, 1, 0x19, 0x20].into_iter();
-        permitted(
+        parse(&crate::arch::x86_64::platform_permit::read(
+            name,
             |key| assert_eq!(Some(key), selectors.next()),
             || bytes.next().unwrap(),
-        )
+        )?)
     }
 
     #[test]
@@ -121,19 +73,6 @@ mod tests {
                 invalid[i] = 0x19;
             }
             assert!(fixture(&[invalid], empty).is_none());
-        }
-    }
-
-    #[test]
-    fn unsupported_firmware_and_unbounded_directories_are_refused_before_payload() {
-        for (signature, revision, count) in
-            [(*b"none", 1u32, 1u32), (*b"QEMU", 0, 1), (*b"QEMU", 1, 129)]
-        {
-            let mut stream = signature
-                .into_iter()
-                .chain(revision.to_le_bytes())
-                .chain(count.to_be_bytes());
-            assert!(permitted(|key| assert!(key < 0x20), || stream.next().unwrap()).is_none());
         }
     }
 }

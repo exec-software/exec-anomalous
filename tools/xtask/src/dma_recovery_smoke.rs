@@ -182,6 +182,9 @@ impl fixture {
 
     fn verify(self, status: ExitStatus, transcript: &str) -> Result<(), String> {
         verify_smoke_output(status, transcript, platform_required_events)?;
+        if transcript.contains("platform.routing.") {
+            return Err("DMA test attempted interrupt handoff".into());
+        }
         self.verify_records(transcript)
     }
 
@@ -193,6 +196,7 @@ impl fixture {
                 "platform.probe.",
                 "platform.hpet.",
                 "platform.ahci.",
+                "platform.apic.",
                 "platform.pci.scan",
                 "platform.virtio.",
                 event_prefix,
@@ -236,6 +240,9 @@ impl fixture {
             ),
         )?;
         expect("DMA outcome", &self.outcome())?;
+        for line in architecture_records(self == Self::no_pat) {
+            expect("APIC recovery", line)?;
+        }
         expect(
             "completion",
             r#"{"schema":1,"event":"platform.probe.end","level":"info","completed":true}"#,
@@ -328,6 +335,7 @@ mod tests {
             fixture::no_pat => r#"{"schema":1,"event":"platform.dma.refused","level":"warn","reason":"mapping_failed"}"#,
             fixture::no_opt_in => r#"{"schema":1,"event":"platform.dma.refused","level":"warn","reason":"not_authorized"}"#,
         });
+        lines.extend_from_slice(architecture_records(case == fixture::no_pat));
         lines.push(r#"{"schema":1,"event":"platform.probe.end","level":"info","completed":true}"#);
         lines.join("\r\n")
     }

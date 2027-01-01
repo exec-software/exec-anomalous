@@ -478,9 +478,24 @@ pub(super) fn interrupt_topology(
     let mut ioapic_count = 0usize;
     let mut override_count = 0usize;
     let mut address_override = None;
+    let mut invalid = false;
 
     entries(read, table, sdt_header_length + 8, |kind, body| {
         match kind {
+            madt_entry_interrupt_override if body.len() < 10 || body[2] != 0 || body[3] >= 16 => {
+                invalid = true;
+                return false;
+            }
+            madt_entry_ioapic if body.len() < 12 => {
+                invalid = true;
+                return false;
+            }
+            madt_entry_local_apic_address_override
+                if body.len() < 12 || address_override.is_some() =>
+            {
+                invalid = true;
+                return false;
+            }
             madt_entry_local_apic if body.len() >= 8 => {
                 // Bit zero is enabled; bit one is online-capable. Count only
                 // what the firmware says is usable now.
@@ -527,6 +542,9 @@ pub(super) fn interrupt_topology(
         true
     })?;
 
+    if invalid {
+        return Err(acpi_error::malformed);
+    }
     if let Some(address) = address_override {
         found.local_apic_address = address;
     }
@@ -1007,6 +1025,28 @@ mod tests {
             tables(&mut built.reader(), &anchor, |_| {}),
             Err(acpi_error::malformed)
         );
+    }
+
+    #[test]
+    fn a_non_isa_override_or_incomplete_routing_record_is_not_an_isa_default() {
+        let mut wrong_bus = override_entry(0, 2, 0);
+        wrong_bus[2] = 1;
+        for record in [
+            wrong_bus.as_slice(),
+            &override_entry(16, 2, 0),
+            &[madt_entry_ioapic, 2],
+            &[madt_entry_interrupt_override, 2],
+        ] {
+            let image = madt(0xfee0_0000, 1, &[record]);
+            let mut built = space::new();
+            built.place(0x5_0000, truncate(&image));
+            let mut reader = built.reader();
+            let found = read_table(&mut reader, 0x5_0000).unwrap();
+            assert_eq!(
+                interrupt_topology(&mut reader, &found),
+                Err(acpi_error::malformed)
+            );
+        }
     }
 
     #[test]

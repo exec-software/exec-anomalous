@@ -245,6 +245,10 @@ memory-smoke:
 interrupt-smoke:
 	cargo xtask interrupt-smoke
 
+.PHONY: apic-routing-smoke
+apic-routing-smoke:
+	cargo xtask apic-routing-smoke
+
 platform-probe-smoke:
 	cargo xtask platform-probe-smoke
 

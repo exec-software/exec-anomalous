@@ -119,20 +119,31 @@ const platform_acpi_configuration_event: &str = r#""event":"platform.acpi.config
 // its own line. ADR 0392 depends on reading this correctly.
 const platform_acpi_routing_event: &str =
     r#""event":"platform.acpi.legacy_routing","level":"info","timer":2,"keyboard":1"#;
-// ADR 0392. The local APIC's version register and arbitration id, read before
-// anything is enabled. QEMU's q35 reports version 0x50014 and id 0.
-const platform_apic_local_event: &str =
-    r#""event":"platform.apic.local","level":"info","id":0,"version":327700,"base":4276092928"#;
-// The IOAPIC's own ID register, read back and checked against the MADT. The
-// global interrupt base matches the MADT's, which is what makes the identity
-// check pass rather than refuse.
-const platform_apic_ioapic_identity_event: &str = r#""event":"platform.apic.ioapic_identity","level":"info","id":0,"version":0,"global_base":0,"base":4273995776"#;
-// The routing as computed, not applied: the timer resolves to interrupt two
-// and the keyboard to one, both level-triggered, both still masked. Pinning
-// these means a change to the override lookup or the flag decode fails here
-// rather than silently altering what a later record would write.
-const platform_apic_redirection_timer_event: &str = r#""event":"platform.apic.redirection","level":"info","interrupt":2,"vector":32,"mode":"level","masked":true"#;
-const platform_apic_redirection_keyboard_event: &str = r#""event":"platform.apic.redirection","level":"info","interrupt":1,"vector":33,"mode":"level","masked":true"#;
+// IOREGSEL is a selector. IOAPICVER is register one in the data window.
+fn architecture_records(no_pat: bool) -> &'static [&'static str] {
+    if no_pat {
+        &[
+            r#"{"schema":1,"event":"platform.apic.refused","level":"warn","reason":"mapping_failed"}"#,
+        ]
+    } else {
+        &[
+            r#"{"schema":1,"event":"platform.apic.local","level":"info","id":0,"version":327700,"base":4276092928}"#,
+            r#"{"schema":1,"event":"platform.apic.ioapic_identity","level":"info","id":0,"version":32,"global_base":0,"base":4273995776,"pins":24}"#,
+            r#"{"schema":1,"event":"platform.apic.redirection","level":"info","interrupt":2,"vector":32,"mode":"edge","masked":true,"active_low":false}"#,
+            r#"{"schema":1,"event":"platform.apic.redirection","level":"info","interrupt":1,"vector":33,"mode":"edge","masked":true,"active_low":false}"#,
+        ]
+    }
+}
+fn verify_architecture(transcript: &str, no_pat: bool) -> Result<(), String> {
+    let records = transcript
+        .lines()
+        .filter(|line| line.contains("platform.apic."));
+    if !records.eq(architecture_records(no_pat).iter().copied()) {
+        return Err("unexpected APIC identity or ISA routes".into());
+    }
+    Ok(())
+}
+
 // The display adapter must be declined, never sized, and every other function
 // measured. Sizing the inherited framebuffer would remove the console.
 const platform_pci_scan_event_expected: &str = r#""event":"platform.pci.scan","level":"info","functions":8,"measured":7,"declined":1,"malformed_chains":0,"unstable":0"#;
@@ -154,10 +165,6 @@ const platform_required_events: &[&str] = &[
     platform_acpi_ioapic_event,
     platform_acpi_configuration_event,
     platform_acpi_routing_event,
-    platform_apic_local_event,
-    platform_apic_ioapic_identity_event,
-    platform_apic_redirection_timer_event,
-    platform_apic_redirection_keyboard_event,
     platform_pci_scan_event,
     platform_probe_completed_event,
 ];
@@ -3426,6 +3433,12 @@ fn run() -> Result<(), String> {
             build_and_inspect_normal_image()?;
             let image = build_image(&["interrupt_test"])?;
             run_qemu_interrupt_smoke(&image)
+        }
+        Some("apic-routing-smoke") => {
+            reject_extra_arguments(arguments)?;
+            build_and_inspect_normal_image()?;
+            let image = build_image(&["apic_routing"])?;
+            run_qemu_apic_smoke(&image)
         }
         Some("platform-probe-smoke") => {
             reject_extra_arguments(arguments)?;
@@ -7006,6 +7019,9 @@ fn inspect_normal_feature_exclusion(
         "platform.virtio.",
         "platform.probe.",
         "platform.pcie.",
+        "platform.routing.",
+        "opt/anomalous/apic",
+        "q35-timer-v1",
     ] {
         if bytes
             .windows(marker.len())
@@ -7866,6 +7882,53 @@ enum platform_fixture {
 /// Keep the boot image and empty CD-ROM on SATA ports 0 and 2. Vary one
 /// property at a time around this baseline, plus an all-modern PCI layout
 /// with no HPET. A null disk never needs a host file or a physical device.
+fn run_qemu_apic_smoke(image: &Path) -> Result<(), String> {
+    for (without_pat, permitted) in [(false, true), (true, true), (false, false)] {
+        let mut command = qemu_command(image)?;
+        command.args([
+            "-accel",
+            "tcg",
+            "-display",
+            "none",
+            "-monitor",
+            "none",
+            "-nic",
+            "none",
+            "-smp",
+            "2",
+            "-snapshot",
+            "-device",
+            "isa-debug-exit,iobase=0xf4,iosize=0x04",
+        ]);
+        if permitted {
+            command.args(["-fw_cfg", "name=opt/anomalous/apic,string=q35-timer-v1"]);
+        }
+        if without_pat {
+            command.args(["-cpu", "qemu64,-pat"]);
+        }
+        run_qemu_with_transcript(command, smoke_timeout, |status, transcript| {
+            verify_smoke_output(status, transcript, platform_required_events)?;
+            verify_architecture(transcript, without_pat)?;
+            let expected = if !permitted {
+                r#"{"schema":1,"event":"platform.routing.refused","level":"warn","reason":"not_authorized"}"#
+            } else if without_pat {
+                r#"{"schema":1,"event":"platform.routing.refused","level":"warn","reason":"mapping_failed"}"#
+            } else {
+                r#"{"schema":1,"event":"platform.routing.verified","level":"info","pin":2,"vector":37,"minimum_ticks":8,"pic_restored":true,"pic_ticks_at_least":3,"unmapped":true}"#
+            };
+            if !transcript
+                .lines()
+                .filter(|line| line.contains("platform.routing."))
+                .eq([expected])
+            {
+                return Err("APIC transfer did not match fixture".into());
+            }
+            Ok(())
+        })?;
+    }
+    Ok(())
+}
+
 fn run_qemu_platform_probe_smoke(image: &Path) -> Result<(), String> {
     use platform_fixture::*;
     for fixture in [transitional, extra_disk, modern, no_pat, legacy_only] {
@@ -7957,6 +8020,10 @@ fn run_qemu_platform_probe_smoke(image: &Path) -> Result<(), String> {
         }
         run_qemu_with_transcript(command, smoke_timeout, |status, transcript| {
             verify_smoke_output(status, transcript, &required)?;
+            verify_architecture(transcript, fixture == no_pat)?;
+            if transcript.contains("platform.routing.") {
+                return Err("discovery attempted a route".into());
+            }
             pcie_smoke::verify(transcript, fixture)?;
             verify_probe_devices(transcript, fixture)
         })
@@ -16860,6 +16927,7 @@ Usage:\n\
   cargo xtask verify-memory-transcript LOG KERNEL_ELF [SECOND_LOG] verify captured memory proof; optional 96M then 320M pair\n\
   cargo xtask memory-smoke prove bounded memory ownership at two RAM sizes\n\
   cargo xtask interrupt-smoke prove bounded IRQ, time, input, and loss delivery\n\
+  cargo xtask apic-routing-smoke verify the q35 PIT transfer and PIC restoration\n\
   cargo xtask platform-probe-smoke report ACPI topology and PCI devices read-only\n\
   cargo xtask dma-recovery-smoke verify DMA ownership and recovery on an isolated AHCI controller\n\
   cargo xtask normal-exclusion verify normal images exclude feature probes\n\

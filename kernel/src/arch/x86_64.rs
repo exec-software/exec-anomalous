@@ -664,9 +664,8 @@ mod pci;
 // ADR 0391. Kernel-private firmware discovery.
 mod acpi;
 
-// ADR 0392. Kernel-private APIC register access. Compiled always so its
-// fixtures run under `cargo test -p kernel --lib`; the module reports and
-// computes, and enables nothing on its own.
+// ADR 0403. Keep register access in the platform diagnostic only.
+#[cfg(any(test, feature = "platform_probe"))]
 mod apic;
 // ADR 0398. The diagnostic reads HPET capabilities. The timebase feature
 // also compiles the separate deadline experiment. Both keep the PIT.
@@ -674,6 +673,8 @@ mod apic;
 mod clock;
 #[cfg(any(test, feature = "platform_probe"))]
 mod pcie;
+#[cfg(any(test, feature = "dma_recovery_test", feature = "apic_routing"))]
+mod platform_permit;
 
 // Feature-only consumer of the firmware and device descriptions.
 #[cfg(all(feature = "platform_probe", not(test)))]

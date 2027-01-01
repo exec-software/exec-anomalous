@@ -205,115 +205,35 @@ fn reason(error: acpi::acpi_error) -> &'static str {
     }
 }
 
-fn apic_reason(error: apic::apic_error) -> &'static str {
-    match error {
-        apic::apic_error::unreachable => "unreachable",
-        apic::apic_error::identity_mismatch => "identity_mismatch",
-        apic::apic_error::unsupported => "unsupported",
-    }
-}
-
-/// Report the APIC register files and the routing this record would compute.
-///
-/// This reads and writes nothing: the local APIC is not enabled, no redirection
-/// entry is written, and the 8259 pair is left exactly as it is. It exists so
-/// the register logic is exercised against real firmware before the routing is
-/// turned on, which is the qualification ADR 0390 and 0391 both had to go
-/// through.
+/// Selection writes only. Do not change the delivery state during discovery.
 fn report_apic(serial: &mut impl Write) {
-    let mut read = acpi::physical_reader();
-    let Ok(anchor) = acpi::find_anchor(&mut read) else {
-        let _ = writeln!(
-            serial,
-            r#"{{"schema":1,"event":"platform.apic.absent","level":"warn","reason":"no_anchor"}}"#
-        );
-        return;
-    };
-
-    let mut madt = None;
-    let walked = acpi::tables(&mut read, &anchor, |table| {
-        if table.signature == *b"APIC" {
-            madt = Some(*table);
-        }
-    });
-    if walked.is_err() {
-        let _ = writeln!(
-            serial,
-            r#"{{"schema":1,"event":"platform.apic.root_failed","level":"warn","reason":"{}"}}"#,
-            reason(walked.expect_err("checked above"))
-        );
-        return;
-    }
-    let Some(table) = madt else {
-        let _ = writeln!(
-            serial,
-            r#"{{"schema":1,"event":"platform.apic.no_madt","level":"warn"}}"#
-        );
-        return;
-    };
-    let Ok(found) = acpi::interrupt_topology(&mut read, &table) else {
-        let _ = writeln!(
-            serial,
-            r#"{{"schema":1,"event":"platform.apic.madt_failed","level":"warn"}}"#
-        );
-        return;
-    };
-
-    // The local APIC's identity is read before anything would be enabled,
-    // because its state at boot is not specified.
-    match apic::read_local_apic_hardware(found.local_apic_address) {
-        Some(identity) => {
+    let info = match apic::inspect() {
+        Ok(value) => value,
+        Err(reason) => {
             let _ = writeln!(
                 serial,
-                r#"{{"schema":1,"event":"platform.apic.local","level":"info","id":{},"version":{},"base":{}}}"#,
-                identity.id, identity.version, found.local_apic_address
+                r#"{{"schema":1,"event":"platform.apic.refused","level":"warn","reason":"{reason}"}}"#
             );
+            return;
         }
-        None => {
-            let _ = writeln!(
-                serial,
-                r#"{{"schema":1,"event":"platform.apic.local_unreachable","level":"warn","base":{}}}"#,
-                found.local_apic_address
-            );
-        }
-    }
-
-    for described in &found.ioapics[..usize::from(found.ioapic_count)] {
-        match apic::read_ioapic_identity_hardware(u64::from(described.address), described) {
-            Ok(identity) => {
-                let _ = writeln!(
-                    serial,
-                    r#"{{"schema":1,"event":"platform.apic.ioapic_identity","level":"info","id":{},"version":{},"global_base":{},"base":{}}}"#,
-                    described.id,
-                    identity.version,
-                    identity.global_interrupt_base,
-                    described.address
-                );
-            }
-            Err(error) => {
-                let _ = writeln!(
-                    serial,
-                    r#"{{"schema":1,"event":"platform.apic.ioapic_refused","level":"warn","id":{},"reason":"{}"}}"#,
-                    described.id,
-                    apic_reason(error)
-                );
-            }
-        }
-    }
-
-    // The routing as computed, which is what a later record would write. It is
-    // reported rather than applied: the 8259 pair stays as it is.
-    for entry in apic::computed_routing(&found) {
+    };
+    let c = info.controller;
+    let _ = writeln!(
+        serial,
+        r#"{{"schema":1,"event":"platform.apic.local","level":"info","id":{},"version":{},"base":4276092928}}"#,
+        c.local_id, c.local_version
+    );
+    let _ = writeln!(
+        serial,
+        r#"{{"schema":1,"event":"platform.apic.ioapic_identity","level":"info","id":{},"version":{},"global_base":0,"base":4273995776,"pins":{}}}"#,
+        c.id, c.version, c.pins
+    );
+    for entry in [info.timer, info.keyboard] {
+        let mode = if entry.level { "level" } else { "edge" };
         let _ = writeln!(
             serial,
-            r#"{{"schema":1,"event":"platform.apic.redirection","level":"info","interrupt":{},"vector":{},"mode":"{}","masked":{}}}"#,
-            entry.interrupt,
-            entry.vector,
-            match entry.mode {
-                apic::delivery_mode::edge => "edge",
-                apic::delivery_mode::level => "level",
-            },
-            entry.masked
+            r#"{{"schema":1,"event":"platform.apic.redirection","level":"info","interrupt":{},"vector":{},"mode":"{mode}","masked":true,"active_low":{}}}"#,
+            entry.gsi, entry.vector, entry.low
         );
     }
 }
@@ -470,6 +390,21 @@ pub fn report(serial: &mut impl Write) {
         report_pci(serial, space.as_ref());
         report_apic(serial);
     });
+    #[cfg(feature = "apic_routing")]
+    match apic::exercise() {
+        Ok(()) => {
+            let _ = writeln!(
+                serial,
+                r#"{{"schema":1,"event":"platform.routing.verified","level":"info","pin":2,"vector":37,"minimum_ticks":8,"pic_restored":true,"pic_ticks_at_least":3,"unmapped":true}}"#
+            );
+        }
+        Err(reason) => {
+            let _ = writeln!(
+                serial,
+                r#"{{"schema":1,"event":"platform.routing.refused","level":"warn","reason":"{reason}"}}"#
+            );
+        }
+    }
     let _ = writeln!(
         serial,
         r#"{{"schema":1,"event":"platform.probe.end","level":"info","completed":{}}}"#,
