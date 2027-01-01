@@ -1,5 +1,22 @@
 # Driver inventory
 
+## DMA and controller recovery on 2027-01-01
+
+[ADR 0400](../../docs/adr/0400-fence-dma-ownership-through-ahci-recovery.md)
+adds a separate q35 feature and `make dma-recovery-smoke`. The test uses a
+second ICH9 on slot 5 with no drives. The receive engine runs against one
+page. Release fails both while running and after a stop request with the
+confirmation withheld. A second observation proves the stop and buffer
+detachment before the scrub and ledger return. The control boots exercise
+an occupied port, missing controller, missing PAT and missing host opt-in.
+Only host models inject stuck or disappearing hardware.
+
+The boot controller stays outside that grant. No AHCI commands or Virtio
+queues have been qualified. A future command-engine proof must own command
+lists, tables and data pages together, distinguish completion from a lost
+outcome and demonstrate bounded recovery on a disposable device. Physical
+DMA still requires a confinement and platform qualification decision.
+
 ## Handoff on 2026-12-31
 
 The q35 boot diagnostic now checks these results independently of a

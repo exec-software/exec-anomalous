@@ -17,6 +17,7 @@ use anomalous_desktop_transport::{
 mod application_profile_smoke;
 mod desktop_dev;
 mod dispatcher_smoke;
+mod dma_recovery_smoke;
 mod elf_application_artifact;
 mod elf_application_smoke;
 mod elf_document_artifact;
@@ -143,6 +144,28 @@ const platform_pci_ahci_region_event: &str = r#""event":"platform.pci.region","l
 const platform_pci_scan_event: &str = r#""event":"platform.pci.scan""#;
 const platform_probe_completed_event: &str =
     r#""event":"platform.probe.end","level":"info","completed":true"#;
+
+const platform_required_events: &[&str] = &[
+    ready_event,
+    platform_probe_begin_event,
+    platform_acpi_anchor_event,
+    platform_acpi_interrupts_event,
+    platform_acpi_ioapic_event,
+    platform_acpi_configuration_event,
+    platform_acpi_routing_event,
+    platform_apic_local_event,
+    platform_apic_ioapic_identity_event,
+    platform_apic_redirection_timer_event,
+    platform_apic_redirection_keyboard_event,
+    platform_pci_scan_event,
+    platform_probe_completed_event,
+];
+const platform_boot_ports: &str = r#"{"schema":1,"event":"platform.ahci.ports","level":"info","address":2147547648,"version":65536,"implemented":63,"linked":5,"empty":58,"unmapped":true}"#;
+const platform_extra_ports: &str = r#"{"schema":1,"event":"platform.ahci.ports","level":"info","address":2147547648,"version":65536,"implemented":63,"linked":21,"empty":42,"unmapped":true}"#;
+const platform_boot_refusal: &str = r#"{"schema":1,"event":"platform.ahci.refused","level":"warn","address":2147547648,"reason":"mapping_failed"}"#;
+const platform_timer_refusal: &str =
+    r#"{"schema":1,"event":"platform.hpet.refused","level":"warn","reason":"mapping_failed"}"#;
+const platform_timer_capabilities: &str = r#"{"schema":1,"event":"platform.hpet.capabilities","level":"info","base":4275044352,"block_id":2156306945,"period_fs":10000000,"frequency_hz":100000000,"unmapped":true}"#;
 
 const privacy_probe: &str = "privateprobe";
 const qemu_success_status: i32 = 33;
@@ -3408,6 +3431,12 @@ fn run() -> Result<(), String> {
             build_and_inspect_normal_image()?;
             let image = build_image(&["platform_probe"])?;
             run_qemu_platform_probe_smoke(&image)
+        }
+        Some("dma-recovery-smoke") => {
+            reject_extra_arguments(arguments)?;
+            build_and_inspect_normal_image()?;
+            let image = build_image(&["dma_recovery_test"])?;
+            dma_recovery_smoke::run(&image)
         }
         Some("normal-exclusion") => {
             reject_extra_arguments(arguments)?;
@@ -6933,6 +6962,7 @@ fn inspect_normal_feature_exclusion(
     owned_workspace::verify_absent(&symbol_listing, &bytes)?;
     owned_workspace_cpu::verify_absent(&symbol_listing, &bytes)?;
     dispatcher_smoke::verify_absent(&symbol_listing, &bytes)?;
+    dma_recovery_smoke::verify_absent(&symbol_listing, &bytes)?;
     owned_dispatcher_smoke::verify_absent(&symbol_listing, &bytes)?;
     owned_multi_region_smoke::verify_absent(&symbol_listing, &bytes)?;
     owned_source_smoke::verify_absent(&symbol_listing, &bytes)?;
@@ -7852,21 +7882,7 @@ fn run_qemu_platform_probe_smoke(image: &Path) -> Result<(), String> {
             "-device",
             "isa-debug-exit,iobase=0xf4,iosize=0x04",
         ]);
-        let mut required = vec![
-            ready_event,
-            platform_probe_begin_event,
-            platform_acpi_anchor_event,
-            platform_acpi_interrupts_event,
-            platform_acpi_ioapic_event,
-            platform_acpi_configuration_event,
-            platform_acpi_routing_event,
-            platform_apic_local_event,
-            platform_apic_ioapic_identity_event,
-            platform_apic_redirection_timer_event,
-            platform_apic_redirection_keyboard_event,
-            platform_pci_scan_event,
-            platform_probe_completed_event,
-        ];
+        let mut required = platform_required_events.to_vec();
         if fixture == modern {
             // Neither NIC has a peer. The GPU is a deliberate refusal:
             // sizing any display function would risk the inherited console.
@@ -7948,18 +7964,13 @@ fn run_qemu_platform_probe_smoke(image: &Path) -> Result<(), String> {
 
 fn verify_probe_devices(transcript: &str, fixture: platform_fixture) -> Result<(), String> {
     use platform_fixture::*;
-    let (linked, empty) = if fixture == extra_disk {
-        (21, 42)
-    } else {
-        (5, 58)
-    };
-    let observed = format!(
-        r#"{{"schema":1,"event":"platform.ahci.ports","level":"info","address":2147547648,"version":65536,"implemented":63,"linked":{linked},"empty":{empty},"unmapped":true}}"#
-    );
-    let expected = if fixture == no_pat {
-        r#"{"schema":1,"event":"platform.ahci.refused","level":"warn","address":2147547648,"reason":"mapping_failed"}"#
-    } else {
-        observed.as_str()
+    if transcript.contains(dma_recovery_smoke::event_prefix) {
+        return Err("discovery-only image emitted a DMA recovery event".into());
+    }
+    let expected = match fixture {
+        extra_disk => platform_extra_ports,
+        no_pat => platform_boot_refusal,
+        _ => platform_boot_ports,
     };
     let mut ports = transcript
         .lines()
@@ -7974,11 +7985,11 @@ fn verify_probe_devices(transcript: &str, fixture: platform_fixture) -> Result<(
         .filter(|line| line.contains("platform.hpet."));
     let timer = timers.next().unwrap_or_default();
     let expected_timer = if fixture == no_pat {
-        r#"{"schema":1,"event":"platform.hpet.refused","level":"warn","reason":"mapping_failed"}"#
+        platform_timer_refusal
     } else if fixture == modern {
         r#"{"schema":1,"event":"platform.hpet.absent","level":"info"}"#
     } else {
-        r#"{"schema":1,"event":"platform.hpet.capabilities","level":"info","base":4275044352,"block_id":2156306945,"period_fs":10000000,"frequency_hz":100000000,"unmapped":true}"#
+        platform_timer_capabilities
     };
     if timer != expected_timer || timers.next().is_some() {
         return Err(format!(
@@ -16847,6 +16858,7 @@ Usage:\n\
   cargo xtask memory-smoke prove bounded memory ownership at two RAM sizes\n\
   cargo xtask interrupt-smoke prove bounded IRQ, time, input, and loss delivery\n\
   cargo xtask platform-probe-smoke report ACPI topology and PCI devices read-only\n\
+  cargo xtask dma-recovery-smoke verify DMA ownership and recovery on an isolated AHCI controller\n\
   cargo xtask normal-exclusion verify normal images exclude feature probes\n\
   cargo xtask shell-smoke  inject commands and verify the bootstrap shell"
     );
