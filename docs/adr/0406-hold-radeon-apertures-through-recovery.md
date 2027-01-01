@@ -15,7 +15,7 @@ instruction stream linked into an interrupt-masked kernel.
 
 ## Decision
 
-Keep the [transaction policy](../../vesper/radeon/docs/adr/0024-retain-both-apertures-through-recovery.md)
+Keep the [transaction policy](../../vesper/radeon/docs/adr/0026-retain-both-apertures-through-recovery.md)
 in Vesper. Put [parent and child reservations](../../kernel/src/arch/x86_64/pci/aperture.rs)
 in the PCI owner. Link the actual scalar Ny entry, the matching freestanding
 runtime and a fixed test device only for `make radeon-owner-smoke`. Use
@@ -80,12 +80,12 @@ authority. Normal boots retain the existing display path.
   `cargo test -p xtask radeon_owner_smoke`. The host cases cover overlap,
   smaller supported sizes, replay, changed identity, stale observations,
   every guard bit, partial updates, lost results and contradictory receipts.
-- Initialize `vesper/radeon` at `845dc8af2c76a5474f61cbb229ae88bd775138e0`.
+- Initialize `vesper/radeon` v19 at `d10af34d8865a5e30ea8314f0bae1ccc73a51c29`.
   Use a Linux LLVM NIL SDK, GNU binutils and QEMU. Run
   `NIL_SDK=/absolute/sdk make radeon-owner-smoke` with each qualified build.
   SDKs `7666887` and `75d2384` use Clang 18 on generated IR. SDK
   `b2df91e487a04f53954e4f931f782c3f812486b4` uses the assembler's
-  `--general-regs-only` profile directly. See [Vesper ADR 0026](../../vesper/radeon/docs/adr/0026-select-the-nil-scalar-assembler-profile.md).
+  `--general-regs-only` profile directly. See [Vesper ADR 0028](../../vesper/radeon/docs/adr/0028-select-the-nil-scalar-assembler-profile.md).
   The [builder](../../tools/xtask/src/radeon_owner_smoke.rs) requires
   an exact pair of SHA-256 digests for the object and runtime archive.
   Each build route produces different bytes. Mixing known digests would

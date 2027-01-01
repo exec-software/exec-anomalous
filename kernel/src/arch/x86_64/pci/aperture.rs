@@ -7,7 +7,7 @@ const mib: u64 = 1 << 20;
 const physical_limit: u64 = 1 << 52;
 const memory_enabled: u16 = 0x402;
 const memory_disabled: u16 = 0x400;
-// ADR 0024. The bridge owns the original, target and parent reservations.
+// Vesper ADR 0026. The bridge owns the original, target and parent reservations.
 // The remaining nine conditions must come from the independent device owner.
 const reserved: i64 = 0x380;
 const required: i64 = 0xfff ^ reserved;
