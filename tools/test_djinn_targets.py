@@ -119,6 +119,8 @@ class target_tests(unittest.TestCase):
             "vesper-sdma-probe",
             "vesper-sdma-policy-smoke",
             "vesper-sdma-memory-smoke",
+            "vesper-rebar-policy-smoke",
+            "vesper-resize-policy-smoke",
             "branches",
             "pins",
         }
@@ -227,6 +229,10 @@ class target_tests(unittest.TestCase):
             ("vesper-sdma-policy-probe", []),
             ("vesper-sdma-memory-smoke", ["extra"]),
             ("vesper-sdma-memory-probe", []),
+            ("vesper-rebar-policy-smoke", ["extra"]),
+            ("vesper-rebar-policy-probe", []),
+            ("vesper-resize-policy-smoke", ["extra"]),
+            ("vesper-resize-policy-probe", []),
             ("vesper-sdma-probe", ["extra"]),
             ("vesper-sdma-smoke", ["extra"]),
             ("uniscreen-sdma-prefer-run", ["extra"]),
@@ -868,11 +874,16 @@ class target_tests(unittest.TestCase):
         self.assertEqual(self.invoke("vesper-sdma-probe"), 3)
         self.assertEqual(self.commands(), [(script, "probe")])
 
-    def test_sdma_checks_use_only_the_driver_and_selected_sdk(self):
-        for check, file in (("policy", "sdma-policy.sh"), ("memory", "sdma-test.sh")):
+    def test_radeon_fixtures_use_only_the_driver_and_selected_sdk(self):
+        for check, file in (
+            ("sdma-policy", "sdma-policy.sh"),
+            ("sdma-memory", "sdma-test.sh"),
+            ("rebar-policy", "rebar-policy.sh"),
+            ("resize-policy", "resize-policy.sh"),
+        ):
             with self.subTest(check=check):
                 self.process.reset_mock()
-                target = f"vesper-sdma-{check}-smoke"
+                target = f"vesper-{check}-smoke"
                 script = f"vesper/radeon/scripts/{file}"
                 self.assertEqual(self.invoke(target), 1)
                 self.process.assert_not_called()
@@ -883,6 +894,18 @@ class target_tests(unittest.TestCase):
                     self.assertEqual(self.invoke(target), 0)
                 self.assertEqual(self.commands(), [(script, "smoke")])
                 self.assertEqual(self.process.call_args.kwargs["env"]["NIL_SDK"], "/custom sdk")
+
+    def test_failed_aperture_check_never_retries_or_probes(self):
+        for policy in ("rebar", "resize"):
+            with self.subTest(policy=policy):
+                script = f"vesper/radeon/scripts/{policy}-policy.sh"
+                entry = self.root / script
+                entry.parent.mkdir(parents=True, exist_ok=True)
+                entry.touch(mode=0o755)
+                self.process.reset_mock()
+                self.process.side_effect = subprocess.CalledProcessError(17, script)
+                self.assertEqual(self.invoke(f"vesper-{policy}-policy-smoke"), 17)
+                self.assertEqual(self.commands(), [(script, "smoke")])
 
     def test_guest_proofs_use_strict_vm_and_clean_private_artifacts(self):
         sdk = "/sdk with spaces"

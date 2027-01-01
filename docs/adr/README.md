@@ -401,6 +401,7 @@ Anomalous. [ADR 0000](0000-adr-process.md) defines the process and statuses.
 - [0408 — Return a bounded result from a reviewed console task](0408-return-a-bounded-console-result.md) — Collect up to 64 KiB from a stopped expanded task before clearing its private state.
 - [0411 — Map Bionic's first allocator page](0411-map-bionics-first-allocator-page.md) — Keep the guarded stack and earlier allocations live through a fourth mapping.
 - [0412 — Inherit setup priority before feature expansion](0412-inherit-setup-priority-before-feature-expansion.md) — Match raw mixed requests to setup through native and ELF profile selection.
+- [0416 — Qualify the Radeon aperture policies](0416-qualify-the-radeon-aperture-policies.md) — Exercise BAR0 sizing and simulated recovery through the pinned driver without device access.
 
 ### Decision numbers in earlier branches
 
