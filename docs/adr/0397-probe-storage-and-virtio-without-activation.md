@@ -74,5 +74,8 @@ failures. All six AHCI ports are implemented. Links on 0 and 2 give mask 5.
 Adding a null-backed disk on 4 must change that mask to 21 and the empty
 mask from 58 to 42. A third boot changes the PCI layout and must find
 modern block, network and console, with exactly one refusal for the display
-function. No network backend or host storage device is needed. Each boot
+function. A fourth boot hides PAT and requires both temporary mappings to
+be refused while Virtio metadata still succeeds. A fifth exposes only legacy
+Virtio interfaces. Both functions must be identified and declined for missing
+modern capabilities while SATA discovery still works. No network backend or host storage device is needed. Each boot
 requires a completed report and a successful kernel exit.

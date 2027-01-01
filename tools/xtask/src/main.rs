@@ -7822,11 +7822,21 @@ fn run_qemu(image: &Path, smoke_test: bool) -> Result<(), String> {
     }
 }
 
-/// Keep the SATA boot image and empty CD-ROM on ports 0 and 2.
-/// Only the middle boot adds a disk to port 4. Its null backend has no host
-/// backing. The final boot changes the PCI layout and disables HPET.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum platform_fixture {
+    transitional,
+    extra_disk,
+    modern,
+    no_pat,
+    legacy_only,
+}
+
+/// Keep the boot image and empty CD-ROM on SATA ports 0 and 2. Vary one
+/// property at a time around this baseline, plus an all-modern PCI layout
+/// with no HPET. A null disk never needs a host file or a physical device.
 fn run_qemu_platform_probe_smoke(image: &Path) -> Result<(), String> {
-    for (extra_disk, modern) in [(false, false), (true, false), (false, true)] {
+    use platform_fixture::*;
+    for fixture in [transitional, extra_disk, modern, no_pat, legacy_only] {
         let mut command = qemu_command(image)?;
         command.args([
             "-display",
@@ -7857,7 +7867,7 @@ fn run_qemu_platform_probe_smoke(image: &Path) -> Result<(), String> {
             platform_pci_scan_event,
             platform_probe_completed_event,
         ];
-        if modern {
+        if fixture == modern {
             // Neither NIC has a peer. The GPU is a deliberate refusal:
             // sizing any display function would risk the inherited console.
             command.args([
@@ -7882,6 +7892,22 @@ fn run_qemu_platform_probe_smoke(image: &Path) -> Result<(), String> {
                 r#""device_id":"0x1050","kind":"gpu","reason":"unmeasured_regions"}"#,
                 r#""block":1,"network":1,"discovered":3,"mapped":0,"failed":1}"#,
             ]);
+        } else if fixture == legacy_only {
+            command.args([
+                "-device",
+                "e1000e",
+                "-device",
+                "virtio-rng-pci,disable-modern=on,disable-legacy=off",
+                "-device",
+                "virtio-balloon-pci,disable-modern=on,disable-legacy=off",
+            ]);
+            required.extend([
+                platform_pci_scan_event_expected,
+                platform_pci_ahci_region_event,
+                r#""device_id":"0x1005","kind":"rng","reason":"missing_capability"}"#,
+                r#""device_id":"0x1002","kind":"balloon","reason":"missing_capability"}"#,
+                r#""block":0,"network":0,"discovered":0,"mapped":0,"failed":2}"#,
+            ]);
         } else {
             command.args([
                 "-device",
@@ -7900,7 +7926,10 @@ fn run_qemu_platform_probe_smoke(image: &Path) -> Result<(), String> {
                 r#""block":0,"network":0,"discovered":2,"mapped":0,"failed":0}"#,
             ]);
         }
-        if extra_disk {
+        if fixture == no_pat {
+            command.args(["-cpu", "qemu64,-pat"]);
+        }
+        if fixture == extra_disk {
             command.args([
                 "-drive",
                 "if=none,id=sata_probe,format=raw,file=null-co://",
@@ -7910,21 +7939,32 @@ fn run_qemu_platform_probe_smoke(image: &Path) -> Result<(), String> {
         }
         run_qemu_with_transcript(command, smoke_timeout, |status, transcript| {
             verify_smoke_output(status, transcript, &required)?;
-            verify_probe_devices(transcript, extra_disk, modern)
-        })?;
+            verify_probe_devices(transcript, fixture)
+        })
+        .map_err(|reason| format!("platform fixture {fixture:?}: {reason}"))?;
     }
     Ok(())
 }
 
-fn verify_probe_devices(transcript: &str, extra_disk: bool, modern: bool) -> Result<(), String> {
-    let (linked, empty) = if extra_disk { (21, 42) } else { (5, 58) };
-    let expected = format!(
+fn verify_probe_devices(transcript: &str, fixture: platform_fixture) -> Result<(), String> {
+    use platform_fixture::*;
+    let (linked, empty) = if fixture == extra_disk {
+        (21, 42)
+    } else {
+        (5, 58)
+    };
+    let observed = format!(
         r#"{{"schema":1,"event":"platform.ahci.ports","level":"info","address":2147547648,"version":65536,"implemented":63,"linked":{linked},"empty":{empty},"unmapped":true}}"#
     );
+    let expected = if fixture == no_pat {
+        r#"{"schema":1,"event":"platform.ahci.refused","level":"warn","address":2147547648,"reason":"mapping_failed"}"#
+    } else {
+        observed.as_str()
+    };
     let mut ports = transcript
         .lines()
         .filter(|line| line.contains("platform.ahci."));
-    if ports.next() != Some(expected.as_str()) || ports.next().is_some() {
+    if ports.next() != Some(expected) || ports.next().is_some() {
         return Err(format!(
             "expected exactly one AHCI report matching {expected}"
         ));
@@ -7933,7 +7973,9 @@ fn verify_probe_devices(transcript: &str, extra_disk: bool, modern: bool) -> Res
         .lines()
         .filter(|line| line.contains("platform.hpet."));
     let timer = timers.next().unwrap_or_default();
-    let expected_timer = if modern {
+    let expected_timer = if fixture == no_pat {
+        r#"{"schema":1,"event":"platform.hpet.refused","level":"warn","reason":"mapping_failed"}"#
+    } else if fixture == modern {
         r#"{"schema":1,"event":"platform.hpet.absent","level":"info"}"#
     } else {
         r#"{"schema":1,"event":"platform.hpet.capabilities","level":"info","base":4275044352,"block_id":2156306945,"period_fs":10000000,"frequency_hz":100000000,"unmapped":true}"#
@@ -7956,7 +7998,12 @@ fn verify_probe_devices(transcript: &str, extra_disk: bool, modern: bool) -> Res
             failed += 1;
         }
     }
-    if (devices, failed) != if modern { (3, 1) } else { (2, 0) } {
+    let expected_counts = match fixture {
+        modern => (3, 1),
+        legacy_only => (0, 2),
+        transitional | extra_disk | no_pat => (2, 0),
+    };
+    if (devices, failed) != expected_counts {
         return Err(format!(
             "unexpected Virtio discovery counts {devices}/{failed}"
         ));

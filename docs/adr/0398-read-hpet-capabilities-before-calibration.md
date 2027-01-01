@@ -52,8 +52,9 @@ the same serial transcript as the other privileged platform proofs.
 ## Verification
 
 Run `cargo test -p kernel --lib` and repeat with `--features platform_probe`
-and `--features timebase`. Run `make platform-probe-smoke`. Two boots require
+and `--features timebase`. Run `make platform-probe-smoke`. Three boots require
 the matching HPET identity, a 10,000,000 fs period and a 100 MHz advertised
 frequency. One boot disables HPET at the machine level and must report
-absence exactly once while completing the same platform walk. The normal
+absence exactly once while completing the same platform walk. Another boot
+exposes the timer without CPU PAT support and must decline its mapping. The normal
 image exclusion check rejects any HPET diagnostic marker.
