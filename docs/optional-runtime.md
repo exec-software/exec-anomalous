@@ -489,6 +489,61 @@ Pointer has two clipped corners. Drag through the exposed upper-right
 or lower-left triangle to reach the surface behind it. Its lower-right
 grip still resizes the card.
 
+### Permissions and live instruments
+
+Click the UNIBAR shield, choose **Settings → Permissions**, or search for
+`permissions` in the command palette. **P** also works on the guest desk
+when unassigned. Use Up and Down to browse or click a category. The
+[session choices](adr/0405-atom-controls-permissions-and-tutor.md) start
+fresh with each presenter launch.
+
+| Area | What you can do in the guest |
+| --- | --- |
+| Data access | Press **Y** or click **Allow for session** to show scene counters. Press **N** to block both readings on both desks. |
+| Workflow actions | Block or allow creation, replacement and removal of saved workbenches. Opening existing views and changing the live desk remain available. |
+| Agents | Inspect Atoma's connection. Agent requests are unavailable while the service is offline. |
+| Settings | Open desktop preferences. |
+
+Click Session's gear near the top of its dial. Pick **Draw commands** or
+**Layers** with a click or Left and Right. Escape returns to the desk. The
+meter uses the last completed frame, including desktop controls. Watch it
+change as panels open and close. The guest does not measure processor busy
+time. The hosted Linux Monitor supplies aggregate CPU and memory readings
+after its own explicit permission review.
+
+Each desk keeps its own dial source and card options during the session.
+Press **Ctrl+comma** on a selected card to edit it. Geometry and Pointer
+swap in a settings face. Session and Keyboard use a full desktop inlay.
+**Ctrl+F** in Keyboard filters current shortcuts. Enter on a result opens
+its remapping control. An assigned global shortcut takes precedence.
+
+Press **S** twice to keep one Settings page open. With it open, **Alt+S**
+opens a temporary second view. Escape or **View 2** restores the first.
+A specifically assigned Alt chord takes precedence. The hosted UI also
+accepts Alt-click and Alt+Enter on eligible system app launches.
+
+### Tutor
+
+Use the book in the UNIBAR, Reactor or Settings, or press **F1**. Type
+`how do I remap a key` and select a guide. Tutor outlines the current
+target. Use the actual control to continue. Escape or the tip's close
+button stops the guide. The first Escape leaves the current view in place.
+
+| Key | Launch argument | Guide |
+| --- | --- | --- |
+| F1 | `--tutor library` | Find a task |
+| F2 | `--tutor card-settings` | Configure the selected card |
+| F3 | `--tutor display` | Identify the active renderer |
+| F4 | `--tutor shortcuts` | Remap a command |
+| F5 | `--tutor workbench` | Save or update the project layout |
+
+The QEMU queue runner accepts the argument only in interactive `run`
+mode. For example, after building the queue image, run
+`python3 -IB scripts/uniscreen-queue.py run --tutor card-settings`.
+A caller selects a known guide. The guest owns its text and steps.
+A general file-creation service and database-backed guide library are
+still pending.
+
 ### Workbench strip
 
 Use the row just below the UNIBAR to switch layouts on the current

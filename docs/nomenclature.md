@@ -65,9 +65,13 @@ Settings inlay on the Uniscreen.” It leaves the current desk in place.
 | **Command** | A named action with a stable ID. The host checks availability and authority when asked to run it. |
 | **Command palette** | The UNIBAR search for actions available now, including those that do not fit on the bar. |
 | **Shortcut** | A key and optional modifiers assigned to a command. Clearing a shortcut leaves the command available by other means. |
-| **Settings** | The system inlay for Appearance, Drawer, Shortcuts, Display and Access. |
+| **Settings** | The system inlay for Appearance, Drawer, Shortcuts, Display and Permissions. |
 | **Display path** | The [three stages shown in Settings → Display](adr/0373-show-the-live-uniscreen-display-path.md). The **renderer** draws a scene, **transfer** gets the resulting pixels to the presenter and **scanout** puts them on the display. |
 | **Drawer** | A configurable slide-out collection. A placement in the upper half folds it into the UNIBAR menu. |
+| **Permissions** | The shield inlay for reviewing agents, workflow actions, data access and related preferences. Opening it leaves every decision unchanged. |
+| **Tutor** | The book in the UNIBAR and menus. It finds a guide for a task and indicates the next available control. |
+| **Guide** | A named walkthrough with visible targets and completion conditions. The user performs the actions. |
+| **Alternate view** | A temporary second system-app view requested with Alt. Closing it brings the primary view back. |
 | **Inlay** | A system application presented within the Uniscreen. Activity, Settings and Terminal open this way. |
 | **Desk** | A live workspace with its own arrangement, selection and edit history. A tab switches to that desk. |
 | **Reactor** | The UNIBAR tree for browsing applications, placing views and tools, and switching desks. Opening an application branch reveals its contents. |
@@ -81,6 +85,8 @@ Settings inlay on the Uniscreen.” It leaves the current desk in place.
 | **Stage** | A temporary presentation of selected content that preserves the underlying lattice. |
 | **View** | A particular presentation of content. A developer can ship a default view and alternate views. |
 | **Custom view** | A named arrangement a person saves under an application. It can combine atoms from several applications. |
+| **Card settings** | Options owned by a particular instrument on a desk. The card can replace its face, overlay its controls or present an inlay on the Uniscreen. |
+| **Frame usage** | The number of draw commands and explicit compositor layers consumed by the last successful presentation, shown against each limit. |
 | **Card** | A place on a desk with its own position and size. |
 | **Instrument** | A widget hosted by a card, such as Pointer or Geometry. |
 | **Instrument frame** | The visible outline of an instrument within its card. Drawing, picking and drop previews respect any clipped corners. |

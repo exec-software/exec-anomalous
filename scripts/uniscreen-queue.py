@@ -40,8 +40,8 @@ display_paths = {
     "sdm1": "061aa46e1d2488e74ca42d8e406217b9756fe34c29c56ed7b5b6ab1cb5deb441",
     "sdm2": "c5a66842767b100b769cf77a8d7cd2b4f35ec0563827147f30d59aa8eeea89bf",
     # Loss occurs over Iris at phase 511. The later reopened page uses the field.
-    "tide-cpu": "6e04d57fa36eb8e3dbfeae5e80934c210d805d18e7a936a522cf6743930bd7a2",
-    "tide-retired": "442e94cfc82f9dff039ce72e0ef240b00d042045b32df7068308f1319ce770f0",
+    "tide-cpu": "7de4e92ddb5aad00beb4ab6ce5dcb4739609e0fd39705a1e8010c4c3d37699f1",
+    "tide-retired": "ea0cb2ca030501a42476c4d0b25e3daad78c5287645e9bcbbe047a56ec74c7ba",
     "retired": "d19a65db21c8d30f1d858010426c56a0ab70ae4710c68e092c71ac51b00c8fac",
 }
 
@@ -447,7 +447,9 @@ def exec_anomalous_uniscreen_queue_desktop(vm, source, cpu, queue):
                     path = {bytes(4): "radeon", sdma_tag: "sdm1", sdma_va_tag: "sdm2"}[tag]
             if name == "at-loss":
                 path = "tide-" + path
-            mask = bytes(pixels[(y * 1024 + x) * 3] >= 128
+            # Keep the ink mask stable over both card outlines on the brighter Tide field.
+            threshold = 133 if name == "at-loss" else 128
+            mask = bytes(pixels[(y * 1024 + x) * 3] >= threshold
                          for left, top, right, bottom in display_regions
                          for y in range(top, bottom) for x in range(left, right))
             if sha256(mask).hexdigest() != display_paths[path]:
@@ -930,7 +932,7 @@ def exec_anomalous_uniscreen_views_check(queue=None, wake=None):
         keys(vm, "r", *"atlas", "spc", "2")
         vm.screen(label + "-search", uniscreen.reactor_result)
         vm.key("ret")
-        pixels = vm.screen(label, (113, 221, 0xBDBAB6), (590, 216, 0xCECBC6), quiet=True)
+        pixels = vm.screen(label, (113, 221, 0xBDBAB6), uniscreen.session_caption, quiet=True)
         latest = exec_anomalous_uniscreen_profiles_latest(vm.log)[1]
         if not latest or latest[:2] != mixed:
             raise RuntimeError(f"{label} did not recall the mixed pair")
@@ -1040,6 +1042,20 @@ def exec_anomalous_uniscreen_views_check(queue=None, wake=None):
     print("Reactor save, replace, relaunch, cold boot, workbench navigation and removal passed")
 
 
+# The guest owns guide contents. A host launch can request one fixed
+# function key, never a path, a command or a sequence of text input.
+tutor_keys = {"library": "f1", "card-settings": "f2", "display": "f3",
+              "shortcuts": "f4", "workbench": "f5"}
+
+
+def exec_anomalous_uniscreen_queue_run(vm, tutor):
+    if tutor is not None:
+        key = tutor_keys[tutor]
+        vm.frame()
+        vm.key(key)
+    return vm.process.wait()
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("mode", choices=("run", "smoke", "reference", "guest-check",
@@ -1060,7 +1076,11 @@ def main():
                         help="restore both card arrangements and save committed edits on clean close (run only)")
     parser.add_argument("--views-profile", type=Path, metavar="PATH",
                         help="restore named Reactor views and save confirmed edits on clean close (run only)")
+    parser.add_argument("--tutor", choices=tutor_keys,
+                        help="open one Tutor guide after the desktop presents its first frame (run only)")
     args = parser.parse_args()
+    if args.tutor is not None and args.mode != "run":
+        parser.error("--tutor requires run")
     if args.views_profile is not None and args.mode != "run":
         parser.error("--views-profile requires run")
     if args.desks_profile is not None and args.mode != "run":
@@ -1088,7 +1108,7 @@ def main():
             with exec_anomalous_uniscreen_queue_boot(
                     None, interactive=True, canvas_profile=args.canvas_profile,
                     desks_profile=args.desks_profile, views_profile=args.views_profile) as vm:
-                return vm.process.wait()
+                return exec_anomalous_uniscreen_queue_run(vm, args.tutor)
         parser.error("a queue-host binary is required")
     with exec_anomalous_uniscreen_queue_session(
             args.binary, args.mode, timer_only=args.timer_only) as (queue, wake):
@@ -1106,7 +1126,7 @@ def main():
             with exec_anomalous_uniscreen_queue_boot(
                     fd, interactive=True, wake=wake, canvas_profile=args.canvas_profile,
                     desks_profile=args.desks_profile, views_profile=args.views_profile) as vm:
-                return vm.process.wait()
+                return exec_anomalous_uniscreen_queue_run(vm, args.tutor)
         cpu = {}
         with uniscreen.boot(image) as vm:
             exec_anomalous_uniscreen_queue_check(vm, "cpu", cpu)
