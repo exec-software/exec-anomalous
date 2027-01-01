@@ -1,5 +1,7 @@
 # 0395 — Virtio as the first device transport family
 
+> **Implementation update.** PCI discovery remains available. The proposed queue API below requires a device owner and acknowledged reset before it can allocate live DMA rings. See [ADR 0400](0400-fence-dma-ownership-through-ahci-recovery.md).
+
 ## Status
 
 Proposed. [ADR 0397](0397-probe-storage-and-virtio-without-activation.md)

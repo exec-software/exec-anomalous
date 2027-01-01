@@ -290,6 +290,38 @@ impl<'ledger> frame_allocator<'ledger> {
         frame_count: usize,
         alignment_frames: usize,
         purpose: frame_purpose,
+        clear_and_verify: F,
+    ) -> Result<frame_lease, frame_error>
+    where
+        F: FnMut(physical_range) -> bool,
+    {
+        let extent = physical_range::new(0, self.maximum_physical_extent);
+        // SAFETY: Same callback requirements, with the entire ledger in scope.
+        unsafe {
+            self.allocate_in_with(
+                extent,
+                frame_count,
+                alignment_frames,
+                purpose,
+                clear_and_verify,
+            )
+        }
+    }
+
+    /// Search only whole frames inside the intersection of the ledger and
+    /// `extent`. Keep alignment relative to physical address zero. A miss never
+    /// calls the clearing function or publishes a lease outside the window.
+    ///
+    /// # Safety
+    ///
+    /// The caller must meet the clearing contract of [Self::allocate_with]
+    /// for every range that can be returned inside `extent`.
+    pub(crate) unsafe fn allocate_in_with<F>(
+        &mut self,
+        extent: physical_range,
+        frame_count: usize,
+        alignment_frames: usize,
+        purpose: frame_purpose,
         mut clear_and_verify: F,
     ) -> Result<frame_lease, frame_error>
     where
@@ -310,9 +342,15 @@ impl<'ledger> frame_allocator<'ledger> {
             return Err(frame_error::invalid_alignment);
         }
 
+        let limit = extent
+            .end()
+            .ok_or(frame_error::represented_extent_overflow)?
+            .min(self.maximum_physical_extent);
+        let first = extent.base.min(limit).div_ceil(frame_size) as usize;
+        let last = (limit / frame_size) as usize;
         let (record_index, generation) = self.available_lease_record()?;
         let base_frame = self
-            .find_free_extent(frame_count, alignment_frames)
+            .find_free_extent(first..last, frame_count, alignment_frames)
             .ok_or(frame_error::out_of_memory)?;
         let range = physical_range {
             base: frame_address(base_frame),
@@ -463,15 +501,17 @@ impl<'ledger> frame_allocator<'ledger> {
         }
     }
 
-    fn find_free_extent(&self, frame_count: usize, alignment_frames: usize) -> Option<usize> {
-        if frame_count > self.frame_count {
-            return None;
-        }
-        let mut candidate = 0usize;
+    fn find_free_extent(
+        &self,
+        frames: core::ops::Range<usize>,
+        frame_count: usize,
+        alignment_frames: usize,
+    ) -> Option<usize> {
+        let mut candidate = frames.start;
         loop {
             candidate = align_up_frames(candidate, alignment_frames)?;
             let end = candidate.checked_add(frame_count)?;
-            if end > self.frame_count {
+            if end > frames.end {
                 return None;
             }
             if let Some(blocked_offset) =
@@ -717,6 +757,55 @@ mod tests {
         // SAFETY: No external user can retain or access extents in these
         // isolated ledger models; callbacks synchronously model full clearing.
         unsafe { allocator.release_with(lease, clear_and_verify) }
+    }
+
+    #[test]
+    fn bounded_search_clips_partial_frames_and_honors_reservations() {
+        let mut ledger = [0; 2];
+        let mut backing = vec![0x77; 8 * page as usize];
+        let mut allocator = frame_allocator::initialize(
+            &mut ledger,
+            &[all_usable(8)],
+            &[physical_range::new(2 * page, page)],
+        )
+        .unwrap();
+        let initial = allocator.accounting();
+        for window in [
+            physical_range::new(page + 1, 3 * page - 2),
+            physical_range::new(9 * page, page),
+            physical_range::new(u64::MAX - 4, 5),
+        ] {
+            // SAFETY: None of the rejected windows admits a complete free page.
+            let rejected = unsafe {
+                allocator.allocate_in_with(window, 1, 1, frame_purpose::data, |_| {
+                    panic!("unexpected clear")
+                })
+            };
+            assert!(rejected.is_err());
+            assert_eq!(allocator.accounting(), initial);
+        }
+        // SAFETY: The backing vector exclusively models every frame of this ledger.
+        let mut lease = unsafe {
+            allocator.allocate_in_with(
+                physical_range::new(page + 1, 12 * page),
+                4,
+                2,
+                frame_purpose::data,
+                |range| zero_backing(&mut backing, range),
+            )
+        }
+        .unwrap();
+        assert_eq!(lease.range(), Some(physical_range::new(4 * page, 4 * page)));
+        assert!(
+            backing[..4 * page as usize]
+                .iter()
+                .all(|byte| *byte == 0x77)
+        );
+        release_for_test(&mut allocator, &mut lease, |range| {
+            zero_backing(&mut backing, range)
+        })
+        .unwrap();
+        assert_eq!(allocator.accounting(), initial);
     }
 
     #[test]
